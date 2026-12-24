@@ -1,12 +1,15 @@
 mod arms;
 mod check;
 mod cloth;
+mod demo;
 mod export;
 mod face;
 mod feet;
 mod fill;
+mod gait;
 mod hand;
 mod limb;
+mod mcp;
 mod model;
 mod motion;
 mod prop;
@@ -24,6 +27,9 @@ const HELP: &str = "livebone <command>
   move  <model.glb> <keys.json> <out.glb> [--brain 127.0.0.1:8791] [--seed 1] [--steps 12] [--follow 4]
                                                     a full motion through the keys
   face  <model.glb> <face.json> <out.glb> [--time 4] moods, gaze, blinking and lips, over a clip or over the rest pose
+  walk  <model.glb> <out.glb> [--gait walk|trot|gallop] [--speed 1] [--time 3] [--seed 1]   any number of legs
+  mcp   <folder>                                    serve these commands to an agent over stdio, inside one folder
+  demo  <dog|spider> <out.glb>                      a simple rigged creature to try things on
   apply <model.glb> <motion.json> <out.glb>         put a motion on this model
   check <model.glb> [--json]                        sliding, jumps, body and cloth passing through
   sheet <model.glb> <out.jpg> [--count 16]          frames of a clip side by side
@@ -61,8 +67,8 @@ fn view(m: &model::Model, r: &rig::Rig, p: &model::Pose, s: Shot) -> render::Can
     let front = r.forward.x.atan2(r.forward.z).to_degrees();
     let w = m.world(p);
     let c = w[r.roles["hips"]].w_axis;
-    let center = match s.at { Some(b) => w[b].w_axis.truncate(), None => Vec3::new(c.x, r.height * 0.48, c.z) };
-    render::draw(m, p, render::Camera { yaw: front + s.yaw, pitch: s.pitch, center, height: r.height * s.span }, s.w, s.h)
+    let center = match s.at { Some(b) => w[b].w_axis.truncate(), None => { let rest = m.world(&m.rest())[r.roles["hips"]].w_axis; Vec3::new(c.x, rest.y, c.z) + r.center } };
+    render::draw(m, p, render::Camera { yaw: front + s.yaw, pitch: s.pitch, center, height: r.size * s.span }, s.w, s.h)
 }
 
 fn pick<'a>(m: &'a model::Model, name: Option<&String>) -> Res<&'a model::Clip> {
@@ -107,6 +113,8 @@ fn hands(m: &model::Model, r: &rig::Rig, c: &mut model::Clip, keys: &[solve::Key
 fn run() -> Res<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let [cmd, file, rest @ ..] = a.as_slice() else { println!("{HELP}"); return Ok(()) };
+    if cmd == "mcp" { return mcp::serve(file); }
+    if cmd == "demo" { demo::write(file, Path::new(rest.first().ok_or("demo needs <out.glb>")?))?; return Ok(()); }
     let t = Instant::now();
     let mut m = model::Model::load(Path::new(file))?;
     let r = rig::Rig::detect(&m)?;
@@ -191,6 +199,14 @@ fn run() -> Res<()> {
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
             println!("{out}: {:.2} s, {} frames; {note}; {chains} chains of hair and cloth; {} ms in all", clip.frames.len() as f32 / clip.fps, clip.frames.len(), t.elapsed().as_millis());
             report(&m, &r, &clip);
+        }
+        "walk" => {
+            let out = rest.first().ok_or("walk needs <out.glb>")?;
+            let o = gait::Walk { gait: opt("--gait").cloned().unwrap_or_else(|| "walk".into()), speed: num("--speed", 1.0), time: num("--time", 3.0), seed: num("--seed", 1.0) as u64 };
+            let mut clip = gait::walk(&m, &r, &o)?;
+            let chains = cloth::follow(&m, &r, &mut clip);
+            export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
+            println!("{out}: {} on {} legs, {} followers, {} ms", o.gait, r.legs.len(), chains, t.elapsed().as_millis());
         }
         "face" => {
             let [spec, out, ..] = rest else { return Err("face needs <face.json> <out.glb>".into()) };
