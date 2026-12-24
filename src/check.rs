@@ -13,7 +13,7 @@ pub fn run(m: &Model, r: &Rig, c: &Clip) -> Vec<Problem> {
     let mut add = |what, part: String, frame, amount, unit, hint| out.push(Problem { what, part, frame, amount, unit, hint });
 
     for (s, side) in feet::soles(m, r).iter().zip(["left foot", "right foot"]) {
-        let runs = feet::standing(m, r, c, s, None);
+        let runs = feet::standing(m, r, c, s, None, None);
         let mut slide = (0.0f32, 0);
         for (a, b) in runs {
             let from = s.ball_at(&w[a]);

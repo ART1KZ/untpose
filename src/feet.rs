@@ -45,7 +45,7 @@ impl Sole {
 }
 
 /// Frames where a foot stands: slow and close to the ground. `hint` comes from the motion source.
-pub fn standing(m: &Model, r: &Rig, c: &Clip, s: &Sole, hint: Option<&[bool]>) -> Vec<(usize, usize)> {
+pub fn standing(m: &Model, r: &Rig, c: &Clip, s: &Sole, hint: Option<&[bool]>, told: Option<&[bool]>) -> Vec<(usize, usize)> {
     let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
     let n = w.len();
     let unit = r.hip_height;
@@ -56,7 +56,7 @@ pub fn standing(m: &Model, r: &Rig, c: &Clip, s: &Sole, hint: Option<&[bool]>) -
         let speed = Vec3::new(z.x - a.x, 0.0, z.z - a.z).length() * c.fps / span;
         let low = s.lowest(&w[f]);
         let slow = speed < unit * if hint.is_some_and(|h| h[f]) { 1.0 } else { 0.4 };
-        slow && low < unit * 0.07 && b.y < unit * 0.12
+        told.is_some_and(|t| t[f]) || slow && low < unit * 0.07 && b.y < unit * 0.12
     }).collect();
     let gap = (c.fps * 0.08) as usize;
     fill_gaps(&mut on, true, gap);
@@ -79,13 +79,40 @@ fn fill_gaps(on: &mut [bool], keep: bool, gap: usize) {
     }
 }
 
-pub fn plant(m: &Model, r: &Rig, c: &mut Clip, contacts: &[[bool; 2]]) -> Vec<Vec<(usize, usize)>> {
+/// Lowers the pelvis where a leg is too short to put its foot on the ground.
+fn sink(m: &Model, r: &Rig, c: &mut Clip, told: &[[bool; 2]]) {
+    let n = c.frames.len();
+    if told.len() != n { return; }
+    let hips = r.roles["hips"];
+    let soles = soles(m, r);
+    let need: Vec<f32> = c.frames.iter().enumerate().map(|(f, p)| {
+        let w = World::of(m, p);
+        soles.iter().enumerate().filter(|(k, _)| told[f][*k]).map(|(_, s)| {
+            let [a, b, e] = s.limb.map(|i| w.at(i));
+            let goal = e - Vec3::Y * s.lowest(&w);
+            let full = (a.distance(b) + b.distance(e)) * 0.995;
+            let flat = Vec3::new(goal.x - a.x, 0.0, goal.z - a.z).length().min(full * 0.98);
+            (a.y - goal.y - (full * full - flat * flat).sqrt()).max(0.0)
+        }).fold(0.0, f32::max)
+    }).collect();
+    let down = crate::arms::ease(&need, &|x| x, 0.0, ((c.fps * 0.2) as usize).max(2));
+    for (p, d) in c.frames.iter_mut().zip(down) {
+        if d < 1e-4 { continue; }
+        let w = World::of(m, p);
+        let parent = m.nodes[hips].parent.map_or(glam::Mat4::IDENTITY, |k| w.m[k]);
+        p.local[hips].t = parent.inverse().transform_point3(w.at(hips) - Vec3::Y * d);
+    }
+}
+
+pub fn plant(m: &Model, r: &Rig, c: &mut Clip, contacts: &[[bool; 2]], told: &[[bool; 2]]) -> Vec<Vec<(usize, usize)>> {
+    sink(m, r, c, told);
     let mut all = Vec::new();
     let n = c.frames.len();
     let fade = ((c.fps * 0.2) as usize).max(2);
     for (k, s) in soles(m, r).iter().enumerate() {
         let hint: Option<Vec<bool>> = (contacts.len() == n).then(|| contacts.iter().map(|x| x[k]).collect());
-        let runs = standing(m, r, c, s, hint.as_deref());
+        let must: Option<Vec<bool>> = (told.len() == n).then(|| told.iter().map(|x| x[k]).collect());
+        let runs = standing(m, r, c, s, hint.as_deref(), must.as_deref());
         // Flatten feet that are almost flat, leave raised heels alone.
         let tilt: Vec<Vec3> = c.frames.iter().map(|p| {
             let w = World::of(m, p);

@@ -92,7 +92,7 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip) -> usize {
         for (b, (s, far)) in bars.iter().zip(sides) {
             let ab = b.q - b.p;
             let u = ((x - b.p).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
-            let mut need = b.ra + (b.rb - b.ra) * u + 0.014 * unit;
+            let mut need = b.ra + (b.rb - b.ra) * u + if ring { 0.03 } else { 0.012 } * unit;
             if first { need = need.min(far + 0.004 * unit); }
             let on = b.p + ab * u;
             let d = x - on;

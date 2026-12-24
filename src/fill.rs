@@ -53,6 +53,7 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Motion, Stri
         }
     }
     warp(&mut mo, poses, &at);
+    hold(&mut mo, poses, &at);
     Ok((mo, note))
 }
 
@@ -84,6 +85,40 @@ fn warp(mo: &mut Motion, poses: &[Solved], at: &[usize]) {
         mo.rotations[f] = new.iter().map(|q| q.to_array()).collect();
         mo.root[f] = (Vec3::from(mo.root[f]) + smooth(&shift, at, f)).to_array();
     }
+}
+
+/// A short stretch between two similar keys is a hold: big swings there would undo the pose.
+fn hold(mo: &mut Motion, poses: &[Solved], at: &[usize]) {
+    for i in 0..at.len() - 1 {
+        let (a, b) = (at[i], at[i + 1]);
+        let time = (b - a) as f32 / mo.fps;
+        let far = poses[i].world.iter().zip(&poses[i + 1].world).map(|(x, y)| x.angle_between(*y)).fold(0.0f32, f32::max).to_degrees() + poses[i].root.distance(poses[i + 1].root) * 100.0;
+        let calm = (1.0 - time / 0.6).clamp(0.0, 1.0) * (1.0 - far / 45.0).clamp(0.0, 1.0);
+        let calm = (calm * 2.2).min(0.85);
+        if calm <= 0.0 { continue; }
+        for f in a + 1..b {
+            let u = (f - a) as f32 / (b - a) as f32;
+            let s = u * u * (3.0 - 2.0 * u);
+            for (q, (x, y)) in mo.rotations[f].iter_mut().zip(poses[i].world.iter().zip(&poses[i + 1].world)) { *q = Quat::from_array(*q).slerp(x.slerp(*y, s), calm).to_array(); }
+            mo.root[f] = Vec3::from(mo.root[f]).lerp(poses[i].root.lerp(poses[i + 1].root, s), calm).to_array();
+        }
+    }
+}
+
+/// Feet the keys hold in one place must stand there, whatever the motion source thinks.
+pub fn told(keys: &[Key], frames: usize) -> Vec<[bool; 2]> {
+    let mut out = vec![[false; 2]; frames];
+    let at = |k: &Key| ((k.t - keys[0].t) * FPS).round() as usize;
+    let keys: Vec<Key> = keys.iter().map(|k| { let mut k = k.clone(); ground(&mut k); k }).collect();
+    for s in 0..2 {
+        let foot = |k: &Key| if s == 0 { k.foot_l } else { k.foot_r };
+        for k in &keys { if foot(k).is_some_and(|f| f.up < 0.02) { out[at(k).min(frames - 1)][s] = true; } }
+        for w in keys.windows(2) {
+            let (Some(a), Some(b)) = (foot(&w[0]), foot(&w[1])) else { continue };
+            if a.up < 0.02 && b.up < 0.02 && (a.at[0] - b.at[0]).hypot(a.at[1] - b.at[1]) < 0.06 { for f in out.iter_mut().take(at(&w[1]) + 1).skip(at(&w[0])) { f[s] = true; } }
+        }
+    }
+    out
 }
 
 /// Monotone cubic through the keys: no overshoot on holds.

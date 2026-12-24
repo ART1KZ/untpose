@@ -37,7 +37,7 @@ fn swivel(m: &Model, p: &Pose, a: &Arm, angle: f32) -> Pose {
 }
 
 /// Largest neighbour first, then an average: the arm starts to give way before it would touch.
-fn ease<T: Copy + std::ops::Add<Output = T> + std::ops::Mul<f32, Output = T>>(v: &[T], size: &dyn Fn(T) -> f32, zero: T, reach: usize) -> Vec<T> {
+pub fn ease<T: Copy + std::ops::Add<Output = T> + std::ops::Mul<f32, Output = T>>(v: &[T], size: &dyn Fn(T) -> f32, zero: T, reach: usize) -> Vec<T> {
     let n = v.len();
     let wide: Vec<T> = (0..n).map(|f| {
         (f.saturating_sub(reach)..(f + reach + 1).min(n)).map(|k| v[k] * (1.0 - f.abs_diff(k) as f32 / (reach as f32 * 1.6 + 1.0))).max_by(|a, b| size(*a).total_cmp(&size(*b))).unwrap_or(zero)

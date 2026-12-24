@@ -79,38 +79,81 @@ fn tube(rings: &[(f32, f32)], flat: f32, color: [f32; 3], node: usize, name: &st
     Mesh { name: name.to_owned(), node, uv: vec![Vec2::ZERO; pos.len()], pos, skin: Vec::new(), tris, color, texture: None, shapes: Vec::new() }
 }
 
-/// Puts the other hand on the handle in every frame. Returns the largest distance it could not close, in metres.
+/// Puts the other hand on the handle in every frame. When it cannot reach, the main hand comes to meet it.
+/// Returns the largest distance left open, in metres.
 pub fn second_hand(m: &Model, r: &Rig, c: &mut Clip, p: &Prop, node: usize) -> Result<f32, String> {
     let Some(down) = p.second else { return Ok(0.0) };
     let s = if p.hand == 'r' { 'l' } else { 'r' };
     let h = Hand::of(m, r, s).ok_or("the other hand has no fingers")?;
-    let limb = [format!("arm.{s}"), format!("forearm.{s}"), format!("hand.{s}")].map(|x| r.get(&x));
-    let [Some(a), Some(b), Some(_)] = limb else { return Err("the other arm is incomplete".into()) };
+    let arm = |s: char| -> Result<[usize; 3], String> {
+        let v: Vec<usize> = ["arm", "forearm", "hand"].iter().filter_map(|x| r.get(&format!("{x}.{s}"))).collect();
+        v.try_into().map_err(|_| "an arm is incomplete".to_owned())
+    };
+    let (own, main) = (arm(s)?, arm(p.hand)?);
     let rest_rot = World::of(m, &m.rest()).rot(h.bone);
     let hold = h.handle(p.radius / 100.0);
-    let mut before: Option<Vec3> = None;
+    let start = c.frames.clone();
+    let mut give = vec![Vec3::ZERO; start.len()];
     let mut worst = 0.0f32;
-    for pose in &mut c.frames {
-        let w = World::of(m, pose);
-        let axis = w.m[node].transform_vector3(Vec3::Y).normalize();
-        let spot = w.m[node].transform_point3(Vec3::NEG_Y * down / 100.0);
-        let shoulder = w.at(a);
-        let base = Quat::from_rotation_arc(h.side, axis);
-        let (mut best, mut cost) = (Quat::IDENTITY, f32::MAX);
-        for i in 0..48 {
-            // Turn the hand around the handle until the wrist is comfortable and close to where it just was.
-            let d = Quat::from_axis_angle(axis, i as f32 / 48.0 * std::f32::consts::TAU) * base;
-            let wrist = spot - d * hold;
-            let arm = (wrist - (shoulder + w.at(b)) * 0.5).normalize();
-            let bend = 1.0 - (d * h.along).dot(arm);
-            let over = (wrist.distance(shoulder) - (w.at(a).distance(w.at(b)) + w.at(b).distance(w.at(h.bone))) * 0.97).max(0.0);
-            let far = wrist.distance(shoulder) * 1.0 + over * 25.0;
-            let jump = before.map_or(0.0, |v| v.distance(d * h.along) * 1.2);
-            let x = bend + far + jump;
-            if x < cost { cost = x; best = d; }
+    for round in 0..4 {
+        for (f, pose) in start.iter().enumerate() {
+            let mut q = pose.clone();
+            if give[f].length() > 1e-5 { let w = World::of(m, pose); limb::reach(m, &mut q, main, w.at(main[2]) + give[f], w.rot(main[2])); }
+            c.frames[f] = q;
         }
-        before = Some(best * h.along);
-        worst = worst.max(limb::reach(m, pose, [a, b, h.bone], spot - best * hold, best * rest_rot));
+        let worlds: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
+        const K: usize = 36;
+        let turn = |w: &World, i: usize| {
+            let axis = w.m[node].transform_vector3(Vec3::Y).normalize();
+            // The angle is counted from the thing itself, so the hand keeps its place on the handle.
+            let base = w.rot(node) * Quat::from_mat3(&Mat3::from_cols(h.along, h.side, h.along.cross(h.side))).inverse();
+            let base = Quat::from_rotation_arc(base * h.side, axis) * base;
+            Quat::from_axis_angle(axis, i as f32 / K as f32 * std::f32::consts::TAU) * base
+        };
+        let spot = |w: &World| w.m[node].transform_point3(Vec3::NEG_Y * down / 100.0);
+        let cost: Vec<[f32; K]> = worlds.iter().map(|w| {
+            let (a, b) = (w.at(own[0]), w.at(own[1]));
+            let full = (a.distance(b) + b.distance(w.at(own[2]))) * 0.98;
+            std::array::from_fn(|i| {
+                let d = turn(w, i);
+                let wrist = spot(w) - d * hold;
+                let bend = 1.0 - (d * h.along).dot((wrist - (a + b) * 0.5).normalize_or(Vec3::Y));
+                bend + (wrist.distance(a) - full).max(0.0) * 30.0
+            })
+        }).collect();
+        let way = ring_path(&cost);
+        worst = 0.0;
+        let mut miss = vec![Vec3::ZERO; start.len()];
+        for (f, w) in worlds.iter().enumerate() {
+            let d = turn(w, way[f]);
+            let goal = spot(w) - d * hold;
+            let far = limb::reach(m, &mut c.frames[f], own, goal, d * rest_rot);
+            worst = worst.max(far);
+            if far > 0.002 { miss[f] = (w.at(own[0]) - goal).normalize_or_zero() * far * 1.15; }
+        }
+        if worst < 0.006 || round == 3 { break; }
+        let reach = ((c.fps * 0.15) as usize).max(2);
+        for (g, x) in give.iter_mut().zip(crate::arms::ease(&miss, &|v: Vec3| v.length(), Vec3::ZERO, reach)) { *g += x; }
     }
     Ok(worst)
+}
+
+/// Like `arms::path`, but the last angle is next to the first one.
+fn ring_path<const K: usize>(cost: &[[f32; K]]) -> Vec<usize> {
+    let price = |a: usize, b: usize| { let d = a.abs_diff(b); let d = d.min(K - d) as f32; 0.12 * d * d };
+    let mut from = vec![[0usize; K]; cost.len()];
+    let mut sum = cost[0];
+    for f in 1..cost.len() {
+        let mut next = [0.0; K];
+        for i in 0..K {
+            let (j, v) = (0..K).map(|j| (j, sum[j] + price(i, j))).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((i, 0.0));
+            from[f][i] = j;
+            next[i] = v + cost[f][i];
+        }
+        sum = next;
+    }
+    let mut i = (0..K).min_by(|a, b| sum[*a].total_cmp(&sum[*b])).unwrap_or(0);
+    let mut out = vec![0; cost.len()];
+    for f in (0..cost.len()).rev() { out[f] = i; i = from[f][i]; }
+    out
 }

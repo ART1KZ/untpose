@@ -177,7 +177,8 @@ fn run() -> Res<()> {
             let (mo, note) = fill::fill(&keys, &poses, &o)?;
             let mut clip = motion::apply(&m, &r, &mo, "move");
             hands(&m, &r, &mut clip, &keys)?;
-            feet::plant(&m, &r, &mut clip, &mo.contacts);
+            let told = fill::told(&keys, clip.frames.len());
+            feet::plant(&m, &r, &mut clip, &mo.contacts, &told);
             let caps = cloth::body(&m, &r);
             arms::clear(&m, &r, &mut clip, &caps, &[]);
             if let (Some(p), Some(node)) = (&thing, held) {
