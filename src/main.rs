@@ -1,5 +1,8 @@
 mod export;
+mod feet;
 mod fill;
+mod hand;
+mod limb;
 mod model;
 mod motion;
 mod render;
@@ -16,23 +19,58 @@ const HELP: &str = "livebone <command>
   move  <model.glb> <keys.json> <out.glb> [--brain 127.0.0.1:8791] [--seed 1] [--steps 12] [--follow 4]
                                                     a full motion through the keys
   apply <model.glb> <motion.json> <out.glb>         put a motion on this model
-  sheet <model.glb> <out.jpg> [clip] [yaw] [count]  frames of a clip side by side
-  film  <model.glb> <out.gif> [clip] [yaw]          the clip as a moving picture";
+  sheet <model.glb> <out.jpg> [--count 16]          frames of a clip side by side
+  film  <model.glb> <out.gif>                       the clip as a moving picture
+        both take --clip <name>  --yaw 60  --pitch 5  --at <bone or role>  --span <share of the height>";
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn main() {
     if let Err(e) = run() { eprintln!("error: {e}"); std::process::exit(1); }
 }
 
-fn view(m: &model::Model, r: &rig::Rig, p: &model::Pose, yaw: f32, w: usize, h: usize) -> render::Canvas {
+/// What the camera follows: the whole body, or one part of it close up.
+#[derive(Clone, Copy)]
+struct Shot { yaw: f32, pitch: f32, at: Option<usize>, span: f32, w: usize, h: usize }
+
+fn view(m: &model::Model, r: &rig::Rig, p: &model::Pose, s: Shot) -> render::Canvas {
     let front = r.forward.x.atan2(r.forward.z).to_degrees();
-    let c = m.world(p)[r.roles["hips"]].w_axis;
-    render::draw(m, p, render::Camera { yaw: front + yaw, pitch: 5.0, center: Vec3::new(c.x, r.height * 0.48, c.z), height: r.height * 1.25 }, w, h)
+    let w = m.world(p);
+    let c = w[r.roles["hips"]].w_axis;
+    let center = match s.at { Some(b) => w[b].w_axis.truncate(), None => Vec3::new(c.x, r.height * 0.48, c.z) };
+    render::draw(m, p, render::Camera { yaw: front + s.yaw, pitch: s.pitch, center, height: r.height * s.span }, s.w, s.h)
 }
 
 fn pick<'a>(m: &'a model::Model, name: Option<&String>) -> Res<&'a model::Clip> {
     let c = match name { None => m.clips.first(), Some(n) => m.clips.iter().find(|c| &c.name == n).or_else(|| n.parse::<usize>().ok().and_then(|i| m.clips.get(i))) };
     c.ok_or_else(|| format!("no such clip; this file has: {}", m.clips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")).into())
+}
+
+/// Hand shapes named in the keys, blended in between. Unnamed hands stay relaxed.
+fn hands(m: &model::Model, r: &rig::Rig, c: &mut model::Clip, keys: &[solve::Key]) -> Res<()> {
+    for s in ['l', 'r'] {
+        let Some(h) = hand::Hand::of(m, r, s) else { continue };
+        let mut last = "relaxed".to_owned();
+        let mut shapes = Vec::new();
+        for k in keys {
+            if let Some(g) = if s == 'l' { &k.grip_l } else { &k.grip_r } { last = g.clone(); }
+            let mut p = m.rest();
+            match last.strip_prefix("grip:") {
+                Some(cm) => h.grip(m, &mut p, cm.parse::<f32>().map_err(|_| format!("grip radius '{cm}' is not a number"))? / 100.0),
+                None => h.shape(m, &mut p, &last)?,
+            }
+            shapes.push(p);
+        }
+        let bones: Vec<usize> = r.roles.iter().filter(|(n, _)| n.ends_with(&format!(".{s}")) && ["thumb", "index", "middle", "ring", "little"].iter().any(|f| n.starts_with(f))).map(|x| *x.1).collect();
+        for (f, p) in c.frames.iter_mut().enumerate() {
+            let t = f as f32 / c.fps + keys[0].t;
+            let i = keys.partition_point(|k| k.t <= t + 1e-4).clamp(1, keys.len().max(2) - 1) - 1;
+            let j = (i + 1).min(keys.len() - 1);
+            let u = if i == j { 0.0 } else { ((t - keys[i].t) / (keys[j].t - keys[i].t)).clamp(0.0, 1.0) };
+            let u = u * u * (3.0 - 2.0 * u);
+            for &b in &bones { p.local[b].r = shapes[i].local[b].r.slerp(shapes[j].local[b].r, u); }
+        }
+    }
+    Ok(())
 }
 
 fn run() -> Res<()> {
@@ -41,10 +79,13 @@ fn run() -> Res<()> {
     let t = Instant::now();
     let m = model::Model::load(Path::new(file))?;
     let r = rig::Rig::detect(&m)?;
-    let yaw = |i: usize| rest.get(i).and_then(|y| y.parse().ok()).unwrap_or(60.0f32);
+    let opt = |n: &str| rest.iter().position(|a| a == n).and_then(|i| rest.get(i + 1));
+    let num = |n: &str, d: f32| opt(n).and_then(|x| x.parse().ok()).unwrap_or(d);
+    let at = match opt("--at") { Some(n) => Some(r.get(n).or_else(|| m.find(n)).ok_or_else(|| format!("no bone or role '{n}'"))?), None => None };
+    let shot = |w: usize, h: usize| Shot { yaw: num("--yaw", 60.0), pitch: num("--pitch", 5.0), at, span: num("--span", if at.is_some() { 0.3 } else { 1.25 }), w, h };
     match cmd.as_str() {
         "look" => {
-            let shots: Vec<_> = [0.0, 45.0, 90.0, 180.0].iter().map(|&y| view(&m, &r, &m.rest(), y, 480, 560)).collect();
+            let shots: Vec<_> = [0.0, 45.0, 90.0, 180.0].iter().map(|&y| view(&m, &r, &m.rest(), Shot { yaw: y, pitch: 5.0, at: None, span: 1.25, w: 480, h: 560 })).collect();
             let out = rest.first().map(String::as_str).unwrap_or("look.png");
             render::save(&render::sheet(&shots, 4), Path::new(out))?;
             println!("{out}: front, 45, left side, back; {} clips; {} ms", m.clips.len(), t.elapsed().as_millis());
@@ -75,13 +116,15 @@ fn run() -> Res<()> {
             }
             let mo = motion::Motion { fps: 1.0, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0,
                 root: solved.iter().map(|s| s.root.to_array()).collect(), rotations: solved.iter().map(|s| s.world.iter().map(|q| q.to_array()).collect()).collect(), contacts: Vec::new() };
-            let clip = motion::apply(&m, &r, &mo, "keys");
+            let mut clip = motion::apply(&m, &r, &mo, "keys");
+            let mut timed = keys.clone();
+            for (i, k) in timed.iter_mut().enumerate() { k.t = i as f32; }
+            hands(&m, &r, &mut clip, &timed)?;
             export::save(Path::new(file), Path::new(out), &m, &[clip])?;
             println!("{out}: {} poses solved in {} ms", keys.len(), spent.as_millis());
         }
         "move" => {
             let [keys, out, ..] = rest else { return Err("move needs <keys.json> <out.glb>".into()) };
-            let opt = |n: &str| rest.iter().position(|a| a == n).and_then(|i| rest.get(i + 1));
             let keys: Vec<solve::Key> = serde_json::from_slice(&std::fs::read(keys)?)?;
             let poses = fill::solve_keys(&keys);
             for (k, s) in keys.iter().zip(&poses) {
@@ -90,23 +133,25 @@ fn run() -> Res<()> {
             let o = fill::Options { seed: opt("--seed").and_then(|x| x.parse().ok()).unwrap_or(1), steps: opt("--steps").and_then(|x| x.parse().ok()).unwrap_or(12),
                 follow: opt("--follow").and_then(|x| x.parse().ok()).unwrap_or(4.0), brain: opt("--brain").cloned() };
             let (mo, note) = fill::fill(&keys, &poses, &o)?;
-            let clip = motion::apply(&m, &r, &mo, "move");
+            let mut clip = motion::apply(&m, &r, &mo, "move");
+            hands(&m, &r, &mut clip, &keys)?;
+            feet::plant(&m, &r, &mut clip, &mo.contacts);
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
             println!("{out}: {:.2} s, {} frames; {note}; {} ms in all", clip.frames.len() as f32 / clip.fps, clip.frames.len(), t.elapsed().as_millis());
         }
         "sheet" => {
             let out = rest.first().ok_or("sheet needs <out.jpg>")?;
-            let c = pick(&m, rest.get(1))?;
-            let n = rest.get(3).and_then(|x| x.parse().ok()).unwrap_or(16usize).clamp(1, c.frames.len());
-            let shots: Vec<_> = (0..n).into_par_iter().map(|i| view(&m, &r, &c.frames[i * (c.frames.len() - 1) / n.max(2).saturating_sub(1).max(1)], yaw(2), 250, 300)).collect();
+            let c = pick(&m, opt("--clip"))?;
+            let n = (num("--count", 16.0) as usize).clamp(1, c.frames.len());
+            let shots: Vec<_> = (0..n).into_par_iter().map(|i| view(&m, &r, &c.frames[i * (c.frames.len() - 1) / n.max(2).saturating_sub(1).max(1)], shot(250, 300))).collect();
             render::save(&render::sheet(&shots, 8), Path::new(out))?;
             println!("{out}: {n} of {} frames, {} ms", c.frames.len(), t.elapsed().as_millis());
         }
         "film" => {
             let out = rest.first().ok_or("film needs <out.gif>")?;
-            let c = pick(&m, rest.get(1))?;
+            let c = pick(&m, opt("--clip"))?;
             let step = (c.fps / 30.0).round().max(1.0) as usize;
-            let shots: Vec<_> = c.frames.par_iter().step_by(step).map(|p| view(&m, &r, p, yaw(2), 400, 480)).collect();
+            let shots: Vec<_> = c.frames.par_iter().step_by(step).map(|p| view(&m, &r, p, shot(400, 480))).collect();
             let mut enc = image::codecs::gif::GifEncoder::new_with_speed(std::fs::File::create(out)?, 20);
             enc.set_repeat(image::codecs::gif::Repeat::Infinite)?;
             let delay = image::Delay::from_numer_denom_ms((1000.0 * step as f32 / c.fps) as u32, 1);

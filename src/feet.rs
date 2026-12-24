@@ -1,0 +1,130 @@
+//! Plants the feet: a standing foot neither slides, floats nor sinks.
+use crate::{limb::{self, World}, model::{Clip, Model, Pose}, rig::Rig};
+use glam::{Quat, Vec3};
+
+pub struct Sole { pub limb: [usize; 3], pub toe: Option<usize>, pub ball: Vec3, pub heel: Vec3, points: Vec<(usize, Vec3)> }
+
+/// The underside of each foot, taken from the mesh so that thick boots and bare feet both work.
+pub fn soles(m: &Model, r: &Rig) -> Vec<Sole> {
+    let rest = m.rest();
+    let w = World::of(m, &rest);
+    ["l", "r"].iter().filter_map(|s| {
+        let g = |x: &str| r.get(&format!("{x}.{s}"));
+        let (thigh, shin, foot) = (g("thigh")?, g("shin")?, g("foot")?);
+        let toe = g("toe");
+        let mut pts: Vec<(usize, Vec3)> = Vec::new();
+        for (k, mesh) in m.meshes.iter().enumerate() {
+            let v = m.deform(mesh, k, &rest, &w.m);
+            for (p, sk) in v.iter().zip(&mesh.skin) {
+                let top = sk.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0 as usize);
+                if let Some(b) = top.filter(|b| *b == foot || Some(*b) == toe) { pts.push((b, *p)); }
+            }
+        }
+        if pts.is_empty() { pts.push((foot, w.at(foot))); if let Some(t) = toe { pts.push((t, w.at(t))); } }
+        let low = pts.iter().map(|p| p.1.y).fold(f32::MAX, f32::min);
+        pts.retain(|p| p.1.y < low + r.height * 0.012);
+        let along = |p: Vec3| p.dot(r.forward);
+        let (a, b) = pts.iter().fold((f32::MAX, f32::MIN), |x, p| (x.0.min(along(p.1)), x.1.max(along(p.1))));
+        let mean = |lo: f32, hi: f32| {
+            let v: Vec<Vec3> = pts.iter().map(|p| p.1).filter(|p| along(*p) >= lo && along(*p) <= hi).collect();
+            v.iter().sum::<Vec3>() / v.len().max(1) as f32
+        };
+        let len = b - a;
+        let inv = w.m[foot].inverse();
+        let ball = inv.transform_point3(mean(b - len * 0.45, b - len * 0.15));
+        let heel = inv.transform_point3(mean(a, a + len * 0.25));
+        let points = pts.iter().map(|(b, p)| (*b, w.m[*b].inverse().transform_point3(*p))).collect();
+        Some(Sole { limb: [thigh, shin, foot], toe, ball, heel, points })
+    }).collect()
+}
+
+impl Sole {
+    pub fn lowest(&self, w: &World) -> f32 { self.points.iter().map(|(b, p)| w.m[*b].transform_point3(*p).y).fold(f32::MAX, f32::min) }
+    pub fn ball_at(&self, w: &World) -> Vec3 { w.m[self.limb[2]].transform_point3(self.ball) }
+    pub fn heel_at(&self, w: &World) -> Vec3 { w.m[self.limb[2]].transform_point3(self.heel) }
+}
+
+/// Frames where a foot stands: slow and close to the ground. `hint` comes from the motion source.
+pub fn standing(m: &Model, r: &Rig, c: &Clip, s: &Sole, hint: Option<&[bool]>) -> Vec<(usize, usize)> {
+    let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
+    let n = w.len();
+    let unit = r.hip_height;
+    let mut on: Vec<bool> = (0..n).map(|f| {
+        let b = s.ball_at(&w[f]);
+        let (a, z) = (s.ball_at(&w[f.saturating_sub(1)]), s.ball_at(&w[(f + 1).min(n - 1)]));
+        let span = ((f + 1).min(n - 1) - f.saturating_sub(1)).max(1) as f32;
+        let speed = Vec3::new(z.x - a.x, 0.0, z.z - a.z).length() * c.fps / span;
+        let low = s.lowest(&w[f]);
+        let slow = speed < unit * if hint.is_some_and(|h| h[f]) { 0.9 } else { 0.35 };
+        slow && low < unit * 0.07 && b.y < unit * 0.12
+    }).collect();
+    let gap = (c.fps * 0.08) as usize;
+    fill_gaps(&mut on, true, gap);
+    fill_gaps(&mut on, false, gap);
+    let mut runs = Vec::new();
+    let mut f = 0;
+    while f < n { if on[f] { let a = f; while f + 1 < n && on[f + 1] { f += 1; } runs.push((a, f)); } f += 1; }
+    runs
+}
+
+/// Drops runs of `!keep` that are shorter than `gap` and lie between two runs of `keep`.
+fn fill_gaps(on: &mut [bool], keep: bool, gap: usize) {
+    let mut f = 0;
+    while f < on.len() {
+        if on[f] != keep {
+            let a = f;
+            while f < on.len() && on[f] != keep { f += 1; }
+            if a > 0 && f < on.len() && f - a <= gap { on[a..f].fill(keep); }
+        } else { f += 1; }
+    }
+}
+
+pub fn plant(m: &Model, r: &Rig, c: &mut Clip, contacts: &[[bool; 2]]) -> Vec<Vec<(usize, usize)>> {
+    let mut all = Vec::new();
+    let n = c.frames.len();
+    let fade = ((c.fps * 0.2) as usize).max(2);
+    for (k, s) in soles(m, r).iter().enumerate() {
+        let hint: Option<Vec<bool>> = (contacts.len() == n).then(|| contacts.iter().map(|x| x[k]).collect());
+        let runs = standing(m, r, c, s, hint.as_deref());
+        // Flatten feet that are almost flat, leave raised heels alone.
+        let tilt: Vec<Vec3> = c.frames.iter().map(|p| {
+            let w = World::of(m, p);
+            let v = s.ball_at(&w) - s.heel_at(&w);
+            let flat = Vec3::new(v.x, 0.0, v.z);
+            let a = v.angle_between(flat);
+            if a < 0.3 && v.y > -v.length() * 0.2 { Quat::from_rotation_arc(v.normalize_or(Vec3::Z), flat.normalize_or(Vec3::Z)).to_scaled_axis() } else { Vec3::ZERO }
+        }).collect();
+        let tilt = limb::spread(&runs, &|f| tilt[f], n, fade);
+        let turned: Vec<Pose> = c.frames.iter().zip(&tilt).map(|(p, t)| {
+            let mut q = p.clone();
+            let w = World::of(m, p);
+            limb::set_rot(m, &mut q, &w, s.limb[2], Quat::from_scaled_axis(*t) * w.rot(s.limb[2]));
+            q
+        }).collect();
+        let w: Vec<World> = turned.iter().map(|p| World::of(m, p)).collect();
+        let mut shift = vec![Vec3::ZERO; n];
+        for &(a, b) in &runs {
+            // The spot the foot stands on is where it is slowest, not where it happens to touch first.
+            let slow = |f: usize| s.ball_at(&w[f]).distance(s.ball_at(&w[(f + 1).min(n - 1)]));
+            let calm = (a..=b).min_by(|x, y| slow(*x).total_cmp(&slow(*y))).unwrap_or(a);
+            let spot = if b - a > 6 { (a + (b - a) / 4..=b - (b - a) / 4).map(|f| s.ball_at(&w[f])).sum::<Vec3>() / ((b - (b - a) / 4) - (a + (b - a) / 4) + 1) as f32 } else { s.ball_at(&w[calm]) };
+            for f in a..=b {
+                let p = s.ball_at(&w[f]);
+                shift[f] = Vec3::new(spot.x - p.x, -s.lowest(&w[f]), spot.z - p.z);
+            }
+        }
+        let moved = limb::spread(&runs, &|f| shift[f], n, fade);
+        for f in 0..n {
+            let mut d = moved[f];
+            d.y = d.y.max(-s.lowest(&w[f]));
+            if d.length() < 1e-5 && tilt[f].length() < 1e-5 { continue; }
+            let end = w[f].rot(s.limb[2]);
+            let target = w[f].at(s.limb[2]) + d;
+            let mut p = turned[f].clone();
+            limb::reach(m, &mut p, s.limb, target, end);
+            c.frames[f] = p;
+        }
+        all.push(runs);
+    }
+    all
+}
