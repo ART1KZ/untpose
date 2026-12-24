@@ -1,0 +1,19 @@
+[package]
+name = "livebone"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Character animation for AI agents: pose, check, fix and preview any rig from the command line"
+
+[dependencies]
+glam = "0.34"
+gltf = { version = "1.4", features = ["extras", "names"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4

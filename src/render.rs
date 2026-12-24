@@ -1,0 +1,109 @@
+//! Fast preview on the processor: no window and no graphics card needed.
+use crate::model::{Model, Pose};
+use glam::{Vec2, Vec3};
+use rayon::prelude::*;
+
+#[derive(Clone, Copy)]
+pub struct Camera { pub yaw: f32, pub pitch: f32, pub center: Vec3, pub height: f32 }
+
+pub struct Canvas { pub w: usize, pub h: usize, pub rgb: Vec<u8> }
+
+struct Tri { p: [Vec3; 3], uv: [Vec2; 3], light: f32, mesh: usize }
+
+/// Orthographic view. `yaw` 0 looks at the face of a model that faces +Z, 90 looks at its left side.
+pub fn draw(model: &Model, pose: &Pose, cam: Camera, w: usize, h: usize) -> Canvas {
+    let world = model.world(pose);
+    let (sy, cy) = cam.yaw.to_radians().sin_cos();
+    let (sp, cp) = cam.pitch.to_radians().sin_cos();
+    let right = Vec3::new(cy, 0.0, -sy);
+    let back = Vec3::new(sy * cp, sp, cy * cp);
+    let up = back.cross(right);
+    let scale = h as f32 / cam.height;
+    let to_screen = |p: Vec3| {
+        let d = p - cam.center;
+        Vec3::new(w as f32 * 0.5 + d.dot(right) * scale, h as f32 * 0.5 - d.dot(up) * scale, d.dot(back))
+    };
+    let sun = (back * 0.55 + up * 0.75 - right * 0.4).normalize();
+    let tris: Vec<Tri> = model.meshes.par_iter().enumerate().flat_map_iter(|(i, mesh)| {
+        let v = model.deform(mesh, i, pose, &world);
+        let s: Vec<Vec3> = v.iter().map(|p| to_screen(*p)).collect();
+        mesh.tris.iter().map(move |t| {
+            let [a, b, c] = t.map(|k| k as usize);
+            let n = (v[b] - v[a]).cross(v[c] - v[a]).normalize_or_zero();
+            let n = if n.dot(back) < 0.0 { -n } else { n };
+            let light = 0.62 + 0.38 * n.dot(sun).max(0.0);
+            Tri { p: [s[a], s[b], s[c]], uv: [mesh.uv[a], mesh.uv[b], mesh.uv[c]], light, mesh: i }
+        }).collect::<Vec<_>>()
+    }).collect();
+
+    const BAND: usize = 24;
+    let floor = to_screen(Vec3::new(cam.center.x, 0.0, cam.center.z)).y;
+    let mut rgb = vec![0u8; w * h * 3];
+    rgb.par_chunks_mut(w * 3 * BAND).enumerate().for_each(|(b, out)| {
+        let y0 = b * BAND;
+        let rows = out.len() / (w * 3);
+        for y in 0..rows {
+            let below = (y0 + y) as f32 > floor;
+            let c = if below { [206, 206, 210] } else { [232, 233, 236] };
+            for px in out[y * w * 3..(y + 1) * w * 3].chunks_exact_mut(3) { px.copy_from_slice(&c); }
+        }
+        let mut z = vec![f32::NEG_INFINITY; w * rows];
+        for t in &tris { fill(model, t, out, &mut z, w, y0, rows); }
+    });
+    Canvas { w, h, rgb }
+}
+
+fn fill(model: &Model, t: &Tri, out: &mut [u8], z: &mut [f32], w: usize, y0: usize, rows: usize) {
+    let [a, b, c] = t.p;
+    let ymin = a.y.min(b.y).min(c.y).floor().max(y0 as f32);
+    let ymax = a.y.max(b.y).max(c.y).ceil().min((y0 + rows) as f32 - 1.0);
+    if ymin > ymax { return; }
+    let xmin = a.x.min(b.x).min(c.x).floor().max(0.0);
+    let xmax = a.x.max(b.x).max(c.x).ceil().min(w as f32 - 1.0);
+    let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    if xmin > xmax || area.abs() < 1e-6 { return; }
+    let mesh = &model.meshes[t.mesh];
+    let tex = mesh.texture.and_then(|i| model.textures.get(i));
+    for y in ymin as usize..=ymax as usize {
+        for x in xmin as usize..=xmax as usize {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let u = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area;
+            let v = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area;
+            let q = 1.0 - u - v;
+            if u < 0.0 || v < 0.0 || q < 0.0 { continue; }
+            let depth = a.z * u + b.z * v + c.z * q;
+            let k = (y - y0) * w + x;
+            if depth <= z[k] { continue; }
+            z[k] = depth;
+            let base = match tex {
+                Some(tx) => {
+                    let st = t.uv[0] * u + t.uv[1] * v + t.uv[2] * q;
+                    let i = (st.x.rem_euclid(1.0) * tx.w as f32) as usize;
+                    let j = (st.y.rem_euclid(1.0) * tx.h as f32) as usize;
+                    tx.rgb[j.min(tx.h - 1) * tx.w + i.min(tx.w - 1)]
+                }
+                None => mesh.color.map(|c| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8),
+            };
+            for (o, c) in out[k * 3..k * 3 + 3].iter_mut().zip(base) { *o = (c as f32 * t.light) as u8; }
+        }
+    }
+}
+
+/// Puts equal pictures side by side, `cols` in a row.
+pub fn sheet(shots: &[Canvas], cols: usize) -> Canvas {
+    let (w, h) = (shots[0].w, shots[0].h);
+    let rows = shots.len().div_ceil(cols);
+    let mut rgb = vec![255u8; w * cols * h * rows * 3];
+    for (i, s) in shots.iter().enumerate() {
+        let (cx, cy) = (i % cols * w, i / cols * h);
+        for y in 0..h {
+            let to = ((cy + y) * w * cols + cx) * 3;
+            rgb[to..to + w * 3].copy_from_slice(&s.rgb[y * w * 3..(y + 1) * w * 3]);
+        }
+    }
+    Canvas { w: w * cols, h: h * rows, rgb }
+}
+
+pub fn save(c: &Canvas, path: &std::path::Path) -> Result<(), image::ImageError> {
+    image::save_buffer(path, &c.rgb, c.w as u32, c.h as u32, image::ColorType::Rgb8)
+}
