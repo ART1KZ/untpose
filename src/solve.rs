@@ -50,6 +50,8 @@ pub struct Key {
     /// Directions of the fingers and of the palm.
     #[serde(rename = "fingers.l")] pub fingers_l: Option<[f32; 3]>, #[serde(rename = "fingers.r")] pub fingers_r: Option<[f32; 3]>,
     #[serde(rename = "palm.l")] pub palm_l: Option<[f32; 3]>, #[serde(rename = "palm.r")] pub palm_r: Option<[f32; 3]>,
+    /// Where a held thing points.
+    pub blade: Option<[f32; 3]>,
     #[serde(rename = "grip.l")] pub grip_l: Option<String>, #[serde(rename = "grip.r")] pub grip_r: Option<String>,
 }
 
@@ -95,6 +97,7 @@ fn goals(k: &Key) -> Vec<Goal> {
     for (side, s, fingers, palm) in [("l", 1.0, k.fingers_l, k.palm_l), ("r", -1.0, k.fingers_r, k.palm_r)] {
         let h = id(&format!("hand.{side}"));
         if let Some(d) = fingers { g.push(Goal::Axis(h, Vec3::X * s, Vec3::from(d).normalize_or_zero(), 0.8)); }
+        if let (Some(d), "r") = (k.blade, side) { g.push(Goal::Axis(h, Vec3::Z, Vec3::from(d).normalize_or_zero(), 1.0)); }
         if let Some(d) = palm { g.push(Goal::Axis(h, Vec3::NEG_Y, Vec3::from(d).normalize_or_zero(), 0.6)); }
     }
     g

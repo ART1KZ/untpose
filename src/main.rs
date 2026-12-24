@@ -1,3 +1,4 @@
+mod cloth;
 mod export;
 mod feet;
 mod fill;
@@ -5,6 +6,7 @@ mod hand;
 mod limb;
 mod model;
 mod motion;
+mod prop;
 mod render;
 mod rig;
 mod solve;
@@ -26,6 +28,23 @@ type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn main() {
     if let Err(e) = run() { eprintln!("error: {e}"); std::process::exit(1); }
+}
+
+/// Keys and the thing to hold, from a list of keys or from {"prop": ..., "keys": [...]}.
+fn script(path: &str) -> Res<(Vec<solve::Key>, Option<prop::Prop>)> {
+    let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+    // Parsed piece by piece so that a typo is named instead of "did not match any variant".
+    let (keys, prop) = if raw.is_array() { (raw, None) } else { (raw["keys"].clone(), raw.get("prop").cloned()) };
+    let mut keys: Vec<solve::Key> = serde_json::from_value(keys)?;
+    let prop: Option<prop::Prop> = prop.map(serde_json::from_value).transpose()?;
+    if let Some(p) = &prop {
+        for k in &mut keys {
+            let g = format!("grip:{}", p.radius);
+            if p.hand == 'r' || p.second.is_some() { k.grip_r = Some(g.clone()); }
+            if p.hand == 'l' || p.second.is_some() { k.grip_l = Some(g); }
+        }
+    }
+    Ok((keys, prop))
 }
 
 /// What the camera follows: the whole body, or one part of it close up.
@@ -77,7 +96,7 @@ fn run() -> Res<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let [cmd, file, rest @ ..] = a.as_slice() else { println!("{HELP}"); return Ok(()) };
     let t = Instant::now();
-    let m = model::Model::load(Path::new(file))?;
+    let mut m = model::Model::load(Path::new(file))?;
     let r = rig::Rig::detect(&m)?;
     let opt = |n: &str| rest.iter().position(|a| a == n).and_then(|i| rest.get(i + 1));
     let num = |n: &str, d: f32| opt(n).and_then(|x| x.parse().ok()).unwrap_or(d);
@@ -107,7 +126,8 @@ fn run() -> Res<()> {
         }
         "pose" => {
             let [keys, out, ..] = rest else { return Err("pose needs <keys.json> <out.glb>".into()) };
-            let keys: Vec<solve::Key> = serde_json::from_slice(&std::fs::read(keys)?)?;
+            let (keys, thing) = script(keys)?;
+            let held = match &thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
             let t1 = Instant::now();
             let solved = fill::solve_keys(&keys);
             let spent = t1.elapsed();
@@ -120,12 +140,14 @@ fn run() -> Res<()> {
             let mut timed = keys.clone();
             for (i, k) in timed.iter_mut().enumerate() { k.t = i as f32; }
             hands(&m, &r, &mut clip, &timed)?;
+            if let (Some(p), Some(node)) = (&thing, held) { prop::second_hand(&m, &r, &mut clip, p, node)?; }
             export::save(Path::new(file), Path::new(out), &m, &[clip])?;
             println!("{out}: {} poses solved in {} ms", keys.len(), spent.as_millis());
         }
         "move" => {
             let [keys, out, ..] = rest else { return Err("move needs <keys.json> <out.glb>".into()) };
-            let keys: Vec<solve::Key> = serde_json::from_slice(&std::fs::read(keys)?)?;
+            let (keys, thing) = script(keys)?;
+            let held = match &thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
             let poses = fill::solve_keys(&keys);
             for (k, s) in keys.iter().zip(&poses) {
                 if !s.misses.is_empty() { println!("  t={}: cannot reach {}", k.t, s.misses.iter().map(|(r, e)| format!("{r} by {:.0} cm", e * 100.0)).collect::<Vec<_>>().join(", ")); }
@@ -136,8 +158,13 @@ fn run() -> Res<()> {
             let mut clip = motion::apply(&m, &r, &mo, "move");
             hands(&m, &r, &mut clip, &keys)?;
             feet::plant(&m, &r, &mut clip, &mo.contacts);
+            if let (Some(p), Some(node)) = (&thing, held) {
+                let far = prop::second_hand(&m, &r, &mut clip, p, node)?;
+                if far > 0.01 { println!("  the second hand misses the handle by up to {:.0} cm: bring the hands closer", far * 100.0); }
+            }
+            let chains = cloth::follow(&m, &r, &mut clip);
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
-            println!("{out}: {:.2} s, {} frames; {note}; {} ms in all", clip.frames.len() as f32 / clip.fps, clip.frames.len(), t.elapsed().as_millis());
+            println!("{out}: {:.2} s, {} frames; {note}; {chains} chains of hair and cloth; {} ms in all", clip.frames.len() as f32 / clip.fps, clip.frames.len(), t.elapsed().as_millis());
         }
         "sheet" => {
             let out = rest.first().ok_or("sheet needs <out.jpg>")?;

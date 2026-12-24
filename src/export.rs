@@ -8,6 +8,8 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
     let glb = gltf::binary::Glb::from_slice(&raw)?;
     let mut doc: Value = serde_json::from_slice(&glb.json)?;
     let mut bin = glb.bin.map(|b| b.into_owned()).unwrap_or_default();
+    let known = doc["nodes"].as_array().map_or(0, Vec::len);
+    for i in known..m.nodes.len() { add_node(&mut doc, &mut bin, m, i); }
     let rest = m.rest();
     let mut anims = Vec::new();
     for clip in clips {
@@ -64,4 +66,40 @@ fn push(doc: &mut Value, bin: &mut Vec<u8>, data: &[f32], kind: &str, range: Opt
     let acc = doc["accessors"].as_array_mut().expect("array");
     acc.push(a);
     acc.len() - 1
+}
+
+/// A node the program added itself, such as a held thing, with its meshes.
+fn add_node(doc: &mut Value, bin: &mut Vec<u8>, m: &Model, i: usize) {
+    for key in ["meshes", "materials"] { if !doc[key].is_array() { doc[key] = json!([]); } }
+    let mut prims = Vec::new();
+    for mesh in m.meshes.iter().filter(|x| x.node == i) {
+        let lo = mesh.pos.iter().copied().reduce(|a, b| a.min(b)).unwrap_or_default();
+        let hi = mesh.pos.iter().copied().reduce(|a, b| a.max(b)).unwrap_or_default();
+        let p = push(doc, bin, &mesh.pos.iter().flat_map(|p| p.to_array()).collect::<Vec<_>>(), "VEC3", None);
+        doc["accessors"][p]["min"] = json!(lo.to_array());
+        doc["accessors"][p]["max"] = json!(hi.to_array());
+        let at = bin.len();
+        for t in mesh.tris.iter().flatten() { bin.extend_from_slice(&t.to_le_bytes()); }
+        let views = doc["bufferViews"].as_array_mut().expect("array");
+        views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": mesh.tris.len() * 12}));
+        let view = views.len() - 1;
+        let acc = doc["accessors"].as_array_mut().expect("array");
+        acc.push(json!({"bufferView": view, "componentType": 5125, "count": mesh.tris.len() * 3, "type": "SCALAR"}));
+        let idx = acc.len() - 1;
+        let mats = doc["materials"].as_array_mut().expect("array");
+        let [r, g, b] = mesh.color;
+        mats.push(json!({"name": mesh.name, "pbrMetallicRoughness": {"baseColorFactor": [r, g, b, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.6}}));
+        prims.push(json!({"attributes": {"POSITION": p}, "indices": idx, "material": mats.len() - 1}));
+    }
+    let meshes = doc["meshes"].as_array_mut().expect("array");
+    meshes.push(json!({"name": m.nodes[i].name, "primitives": prims}));
+    let mesh = meshes.len() - 1;
+    let r = m.nodes[i].rest;
+    let nodes = doc["nodes"].as_array_mut().expect("array");
+    nodes.push(json!({"name": m.nodes[i].name, "mesh": mesh, "translation": r.t.to_array(), "rotation": r.r.to_array(), "scale": r.s.to_array()}));
+    let me = nodes.len() - 1;
+    if let Some(p) = m.nodes[i].parent {
+        if !nodes[p]["children"].is_array() { nodes[p]["children"] = json!([]); }
+        nodes[p]["children"].as_array_mut().expect("array").push(json!(me));
+    }
 }
