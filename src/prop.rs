@@ -103,7 +103,8 @@ pub fn second_hand(m: &Model, r: &Rig, c: &mut Clip, p: &Prop, node: usize) -> R
             let wrist = spot - d * hold;
             let arm = (wrist - (shoulder + w.at(b)) * 0.5).normalize();
             let bend = 1.0 - (d * h.along).dot(arm);
-            let far = wrist.distance(shoulder) * 1.5;
+            let over = (wrist.distance(shoulder) - (w.at(a).distance(w.at(b)) + w.at(b).distance(w.at(h.bone))) * 0.97).max(0.0);
+            let far = wrist.distance(shoulder) * 1.0 + over * 25.0;
             let jump = before.map_or(0.0, |v| v.distance(d * h.along) * 1.2);
             let x = bend + far + jump;
             if x < cost { cost = x; best = d; }

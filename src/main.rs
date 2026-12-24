@@ -1,3 +1,5 @@
+mod arms;
+mod check;
 mod cloth;
 mod export;
 mod feet;
@@ -21,6 +23,7 @@ const HELP: &str = "livebone <command>
   move  <model.glb> <keys.json> <out.glb> [--brain 127.0.0.1:8791] [--seed 1] [--steps 12] [--follow 4]
                                                     a full motion through the keys
   apply <model.glb> <motion.json> <out.glb>         put a motion on this model
+  check <model.glb> [--json]                        sliding, jumps, body and cloth passing through
   sheet <model.glb> <out.jpg> [--count 16]          frames of a clip side by side
   film  <model.glb> <out.gif>                       the clip as a moving picture
         both take --clip <name>  --yaw 60  --pitch 5  --at <bone or role>  --span <share of the height>";
@@ -62,6 +65,12 @@ fn view(m: &model::Model, r: &rig::Rig, p: &model::Pose, s: Shot) -> render::Can
 fn pick<'a>(m: &'a model::Model, name: Option<&String>) -> Res<&'a model::Clip> {
     let c = match name { None => m.clips.first(), Some(n) => m.clips.iter().find(|c| &c.name == n).or_else(|| n.parse::<usize>().ok().and_then(|i| m.clips.get(i))) };
     c.ok_or_else(|| format!("no such clip; this file has: {}", m.clips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")).into())
+}
+
+fn report(m: &model::Model, r: &rig::Rig, c: &model::Clip) {
+    let p = check::run(m, r, c);
+    if p.is_empty() { println!("  check: clean"); }
+    for x in p { println!("  check: frame {:>3}  {} {} {:.1} {}  ({})", x.frame, x.part, x.what, x.amount, x.unit, x.hint); }
 }
 
 /// Hand shapes named in the keys, blended in between. Unnamed hands stay relaxed.
@@ -158,13 +167,23 @@ fn run() -> Res<()> {
             let mut clip = motion::apply(&m, &r, &mo, "move");
             hands(&m, &r, &mut clip, &keys)?;
             feet::plant(&m, &r, &mut clip, &mo.contacts);
+            let caps = cloth::body(&m, &r);
+            arms::clear(&m, &r, &mut clip, &caps, &[]);
             if let (Some(p), Some(node)) = (&thing, held) {
                 let far = prop::second_hand(&m, &r, &mut clip, p, node)?;
                 if far > 0.01 { println!("  the second hand misses the handle by up to {:.0} cm: bring the hands closer", far * 100.0); }
             }
+            if thing.is_some() { arms::clear(&m, &r, &mut clip, &caps, &['l', 'r']); }
             let chains = cloth::follow(&m, &r, &mut clip);
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
             println!("{out}: {:.2} s, {} frames; {note}; {chains} chains of hair and cloth; {} ms in all", clip.frames.len() as f32 / clip.fps, clip.frames.len(), t.elapsed().as_millis());
+            report(&m, &r, &clip);
+        }
+        "check" => {
+            for c in m.clips.iter().filter(|c| opt("--clip").is_none_or(|n| *n == c.name)) {
+                if rest.iter().any(|x| x == "--json") { println!("{}", serde_json::json!({"clip": c.name, "problems": check::run(&m, &r, c)})); }
+                else { println!("{} ({} frames)", c.name, c.frames.len()); report(&m, &r, c); }
+            }
         }
         "sheet" => {
             let out = rest.first().ok_or("sheet needs <out.jpg>")?;

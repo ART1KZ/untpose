@@ -55,7 +55,7 @@ pub fn standing(m: &Model, r: &Rig, c: &Clip, s: &Sole, hint: Option<&[bool]>) -
         let span = ((f + 1).min(n - 1) - f.saturating_sub(1)).max(1) as f32;
         let speed = Vec3::new(z.x - a.x, 0.0, z.z - a.z).length() * c.fps / span;
         let low = s.lowest(&w[f]);
-        let slow = speed < unit * if hint.is_some_and(|h| h[f]) { 0.9 } else { 0.35 };
+        let slow = speed < unit * if hint.is_some_and(|h| h[f]) { 1.0 } else { 0.4 };
         slow && low < unit * 0.07 && b.y < unit * 0.12
     }).collect();
     let gap = (c.fps * 0.08) as usize;

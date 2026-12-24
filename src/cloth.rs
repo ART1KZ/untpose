@@ -1,6 +1,6 @@
 //! Hair, skirts, tails and straps: every chain of bones nobody animates follows the body and stays out of it.
 use crate::{limb::World, model::{Clip, Model}, rig::Rig};
-use glam::{Mat3, Quat, Vec3};
+use glam::{Quat, Vec3};
 
 pub struct Capsule { pub a: usize, pub b: usize, pub ra: f32, pub rb: f32 }
 
@@ -92,7 +92,7 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip) -> usize {
         for (b, (s, far)) in bars.iter().zip(sides) {
             let ab = b.q - b.p;
             let u = ((x - b.p).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
-            let mut need = b.ra + (b.rb - b.ra) * u + 0.012 * unit;
+            let mut need = b.ra + (b.rb - b.ra) * u + 0.014 * unit;
             if first { need = need.min(far + 0.004 * unit); }
             let on = b.p + ab * u;
             let d = x - on;
@@ -106,9 +106,9 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip) -> usize {
         }
         x
     };
-    const SUB: usize = 4;
+    const SUB: usize = 8;
     let dt = 1.0 / (c.fps * SUB as f32);
-    let steady = (60.0 / c.fps).max(0.25);
+    let steady = (240.0 / (c.fps * SUB as f32)).max(0.1);
     let drop = Vec3::NEG_Y * 9.8 * dt * dt;
     let mut now: Vec<Vec<Vec3>> = Vec::new();
     for h in &ch {
@@ -181,6 +181,5 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip) -> usize {
             }
         }
     }
-    let _ = Mat3::IDENTITY;
     ch.len()
 }
