@@ -1,4 +1,5 @@
 mod export;
+mod fill;
 mod model;
 mod motion;
 mod render;
@@ -12,6 +13,8 @@ const HELP: &str = "livebone <command>
   look  <model.glb> [out.png]                       four views of the rest pose
   rig   <model.glb>                                 what every bone is for
   pose  <model.glb> <keys.json> <out.glb>           whole poses from a few hints, one frame per key
+  move  <model.glb> <keys.json> <out.glb> [--brain 127.0.0.1:8791] [--seed 1] [--steps 12] [--follow 4]
+                                                    a full motion through the keys
   apply <model.glb> <motion.json> <out.glb>         put a motion on this model
   sheet <model.glb> <out.jpg> [clip] [yaw] [count]  frames of a clip side by side
   film  <model.glb> <out.gif> [clip] [yaw]          the clip as a moving picture";
@@ -65,16 +68,31 @@ fn run() -> Res<()> {
             let [keys, out, ..] = rest else { return Err("pose needs <keys.json> <out.glb>".into()) };
             let keys: Vec<solve::Key> = serde_json::from_slice(&std::fs::read(keys)?)?;
             let t1 = Instant::now();
-            let solved: Vec<_> = keys.iter().map(|k| solve::solve(k, None)).collect();
+            let solved = fill::solve_keys(&keys);
             let spent = t1.elapsed();
             for (k, s) in keys.iter().zip(&solved) {
                 if !s.misses.is_empty() { println!("  t={}: cannot reach {}", k.t, s.misses.iter().map(|(r, e)| format!("{r} by {:.0} cm", e * 100.0)).collect::<Vec<_>>().join(", ")); }
             }
             let mo = motion::Motion { fps: 1.0, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0,
-                root: solved.iter().map(|s| s.root.to_array()).collect(), rotations: solved.iter().map(|s| s.world.iter().map(|q| q.to_array()).collect()).collect() };
+                root: solved.iter().map(|s| s.root.to_array()).collect(), rotations: solved.iter().map(|s| s.world.iter().map(|q| q.to_array()).collect()).collect(), contacts: Vec::new() };
             let clip = motion::apply(&m, &r, &mo, "keys");
             export::save(Path::new(file), Path::new(out), &m, &[clip])?;
             println!("{out}: {} poses solved in {} ms", keys.len(), spent.as_millis());
+        }
+        "move" => {
+            let [keys, out, ..] = rest else { return Err("move needs <keys.json> <out.glb>".into()) };
+            let opt = |n: &str| rest.iter().position(|a| a == n).and_then(|i| rest.get(i + 1));
+            let keys: Vec<solve::Key> = serde_json::from_slice(&std::fs::read(keys)?)?;
+            let poses = fill::solve_keys(&keys);
+            for (k, s) in keys.iter().zip(&poses) {
+                if !s.misses.is_empty() { println!("  t={}: cannot reach {}", k.t, s.misses.iter().map(|(r, e)| format!("{r} by {:.0} cm", e * 100.0)).collect::<Vec<_>>().join(", ")); }
+            }
+            let o = fill::Options { seed: opt("--seed").and_then(|x| x.parse().ok()).unwrap_or(1), steps: opt("--steps").and_then(|x| x.parse().ok()).unwrap_or(12),
+                follow: opt("--follow").and_then(|x| x.parse().ok()).unwrap_or(4.0), brain: opt("--brain").cloned() };
+            let (mo, note) = fill::fill(&keys, &poses, &o)?;
+            let clip = motion::apply(&m, &r, &mo, "move");
+            export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
+            println!("{out}: {:.2} s, {} frames; {note}; {} ms in all", clip.frames.len() as f32 / clip.fps, clip.frames.len(), t.elapsed().as_millis());
         }
         "sheet" => {
             let out = rest.first().ok_or("sheet needs <out.jpg>")?;

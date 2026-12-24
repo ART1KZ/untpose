@@ -14,6 +14,8 @@ pub struct Motion {
     pub root: Vec<[f32; 3]>,
     /// `rotations[frame][joint]`, xyzw.
     pub rotations: Vec<Vec<[f32; 4]>>,
+    /// Whether the left and the right foot stand, by frame. May be empty.
+    #[serde(default)] pub contacts: Vec<[bool; 2]>,
 }
 
 /// Which joint shows the direction of a bone.

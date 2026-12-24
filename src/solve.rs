@@ -59,6 +59,7 @@ pub struct Solved { pub root: Vec3, pub world: [Quat; N], pub pos: [Vec3; N], pu
 
 fn id(role: &str) -> usize { BODY.iter().position(|b| b.0 == role).expect("known role") }
 pub fn roles() -> Vec<String> { BODY.iter().map(|b| b.0.to_owned()).collect() }
+pub fn parents() -> Vec<usize> { BODY.iter().map(|b| b.1).collect() }
 pub fn rest() -> Vec<[f32; 3]> { BODY.iter().map(|b| b.2).collect() }
 
 fn aim(yaw: f32, lean: f32) -> Vec3 {
