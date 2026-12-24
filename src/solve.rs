@@ -1,0 +1,258 @@
+//! From a few hints about a body to a whole pose.
+//!
+//! Space: metres of a person whose pelvis stands at 1.0. +Y up, +Z forward, +X to the left of the body.
+use glam::{Mat3, Quat, Vec3};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+
+/// Name, parent, rest offset from the pelvis, stiffness about the bone's x, y and z axes.
+const BODY: [(&str, usize, [f32; 3], [f32; 3]); 22] = [
+    ("hips", 0, [0.0, 0.0, 0.0], [0.15, 0.05, 0.15]),
+    ("spine", 0, [0.0, 0.05, 0.0], [0.7, 0.9, 0.9]), ("spine2", 1, [0.0, 0.12, 0.0], [0.7, 0.8, 0.9]), ("chest", 2, [0.0, 0.2, -0.01], [0.7, 0.7, 0.9]),
+    ("neck", 3, [0.0, 0.46, -0.01], [0.7, 0.6, 0.8]), ("head", 4, [0.0, 0.6, 0.03], [0.5, 0.5, 0.7]),
+    ("clavicle.l", 3, [0.02, 0.43, 0.04], [2.0, 1.2, 1.2]), ("arm.l", 6, [0.17, 0.43, -0.01], [0.25, 0.12, 0.12]), ("forearm.l", 7, [0.45, 0.43, -0.01], [0.6, 0.06, 1.5]), ("hand.l", 8, [0.72, 0.43, -0.01], [0.6, 0.5, 0.5]),
+    ("clavicle.r", 3, [-0.02, 0.43, 0.04], [2.0, 1.2, 1.2]), ("arm.r", 10, [-0.17, 0.43, -0.01], [0.25, 0.12, 0.12]), ("forearm.r", 11, [-0.45, 0.43, -0.01], [0.6, 0.06, 1.5]), ("hand.r", 12, [-0.72, 0.43, -0.01], [0.6, 0.5, 0.5]),
+    ("thigh.l", 0, [0.1, -0.08, 0.03], [0.08, 0.35, 0.25]), ("shin.l", 14, [0.1, -0.52, 0.02], [0.05, 1.0, 2.0]), ("foot.l", 15, [0.1, -0.92, -0.02], [0.2, 0.6, 0.6]), ("toe.l", 16, [0.1, -0.97, 0.12], [0.5, 3.0, 3.0]),
+    ("thigh.r", 0, [-0.1, -0.08, 0.03], [0.08, 0.35, 0.25]), ("shin.r", 18, [-0.1, -0.52, 0.02], [0.05, 1.0, 2.0]), ("foot.r", 19, [-0.1, -0.92, -0.02], [0.2, 0.6, 0.6]), ("toe.r", 20, [-0.1, -0.97, 0.12], [0.5, 3.0, 3.0]),
+];
+const N: usize = BODY.len();
+const DOF: usize = N * 3 + 3;
+
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Foot {
+    /// Where the middle of the sole is: left, forward.
+    pub at: [f32; 2],
+    /// Degrees outwards from straight ahead; positive turns the toes to the left.
+    #[serde(default)] pub yaw: f32,
+    /// Degrees the heel is raised while the toes stay down.
+    #[serde(default)] pub heel: f32,
+    /// Height of the whole foot over the ground.
+    #[serde(default)] pub up: f32,
+}
+
+/// Everything is optional: what is left out is filled in.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Key {
+    pub t: f32,
+    pub hips: Option<[f32; 3]>,
+    /// Degrees; positive turns to the left.
+    pub hips_yaw: Option<f32>, pub hips_lean: Option<f32>,
+    pub chest_yaw: Option<f32>, pub chest_lean: Option<f32>, pub chest_side: Option<f32>,
+    pub head: Option<[f32; 3]>,
+    /// A point the eyes look at.
+    pub look: Option<[f32; 3]>,
+    #[serde(rename = "hand.l")] pub hand_l: Option<[f32; 3]>, #[serde(rename = "hand.r")] pub hand_r: Option<[f32; 3]>,
+    #[serde(rename = "elbow.l")] pub elbow_l: Option<[f32; 3]>, #[serde(rename = "elbow.r")] pub elbow_r: Option<[f32; 3]>,
+    #[serde(rename = "knee.l")] pub knee_l: Option<[f32; 3]>, #[serde(rename = "knee.r")] pub knee_r: Option<[f32; 3]>,
+    #[serde(rename = "foot.l")] pub foot_l: Option<Foot>, #[serde(rename = "foot.r")] pub foot_r: Option<Foot>,
+    /// Directions of the fingers and of the palm.
+    #[serde(rename = "fingers.l")] pub fingers_l: Option<[f32; 3]>, #[serde(rename = "fingers.r")] pub fingers_r: Option<[f32; 3]>,
+    #[serde(rename = "palm.l")] pub palm_l: Option<[f32; 3]>, #[serde(rename = "palm.r")] pub palm_r: Option<[f32; 3]>,
+    #[serde(rename = "grip.l")] pub grip_l: Option<String>, #[serde(rename = "grip.r")] pub grip_r: Option<String>,
+}
+
+enum Goal { Point(usize, Vec3, f32), Axis(usize, Vec3, Vec3, f32) }
+
+pub struct Solved { pub root: Vec3, pub world: [Quat; N], pub pos: [Vec3; N], pub misses: BTreeMap<&'static str, f32> }
+
+fn id(role: &str) -> usize { BODY.iter().position(|b| b.0 == role).expect("known role") }
+pub fn roles() -> Vec<String> { BODY.iter().map(|b| b.0.to_owned()).collect() }
+pub fn rest() -> Vec<[f32; 3]> { BODY.iter().map(|b| b.2).collect() }
+
+fn aim(yaw: f32, lean: f32) -> Vec3 {
+    let (y, l) = (yaw.to_radians(), lean.to_radians());
+    Vec3::new(y.sin() * l.cos(), -l.sin(), y.cos() * l.cos())
+}
+
+fn goals(k: &Key) -> Vec<Goal> {
+    let mut g = Vec::new();
+    let mut point = |r: &str, p: Option<[f32; 3]>, w: f32| if let Some(p) = p { g.push(Goal::Point(id(r), p.into(), w)); };
+    point("hips", k.hips, 6.0); point("head", k.head, 4.0);
+    point("hand.l", k.hand_l, 6.0); point("hand.r", k.hand_r, 6.0);
+    point("forearm.l", k.elbow_l, 2.0); point("forearm.r", k.elbow_r, 2.0);
+    point("shin.l", k.knee_l, 2.0); point("shin.r", k.knee_r, 2.0);
+    if k.hips_yaw.is_some() || k.hips_lean.is_some() { g.push(Goal::Axis(id("hips"), Vec3::Z, aim(k.hips_yaw.unwrap_or(0.0), k.hips_lean.unwrap_or(0.0)), 1.5)); }
+    if k.chest_yaw.is_some() || k.chest_lean.is_some() { g.push(Goal::Axis(id("chest"), Vec3::Z, aim(k.chest_yaw.or(k.hips_yaw).unwrap_or(0.0), k.chest_lean.unwrap_or(0.0)), 1.2)); }
+    if let Some(s) = k.chest_side {
+        let yaw = Quat::from_rotation_y(k.chest_yaw.or(k.hips_yaw).unwrap_or(0.0).to_radians());
+        g.push(Goal::Axis(id("chest"), Vec3::X, yaw * Quat::from_rotation_z(s.to_radians()) * Vec3::X, 0.8));
+    }
+    for (side, f) in [("l", k.foot_l), ("r", k.foot_r)] {
+        let Some(f) = f else { continue };
+        let (foot, toe) = (id(&format!("foot.{side}")), id(&format!("toe.{side}")));
+        let turn = Quat::from_rotation_y(f.yaw.to_radians()) * Quat::from_rotation_x(f.heel.to_radians());
+        // The ball of the foot stays where it is when the heel comes up.
+        let ball = Vec3::new(f.at[0], 0.03 + f.up, f.at[1]) + Quat::from_rotation_y(f.yaw.to_radians()) * Vec3::new(0.0, 0.0, 0.07);
+        let ankle = Vec3::from(BODY[foot].2) - Vec3::from(BODY[toe].2);
+        g.push(Goal::Point(toe, ball, 6.0));
+        g.push(Goal::Point(foot, ball + turn * ankle, 6.0));
+        g.push(Goal::Axis(foot, Vec3::X, turn * Vec3::X, 1.0));
+        g.push(Goal::Axis(foot, Vec3::Z, turn * Vec3::Z, 1.0));
+    }
+    for (side, s, fingers, palm) in [("l", 1.0, k.fingers_l, k.palm_l), ("r", -1.0, k.fingers_r, k.palm_r)] {
+        let h = id(&format!("hand.{side}"));
+        if let Some(d) = fingers { g.push(Goal::Axis(h, Vec3::X * s, Vec3::from(d).normalize_or_zero(), 0.8)); }
+        if let Some(d) = palm { g.push(Goal::Axis(h, Vec3::NEG_Y, Vec3::from(d).normalize_or_zero(), 0.6)); }
+    }
+    g
+}
+
+fn forward(root: Vec3, local: &[Quat; N]) -> ([Quat; N], [Vec3; N]) {
+    let (mut w, mut p) = ([Quat::IDENTITY; N], [root; N]);
+    w[0] = local[0];
+    for i in 1..N {
+        let k = BODY[i].1;
+        w[i] = w[k] * local[i];
+        p[i] = p[k] + w[k] * (Vec3::from(BODY[i].2) - Vec3::from(BODY[k].2));
+    }
+    (w, p)
+}
+
+/// Damped least squares over all joints at once, so the whole body takes part in every reach.
+pub fn solve(k: &Key, start: Option<&Solved>) -> Solved {
+    let mut goals = goals(k);
+    let mut root = k.hips.map(Vec3::from).or(start.map(|s| s.root)).unwrap_or(Vec3::Y);
+    let look = k.look.map(Vec3::from);
+    let yaw = k.hips_yaw.or(k.chest_yaw).unwrap_or(0.0).to_radians();
+    let mut local = [Quat::IDENTITY; N];
+    local[0] = Quat::from_rotation_y(yaw);
+    // Arms start down and slightly bent, knees bent forward: the solver keeps to the human side of each joint.
+    for (side, s) in [("l", 1.0f32), ("r", -1.0)] {
+        local[id(&format!("arm.{side}"))] = Quat::from_rotation_z(-1.1 * s);
+        local[id(&format!("forearm.{side}"))] = Quat::from_rotation_y(-0.9 * s);
+        local[id(&format!("thigh.{side}"))] = Quat::from_rotation_x(-0.5);
+        local[id(&format!("shin.{side}"))] = Quat::from_rotation_x(0.9);
+    }
+    let ease = local;
+    let fixed = goals.len();
+    for step in 0..80 {
+        let (w, p) = forward(root, &local);
+        goals.truncate(fixed);
+        if let Some(l) = look { goals.push(Goal::Axis(id("head"), Vec3::Z, (l - p[id("head")] - Vec3::Y * 0.08).normalize_or_zero(), 1.0)); }
+        let mut a = vec![0.0f32; DOF * DOF];
+        let mut b = vec![0.0f32; DOF];
+        for g in &goals {
+            let (j, err, arm, weight, moves) = match *g {
+                Goal::Point(j, t, w) => (j, t - p[j], None, w, true),
+                Goal::Axis(j, ax, t, wt) => { let v = w[j] * ax; (j, t - v, Some(v), wt, false) }
+            };
+            let mut row = [Vec3::ZERO; N];
+            let mut i = j;
+            loop {
+                // d(point) = angle x lever, angle taken in world space.
+                if !(moves && i == j) { row[i] = arm.unwrap_or(p[j] - p[i]); }
+                if i == 0 { break; }
+                i = BODY[i].1;
+            }
+            let ww = weight * weight;
+            let skew = |v: Vec3| Mat3::from_cols(Vec3::new(0.0, -v.z, v.y), Vec3::new(v.z, 0.0, -v.x), Vec3::new(-v.y, v.x, 0.0));
+            let js: Vec<(usize, Mat3)> = (0..N).filter(|i| row[*i] != Vec3::ZERO).map(|i| (i, skew(row[i]))).collect();
+            let blocks: Vec<(usize, Mat3)> = js.into_iter().map(|(i, m)| (i * 3, m)).chain(moves.then_some((N * 3, Mat3::IDENTITY))).collect();
+            for (c0, m0) in &blocks {
+                let r = m0.transpose() * err * ww;
+                for x in 0..3 { b[c0 + x] += r[x]; }
+                for (c1, m1) in &blocks {
+                    let q = m0.transpose() * *m1 * ww;
+                    for x in 0..3 { for y in 0..3 { a[(c0 + x) * DOF + c1 + y] += q.col(y)[x]; } }
+                }
+            }
+        }
+        for i in 0..N {
+            // Pull towards the relaxed pose, stronger about the axes a joint does not like.
+            let off = (local[i] * ease[i].inverse()).normalize();
+            let v = if off.w < 0.0 { -off } else { off }.to_scaled_axis();
+            let parent = if i == 0 { Quat::IDENTITY } else { w[BODY[i].1] };
+            let s = Vec3::from(BODY[i].3) * 0.16;
+            let wr = Mat3::from_quat(parent);
+            let k3 = wr * Mat3::from_diagonal(s * s) * wr.transpose();
+            let r = k3 * (parent * -v);
+            for x in 0..3 {
+                b[i * 3 + x] += r[x];
+                for y in 0..3 { a[(i * 3 + x) * DOF + i * 3 + y] += k3.col(y)[x]; }
+                a[(i * 3 + x) * (DOF + 1)] += 0.02;
+            }
+        }
+        for x in N * 3..DOF { a[x * (DOF + 1)] += 0.01; }
+        let Some(d) = cholesky(&mut a, &b) else { break };
+        let mut big = 0.0f32;
+        for i in 0..N {
+            let v = Vec3::from_slice(&d[i * 3..]).clamp_length_max(0.5);
+            big = big.max(v.length());
+            let parent = if i == 0 { Quat::IDENTITY } else { w[BODY[i].1] };
+            local[i] = (Quat::from_scaled_axis(parent.inverse() * v) * local[i]).normalize();
+            limit(i, &mut local[i]);
+        }
+        root += Vec3::from_slice(&d[N * 3..]).clamp_length_max(0.3);
+        if step > 8 && big < 2e-3 { break; }
+    }
+    let (world, pos) = forward(root, &local);
+    let mut misses = BTreeMap::new();
+    for g in &goals { if let Goal::Point(j, t, _) = g { let e = t.distance(pos[*j]); if e > 0.02 { misses.insert(BODY[*j].0, e); } } }
+    Solved { root, world, pos, misses }
+}
+
+/// Knees and elbows are hinges that bend one way only.
+fn limit(i: usize, q: &mut Quat) {
+    let name = BODY[i].0;
+    let (axis, sign) = match name { "shin.l" | "shin.r" => (Vec3::X, 1.0), "forearm.l" => (Vec3::Y, -1.0), "forearm.r" => (Vec3::Y, 1.0), _ => return };
+    let (swing, twist) = split(*q, axis);
+    let mut a = 2.0 * twist.xyz().dot(axis).atan2(twist.w);
+    if a > std::f32::consts::PI { a -= std::f32::consts::TAU; } else if a < -std::f32::consts::PI { a += std::f32::consts::TAU; }
+    let a = (a * sign).clamp(0.03, 2.6) * sign;
+    *q = (swing * Quat::from_axis_angle(axis, a)).normalize();
+}
+
+pub fn split(q: Quat, axis: Vec3) -> (Quat, Quat) {
+    let p = axis * q.xyz().dot(axis);
+    let t = Quat::from_xyzw(p.x, p.y, p.z, q.w);
+    let t = if t.length_squared() < 1e-9 { Quat::IDENTITY } else { t.normalize() };
+    ((q * t.inverse()).normalize(), t)
+}
+
+fn cholesky(a: &mut [f32], b: &[f32]) -> Option<Vec<f32>> {
+    let n = b.len();
+    for j in 0..n {
+        let mut d = a[j * n + j];
+        for k in 0..j { d -= a[j * n + k] * a[j * n + k]; }
+        if d <= 0.0 { return None; }
+        let d = d.sqrt();
+        a[j * n + j] = d;
+        for i in j + 1..n {
+            let mut s = a[i * n + j];
+            for k in 0..j { s -= a[i * n + k] * a[j * n + k]; }
+            a[i * n + j] = s / d;
+        }
+    }
+    let mut y = b.to_vec();
+    for i in 0..n { for k in 0..i { y[i] -= a[i * n + k] * y[k]; } y[i] /= a[i * n + i]; }
+    for i in (0..n).rev() { for k in i + 1..n { y[i] -= a[k * n + i] * y[k]; } y[i] /= a[i * n + i]; }
+    Some(y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reaches_what_it_is_asked_for() {
+        let foot = |x, z| Some(Foot { at: [x, z], yaw: 0.0, heel: 0.0, up: 0.0 });
+        let k = Key { hips: Some([0.0, 0.85, 0.0]), foot_l: foot(0.1, 0.25), foot_r: foot(-0.1, -0.2), hand_r: Some([-0.05, 1.3, 0.5]), ..Key::default() };
+        let s = solve(&k, None);
+        assert!(s.misses.is_empty(), "{:?}", s.misses);
+    }
+
+    #[test]
+    fn knees_never_bend_backwards() {
+        let k = Key { hips: Some([0.0, 0.6, 0.0]), foot_l: Some(Foot { at: [0.1, 0.0], yaw: 0.0, heel: 0.0, up: 0.0 }), foot_r: Some(Foot { at: [-0.1, 0.0], yaw: 0.0, heel: 0.0, up: 0.0 }), ..Key::default() };
+        let s = solve(&k, None);
+        for side in ["l", "r"] { assert!(s.pos[id(&format!("shin.{side}"))].z > s.pos[id(&format!("foot.{side}"))].z); }
+    }
+
+    #[test]
+    fn an_impossible_reach_is_reported() {
+        let k = Key { hips: Some([0.0, 1.0, 0.0]), hand_l: Some([0.0, 1.4, 3.0]), ..Key::default() };
+        assert!(solve(&k, None).misses.contains_key("hand.l"));
+    }
+}

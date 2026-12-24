@@ -3,6 +3,7 @@ mod model;
 mod motion;
 mod render;
 mod rig;
+mod solve;
 use glam::Vec3;
 use rayon::prelude::*;
 use std::{path::Path, time::Instant};
@@ -10,6 +11,7 @@ use std::{path::Path, time::Instant};
 const HELP: &str = "livebone <command>
   look  <model.glb> [out.png]                       four views of the rest pose
   rig   <model.glb>                                 what every bone is for
+  pose  <model.glb> <keys.json> <out.glb>           whole poses from a few hints, one frame per key
   apply <model.glb> <motion.json> <out.glb>         put a motion on this model
   sheet <model.glb> <out.jpg> [clip] [yaw] [count]  frames of a clip side by side
   film  <model.glb> <out.gif> [clip] [yaw]          the clip as a moving picture";
@@ -58,6 +60,21 @@ fn run() -> Res<()> {
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
             println!("{out}: '{}' {} frames at {} fps, {} ms{}", clip.name, clip.frames.len(), clip.fps, t.elapsed().as_millis(),
                 if missing.is_empty() { String::new() } else { format!("; this rig has no {}", missing.join(", ")) });
+        }
+        "pose" => {
+            let [keys, out, ..] = rest else { return Err("pose needs <keys.json> <out.glb>".into()) };
+            let keys: Vec<solve::Key> = serde_json::from_slice(&std::fs::read(keys)?)?;
+            let t1 = Instant::now();
+            let solved: Vec<_> = keys.iter().map(|k| solve::solve(k, None)).collect();
+            let spent = t1.elapsed();
+            for (k, s) in keys.iter().zip(&solved) {
+                if !s.misses.is_empty() { println!("  t={}: cannot reach {}", k.t, s.misses.iter().map(|(r, e)| format!("{r} by {:.0} cm", e * 100.0)).collect::<Vec<_>>().join(", ")); }
+            }
+            let mo = motion::Motion { fps: 1.0, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0,
+                root: solved.iter().map(|s| s.root.to_array()).collect(), rotations: solved.iter().map(|s| s.world.iter().map(|q| q.to_array()).collect()).collect() };
+            let clip = motion::apply(&m, &r, &mo, "keys");
+            export::save(Path::new(file), Path::new(out), &m, &[clip])?;
+            println!("{out}: {} poses solved in {} ms", keys.len(), spent.as_millis());
         }
         "sheet" => {
             let out = rest.first().ok_or("sheet needs <out.jpg>")?;
