@@ -2,6 +2,7 @@ mod arms;
 mod check;
 mod cloth;
 mod export;
+mod face;
 mod feet;
 mod fill;
 mod hand;
@@ -22,11 +23,13 @@ const HELP: &str = "livebone <command>
   pose  <model.glb> <keys.json> <out.glb>           whole poses from a few hints, one frame per key
   move  <model.glb> <keys.json> <out.glb> [--brain 127.0.0.1:8791] [--seed 1] [--steps 12] [--follow 4]
                                                     a full motion through the keys
+  face  <model.glb> <face.json> <out.glb> [--time 4] moods, gaze, blinking and lips, over a clip or over the rest pose
   apply <model.glb> <motion.json> <out.glb>         put a motion on this model
   check <model.glb> [--json]                        sliding, jumps, body and cloth passing through
   sheet <model.glb> <out.jpg> [--count 16]          frames of a clip side by side
   film  <model.glb> <out.gif>                       the clip as a moving picture
-        both take --clip <name>  --yaw 60  --pitch 5  --at <bone or role>  --span <share of the height>";
+        both take --clip <name>  --yaw 60  --pitch 5  --at <bone or role>  --span <share of the height>
+        check, sheet and film also take --from and --to in seconds";
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn main() {
@@ -34,10 +37,10 @@ fn main() {
 }
 
 /// Keys and the thing to hold, from a list of keys or from {"prop": ..., "keys": [...]}.
-fn script(path: &str) -> Res<(Vec<solve::Key>, Option<prop::Prop>)> {
+fn script(path: &str) -> Res<(Vec<solve::Key>, Option<prop::Prop>, Option<face::Face>)> {
     let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
     // Parsed piece by piece so that a typo is named instead of "did not match any variant".
-    let (keys, prop) = if raw.is_array() { (raw, None) } else { (raw["keys"].clone(), raw.get("prop").cloned()) };
+    let (keys, prop, face) = if raw.is_array() { (raw, None, None) } else { (raw["keys"].clone(), raw.get("prop").cloned(), raw.get("face").cloned()) };
     let mut keys: Vec<solve::Key> = serde_json::from_value(keys)?;
     let prop: Option<prop::Prop> = prop.map(serde_json::from_value).transpose()?;
     if let Some(p) = &prop {
@@ -47,7 +50,7 @@ fn script(path: &str) -> Res<(Vec<solve::Key>, Option<prop::Prop>)> {
             if p.hand == 'l' || p.second.is_some() { k.grip_l = Some(g); }
         }
     }
-    Ok((keys, prop))
+    Ok((keys, prop, face.map(serde_json::from_value).transpose()?))
 }
 
 /// What the camera follows: the whole body, or one part of it close up.
@@ -110,6 +113,13 @@ fn run() -> Res<()> {
     let opt = |n: &str| rest.iter().position(|a| a == n).and_then(|i| rest.get(i + 1));
     let num = |n: &str, d: f32| opt(n).and_then(|x| x.parse().ok()).unwrap_or(d);
     let at = match opt("--at") { Some(n) => Some(r.get(n).or_else(|| m.find(n)).ok_or_else(|| format!("no bone or role '{n}'"))?), None => None };
+    // --from and --to cut every clip before anything else happens to it, in seconds.
+    let (from, to) = (num("--from", 0.0), num("--to", f32::MAX));
+    for c in &mut m.clips {
+        let a = ((from * c.fps) as usize).min(c.frames.len() - 1);
+        let b = ((to * c.fps).min(1e6) as usize + 1).clamp(a + 1, c.frames.len());
+        c.frames = c.frames[a..b].to_vec();
+    }
     let shot = |w: usize, h: usize| Shot { yaw: num("--yaw", 60.0), pitch: num("--pitch", 5.0), at, span: num("--span", if at.is_some() { 0.3 } else { 1.25 }), w, h };
     match cmd.as_str() {
         "look" => {
@@ -135,7 +145,8 @@ fn run() -> Res<()> {
         }
         "pose" => {
             let [keys, out, ..] = rest else { return Err("pose needs <keys.json> <out.glb>".into()) };
-            let (keys, thing) = script(keys)?;
+            let (keys, thing, mood) = script(keys)?;
+            let _ = &mood;
             let held = match &thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
             let t1 = Instant::now();
             let solved = fill::solve_keys(&keys);
@@ -155,7 +166,7 @@ fn run() -> Res<()> {
         }
         "move" => {
             let [keys, out, ..] = rest else { return Err("move needs <keys.json> <out.glb>".into()) };
-            let (keys, thing) = script(keys)?;
+            let (keys, thing, mood) = script(keys)?;
             let held = match &thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
             let poses = fill::solve_keys(&keys);
             for (k, s) in keys.iter().zip(&poses) {
@@ -174,10 +185,22 @@ fn run() -> Res<()> {
                 if far > 0.01 { println!("  the second hand misses the handle by up to {:.0} cm: bring the hands closer", far * 100.0); }
             }
             if thing.is_some() { arms::clear(&m, &r, &mut clip, &caps, &['l', 'r']); }
+            for n in face::act(&m, &r, &mut clip, &mood.unwrap_or_default())? { println!("  {n}"); }
             let chains = cloth::follow(&m, &r, &mut clip);
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
             println!("{out}: {:.2} s, {} frames; {note}; {chains} chains of hair and cloth; {} ms in all", clip.frames.len() as f32 / clip.fps, clip.frames.len(), t.elapsed().as_millis());
             report(&m, &r, &clip);
+        }
+        "face" => {
+            let [spec, out, ..] = rest else { return Err("face needs <face.json> <out.glb>".into()) };
+            let f: face::Face = serde_json::from_slice(&std::fs::read(spec)?)?;
+            let mut clip = if m.clips.is_empty() {
+                let n = (num("--time", 4.0) * 30.0) as usize;
+                model::Clip { name: "face".into(), fps: 30.0, frames: vec![m.rest(); n] }
+            } else { let c = pick(&m, opt("--clip"))?; model::Clip { name: c.name.clone(), fps: c.fps, frames: c.frames.clone() } };
+            for n in face::act(&m, &r, &mut clip, &f)? { println!("  {n}"); }
+            export::save(Path::new(file), Path::new(out), &m, &[clip])?;
+            println!("{out}: {} ms", t.elapsed().as_millis());
         }
         "check" => {
             for c in m.clips.iter().filter(|c| opt("--clip").is_none_or(|n| *n == c.name)) {

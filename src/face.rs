@@ -1,0 +1,237 @@
+//! The face: moods that build up and fade, eyes that lead the head, blinking, and lips that follow a text.
+use crate::{limb::World, model::{Clip, Model}, rig::Rig};
+use glam::{Quat, Vec3};
+use serde::Deserialize;
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Mood {
+    pub t: f32,
+    /// calm, smile, laugh, smirk, serious, angry, tired, sad or surprised.
+    pub mood: String,
+    #[serde(default = "one")] pub strength: f32,
+}
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Gaze {
+    pub t: f32,
+    /// Degrees from straight ahead of the head: left, up.
+    pub to: [f32; 2],
+}
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Line { pub t: f32, pub text: String, /** Seconds; guessed from the text when left out. */ pub time: Option<f32> }
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Face {
+    #[serde(default)] pub moods: Vec<Mood>,
+    #[serde(default)] pub gaze: Vec<Gaze>,
+    #[serde(default)] pub say: Vec<Line>,
+    /// 0 is a calm realistic face, 1 is anime: faster changes, clearer holds, bigger shapes.
+    #[serde(default)] pub anime: f32,
+    #[serde(default)] pub seed: u64,
+}
+fn one() -> f32 { 1.0 }
+
+const MOODS: [(&str, &[&str]); 8] = [
+    ("smile", &["smile", "joy", "happy", "fun"]), ("laugh", &["laugh"]), ("smirk", &["smirk"]), ("serious", &["serious"]),
+    ("angry", &["angry", "anger"]), ("tired", &["tired", "sleepy", "relaxed"]), ("sad", &["sad", "sorrow"]), ("surprised", &["surprise"]),
+];
+const VOWELS: [&str; 5] = ["a", "i", "u", "e", "o"];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Part { Eyes, Mouth, Both }
+
+/// Shapes of a model sorted by what they do. Every list holds (mesh, shape).
+struct Shapes { moods: Vec<Vec<(usize, usize, Part)>>, vowels: Vec<Vec<(usize, usize)>>, blink: Vec<(usize, usize)>, left: Vec<(usize, usize)>, right: Vec<(usize, usize)> }
+
+impl Shapes {
+    fn of(m: &Model) -> Shapes {
+        let mut s = Shapes { moods: vec![Vec::new(); MOODS.len()], vowels: vec![Vec::new(); 5], blink: Vec::new(), left: Vec::new(), right: Vec::new() };
+        for (k, mesh) in m.meshes.iter().enumerate() {
+            for (i, shape) in mesh.shapes.iter().enumerate() {
+                let full = shape.name.to_lowercase();
+                let n = full.rsplit(['.', ':']).next().unwrap_or(&full);
+                let last = n.rsplit('_').next().unwrap_or(n);
+                if n.contains("blink") || n.contains("eye_close") || n == "wink" {
+                    if n.contains("left") || last == "l" { s.left.push((k, i)); } else if n.contains("right") || last == "r" { s.right.push((k, i)); } else { s.blink.push((k, i)); }
+                    continue;
+                }
+                let mouth = n.contains("mouth") || n.contains("mth");
+                let eyes = n.contains("eye") || n.contains("brw") || n.contains("brow");
+                if let Some(v) = VOWELS.iter().position(|v| last == *v || last == format!("{v}{v}")).filter(|_| !eyes) { s.vowels[v].push((k, i)); continue; }
+                if let Some(q) = MOODS.iter().position(|(_, w)| w.iter().any(|w| n.contains(w))) {
+                    s.moods[q].push((k, i, if mouth { Part::Mouth } else if eyes { Part::Eyes } else { Part::Both }));
+                }
+            }
+        }
+        // Whole-face shapes would double the separate halves.
+        for l in &mut s.moods { if l.iter().any(|x| x.2 != Part::Both) { l.retain(|x| x.2 != Part::Both); } }
+        s
+    }
+}
+
+struct Dice(u64);
+impl Dice {
+    fn next(&mut self) -> f32 { self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407); ((self.0 >> 33) as f32) / (1u64 << 31) as f32 }
+}
+
+fn ease(u: f32) -> f32 { let u = u.clamp(0.0, 1.0); u * u * (3.0 - 2.0 * u) }
+
+/// Attack with a small overshoot, then a weaker hold that keeps drifting.
+fn life(t: f32, rise: f32, anime: f32, seed: f32) -> f32 {
+    if t <= 0.0 { return 0.0; }
+    let up = ease(t / rise);
+    let peak = 1.0 + 0.12 * (1.0 - (t / rise - 1.0).abs()).max(0.0);
+    let hold = 1.0 - (0.22 - 0.14 * anime) * ease((t - rise * 2.0) / 0.9);
+    let drift = 1.0 + (1.0 - anime * 0.7) * 0.05 * ((t * 1.7 + seed).sin() + (t * 2.9 + seed * 2.0).sin());
+    up * peak * hold * drift
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Sound { Vowel(usize), Closed, Other }
+
+fn sounds(text: &str) -> Vec<(Sound, f32)> {
+    let mut out: Vec<(Sound, f32)> = Vec::new();
+    for c in text.to_lowercase().chars() {
+        let s = match c {
+            'а' | 'я' | 'a' => (Sound::Vowel(0), 0.115), 'и' | 'ы' | 'i' | 'y' => (Sound::Vowel(1), 0.095), 'у' | 'ю' | 'u' | 'w' => (Sound::Vowel(2), 0.1),
+            'э' | 'е' | 'e' => (Sound::Vowel(3), 0.1), 'о' | 'ё' | 'o' => (Sound::Vowel(4), 0.115),
+            'м' | 'б' | 'п' | 'm' | 'b' | 'p' => (Sound::Closed, 0.075),
+            ',' | ';' | '–' | '-' => (Sound::Closed, 0.18), '.' | '!' | '?' | '…' => (Sound::Closed, 0.32),
+            ' ' => (Sound::Other, 0.03), 'ь' | 'ъ' => continue,
+            c if c.is_alphabetic() => (Sound::Other, 0.06), _ => continue,
+        };
+        match out.last_mut() { Some(l) if l.0 == s.0 && s.0 != Sound::Other => l.1 += s.1 * 0.5, _ => out.push(s) }
+    }
+    out
+}
+
+/// Returns a note about what this model cannot show.
+pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face) -> Result<Vec<String>, String> {
+    let shapes = Shapes::of(m);
+    let mut notes = Vec::new();
+    let mut moods = Vec::new();
+    for x in &f.moods {
+        if x.mood == "calm" { moods.push((x.t, None, 1.0)); continue; }
+        let k = MOODS.iter().position(|q| q.0 == x.mood).ok_or_else(|| format!("unknown mood '{}', known: calm, {}", x.mood, MOODS.map(|q| q.0).join(", ")))?;
+        if shapes.moods[k].is_empty() { notes.push(format!("this face has no shape for '{}'", x.mood)); }
+        moods.push((x.t, Some(k), x.strength));
+    }
+    moods.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let end = c.frames.len() as f32 / c.fps;
+    let mut dice = Dice(f.seed.wrapping_add(0x9e37_79b9_7f4a_7c15));
+
+    // Blinks: on their own, together with a big look away, and just before a new mood.
+    let mut blinks: Vec<f32> = Vec::new();
+    let mut t = 0.6 + dice.next() * 1.6;
+    while t < end { blinks.push(t); if dice.next() < 0.18 { blinks.push(t + 0.28); } t += 1.6 + dice.next() * 3.4; }
+    let mut gaze = f.gaze.clone();
+    gaze.sort_by(|a, b| a.t.total_cmp(&b.t));
+    let mut from = [0.0f32; 2];
+    for g in &gaze { if (g.to[0] - from[0]).hypot(g.to[1] - from[1]) > 14.0 { blinks.push(g.t - 0.02); } from = g.to; }
+    for x in moods.iter().filter(|x| x.0 > 0.2) { blinks.push(x.0 - 0.1); }
+    blinks.sort_by(f32::total_cmp);
+    blinks.dedup_by(|a, b| *a - *b < 0.25);
+
+    let mut speech: Vec<(f32, f32, Sound)> = Vec::new();
+    for l in &f.say {
+        let s = sounds(&l.text);
+        let sum: f32 = s.iter().map(|x| x.1).sum::<f32>().max(1e-3);
+        let k = l.time.map_or(1.0, |t| t / sum);
+        let mut at = l.t;
+        for (x, d) in s { speech.push((at, at + d * k, x)); at += d * k; }
+        if at > end + 0.05 { notes.push(format!("the line '{}' ends at {at:.1} s, after the clip", l.text.chars().take(24).collect::<String>())); }
+    }
+    if !speech.is_empty() && shapes.vowels.iter().all(Vec::is_empty) { notes.push("this face has no mouth shapes for speech".into()); }
+
+    let rise = 0.24 - 0.13 * f.anime;
+    let big = 1.0 + 0.1 * f.anime;
+    let eyes: Vec<usize> = ["eye.l", "eye.r"].iter().filter_map(|e| r.get(e)).collect();
+    let head = r.get("head");
+    for (i, p) in c.frames.iter_mut().enumerate() {
+        let t = i as f32 / c.fps;
+        // Lips and moods of drawn animation change on every second frame of 24.
+        let step = |t: f32| if f.anime > 0.5 { (t * 12.0).floor() / 12.0 } else { t };
+        let tm = step(t);
+        for w in &mut p.shapes { w.fill(0.0); }
+        let mut set = |(k, i): (usize, usize), v: f32| { let w = &mut p.shapes[k][i]; *w = (*w + v).clamp(0.0, 1.0); };
+
+        let talk = speech.iter().filter(|s| t > s.0 - 0.05 && t < s.1 + 0.05).count() > 0;
+        let mut lids = 0.0f32;
+        for (n, x) in moods.iter().enumerate() {
+            let next = moods.get(n + 1).map_or(f32::MAX, |y| y.0);
+            let Some(k) = x.1 else { continue };
+            for &(mesh, shape, part) in &shapes.moods[k] {
+                // The eyes know first, the mouth follows.
+                let lag = if part == Part::Mouth { 0.07 * (1.0 - 0.5 * f.anime) } else { 0.0 };
+                let on = life(t - x.0 - lag, rise, f.anime, n as f32 * 2.3 + if part == Part::Mouth { 1.0 } else { 0.0 });
+                let off = 1.0 - ease((t - next - lag) / (rise * 1.3));
+                let quiet = if part == Part::Mouth && talk { 0.45 } else { 1.0 };
+                let v = on * off * x.2 * big * quiet;
+                set((mesh, shape), v);
+                if part != Part::Mouth && matches!(MOODS[k].0, "laugh" | "smile") { lids = lids.max(v * if MOODS[k].0 == "laugh" { 1.0 } else { 0.35 }); }
+            }
+        }
+
+        let mut close = 0.0f32;
+        for (n, b) in blinks.iter().enumerate() {
+            let d = t - b;
+            let (down, hold, up) = (0.07, 0.03, 0.13);
+            let v = if d < 0.0 { 0.0 } else if d < down { ease(d / down) } else if d < down + hold { 1.0 } else { 1.0 - ease((d - down - hold) / up) };
+            close = close.max(v * if n % 5 == 3 { 0.7 } else { 1.0 });
+        }
+        let close = close * (1.0 - lids).max(0.0);
+        if shapes.blink.is_empty() { for x in shapes.left.iter().chain(&shapes.right) { set(*x, close); } } else { for x in &shapes.blink { set(*x, close); } }
+
+        // Neighbouring sounds melt into each other, closed lips always win.
+        let mut open = [0.0f32; 5];
+        let mut shut = 0.0f32;
+        for (a, b, s) in &speech {
+            let w = ((tm - (a - 0.05)) / 0.06).min((b + 0.05 - tm) / 0.06).clamp(0.0, 1.0);
+            match s { Sound::Vowel(v) => open[*v] = open[*v].max(ease(w)), Sound::Closed => shut = shut.max(ease(w)), Sound::Other => {} }
+        }
+        let total: f32 = open.iter().sum::<f32>().max(1.0);
+        for (v, list) in shapes.vowels.iter().enumerate() {
+            let loud = 0.62 + 0.2 * (t * 5.1 + v as f32).sin().abs() + 0.12 * f.anime;
+            for x in list { set(*x, open[v] / total * (1.0 - shut) * loud); }
+        }
+
+        // Eyes jump to the new spot; tiny jumps never stop.
+        let mut look = [0.0f32; 2];
+        for g in &gaze { let u = ease((t - g.t) / 0.05); for k in 0..2 { look[k] += (g.to[k] - look[k]) * u; } }
+        let tick = (t / 0.41).floor();
+        let mut d = Dice((tick as u64).wrapping_mul(977).wrapping_add(f.seed * 31 + 7));
+        d.next();
+        look[0] += (d.next() - 0.5) * 2.2;
+        look[1] += (d.next() - 0.5) * 1.4;
+        if eyes.is_empty() { continue; }
+        let w = World::of(m, p);
+        let rest = World::of(m, &m.rest());
+        if let Some(h) = head {
+            let turn = w.rot(h) * rest.rot(h).inverse();
+            let wide = 1.0 - 0.5 * f.anime; // Large drawn irises reach the corner sooner.
+            let left = Vec3::Y.cross(r.forward);
+            let q = turn * Quat::from_axis_angle(Vec3::Y, (look[0] * wide).clamp(-30.0, 30.0).to_radians()) * Quat::from_axis_angle(left, -(look[1] * wide).clamp(-18.0, 18.0).to_radians());
+            for &e in &eyes { crate::limb::set_rot(m, p, &w, e, q * rest.rot(e)); }
+        }
+    }
+    Ok(notes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn russian_and_english_give_mouth_sounds() {
+        let s: Vec<Sound> = sounds("мама").into_iter().map(|x| x.0).collect();
+        assert_eq!(s, [Sound::Closed, Sound::Vowel(0), Sound::Closed, Sound::Vowel(0)]);
+        assert!(sounds("Bob").iter().any(|x| x.0 == Sound::Vowel(4)));
+    }
+    #[test]
+    fn a_mood_grows_and_then_settles() {
+        assert_eq!(life(0.0, 0.2, 0.0, 0.0), 0.0);
+        assert!(life(0.2, 0.2, 0.0, 0.0) > life(0.08, 0.2, 0.0, 0.0));
+        assert!(life(2.5, 0.2, 0.0, 0.0) < 0.95);
+    }
+}
