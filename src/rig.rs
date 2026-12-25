@@ -13,6 +13,8 @@ pub struct Rig {
     /// Chains that start in the body and stand on the ground.
     pub legs: Vec<Limb>,
     #[serde(skip)] pub forward: Vec3,
+    /// Where the elbow or knee points when the limb bends, seen from its upper bone.
+    #[serde(skip)] pub hinge: BTreeMap<usize, Vec3>,
     /// Where the ground is in the space of the model.
     pub floor: f32,
     /// Height of the pelvis over the soles in the rest pose, in metres of the model.
@@ -37,7 +39,7 @@ impl Rig {
         let root = m.order.first().copied().unwrap_or(0);
         let at = w.first().map_or(Vec3::ZERO, |_| w[root].w_axis.truncate());
         let size = (max - min).max_element().max(1e-3);
-        Rig { kind: "no skeleton", roles: BTreeMap::from([("hips".to_owned(), root)]), legs: Vec::new(), forward: Vec3::Z, floor: min.y, hip_height: size * 0.5, height: (max.y - min.y).max(1e-3), center: (min + max) * 0.5 - at, size, loose: Vec::new() }
+        Rig { kind: "no skeleton", roles: BTreeMap::from([("hips".to_owned(), root)]), legs: Vec::new(), forward: Vec3::Z, hinge: BTreeMap::new(), floor: min.y, hip_height: size * 0.5, height: (max.y - min.y).max(1e-3), center: (min + max) * 0.5 - at, size, loose: Vec::new() }
     }
 
     pub fn detect(m: &Model) -> Result<Rig, String> {
@@ -101,8 +103,23 @@ impl Rig {
         let loose = (0..m.nodes.len()).filter(|i| m.is_bone[*i] && !used.contains(i)).collect();
         let center = if kind == "biped" || lo > hi { Vec3::new(0.0, lo + height * 0.48 - at(hips).y, 0.0) } else { (min + max) * 0.5 - at(hips) };
         let size = if kind == "biped" { height } else { (max - min).max_element().max(height) };
-        Ok(Rig { floor: lo, center, size, kind, hip_height: at(hips).y - lo, height, roles, legs, forward, loose })
+        let hinge = hinges(m, &world, &roles, &legs, forward);
+        Ok(Rig { floor: lo, center, size, kind, hip_height: at(hips).y - lo, height, roles, legs, forward, hinge, loose })
     }
+}
+
+/// A limb that is bent in the rest pose shows its own way; a straight one bends as a person does: elbows back, knees forward.
+fn hinges(m: &Model, world: &[glam::Mat4], roles: &BTreeMap<String, usize>, legs: &[Limb], forward: Vec3) -> BTreeMap<usize, Vec3> {
+    let at = |i: usize| world[i].w_axis.truncate();
+    let arms = ["l", "r"].iter().filter_map(|s| Some((vec![*roles.get(&format!("arm.{s}"))?, *roles.get(&format!("forearm.{s}"))?, *roles.get(&format!("hand.{s}"))?], -forward)));
+    let _ = m;
+    arms.chain(legs.iter().filter(|l| l.bones.len() > 2).map(|l| (l.bones.clone(), forward))).map(|(b, usual)| {
+        let (a, j, z) = (at(b[0]), at(b[1]), at(b[2]));
+        let line = (z - a).normalize_or(Vec3::NEG_Y);
+        let own = (j - a) - line * (j - a).dot(line);
+        let way = if own.length() > a.distance(z) * 0.04 { own.normalize() } else { usual };
+        (b[0], world[b[0]].to_scale_rotation_translation().1.inverse() * way)
+    }).collect()
 }
 
 /// Everything between pelvis and head is spine or neck, however many bones there are and whatever they are called.

@@ -1,0 +1,531 @@
+//! One calculation for the whole motion. Keys, standing feet, the ground, flight, balance, a second hand on a handle
+//! and bodies that must not pass through themselves are weighed together over all frames, so no wish undoes another.
+use crate::{air, band::Band, balance, feet, field::{Fields, Placed}, hand::Hand, limb::World, model::{Clip, Model, Pose}, prop::Prop, rig::Rig, solve::Key, touch::{Body, Kind}};
+use glam::{Mat3, Quat, Vec3};
+use rayon::prelude::*;
+
+/// Between two frames the body is looked at this many times, so nothing slips through unseen.
+const FINE: usize = 3;
+
+pub struct Point { pub frame: usize, pub bone: usize, pub at: Vec3, pub to: Vec3, pub weight: f32, pub name: String }
+pub struct Axis { pub frame: usize, pub bone: usize, pub at: Vec3, pub to: Vec3, pub weight: f32 }
+/// A foot that stands: the ball stays on its spot, the heel is down unless it was raised on purpose.
+pub struct Stand { pub foot: usize, pub from: usize, pub to: usize, pub spot: Vec3 }
+/// The other hand on a handle: a point and an axis of the hand lie on a point and the axis of the thing.
+pub struct Second { hand: usize, at: Vec3, axis: Vec3, thing: usize, down: Vec3 }
+
+/// What the motion has to do. Everything it leaves open stays as the source moves.
+#[derive(Default)]
+pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, pub looks: Vec<(usize, Vec3, f32)>, pub stands: Vec<Stand>, pub second: Option<Second> }
+
+impl Plan {
+    /// A foot that a key speaks about stands where the key says, every other one where the source puts it.
+    /// Two keys with two places mean a step between them, whatever the source thinks.
+    pub fn stand(&mut self, stands: Vec<(usize, usize, usize, Vec3)>, floor: f32, unit: f32) {
+        for (foot, from, to, spot) in stands {
+            let name = if foot == 0 { "foot.l" } else { "foot.r" };
+            let mut told: Vec<(usize, Vec3)> = self.points.iter().filter(|p| p.name == name && p.frame >= from && p.frame <= to).map(|p| (p.frame, p.to)).collect();
+            told.sort_by_key(|x| x.0);
+            if told.is_empty() { self.stands.push(Stand { foot, from, to, spot }); continue; }
+            let up = |p: Vec3| p.y > floor + 0.05 * unit;
+            let same = |a: Vec3, b: Vec3| Vec3::new(a.x - b.x, 0.0, a.z - b.z).length() < 0.04 * unit && !up(a) && !up(b);
+            let mut k = 0;
+            while k < told.len() {
+                let a = k;
+                while k + 1 < told.len() && same(told[a].1, told[k + 1].1) { k += 1; }
+                let first = if a == 0 { from } else { told[a].0 };
+                let last = if k + 1 == told.len() { to } else { told[k].0 };
+                if !up(told[a].1) && last > first { self.stands.push(Stand { foot, from: first, to: last, spot: told[a..=k].iter().map(|x| x.1).sum::<Vec3>() / (k + 1 - a) as f32 }); }
+                k += 1;
+            }
+        }
+    }
+}
+
+struct Joint { node: usize, stay: Mat3 }
+
+/// Skin of an arm or a leg that must stay out of everything else.
+struct Limb { skin: Vec<Skin> }
+struct Skin { bone: usize, at: Vec3, skip: u128, limits: usize }
+
+struct Body1 { joints: Vec<Joint>, chain: Vec<Vec<usize>>, hips: usize, limbs: Vec<Limb>, limits: Vec<Vec<f32>>, bends: Vec<([usize; 3], Vec3)>, soles: Vec<feet::Sole>, unit: f32, floor: f32 }
+
+fn stiff(role: &str) -> Option<[f32; 3]> {
+    let base = role.split('.').next().unwrap_or(role);
+    // About the hinge, along the bone, sideways: what a joint does not like is expensive.
+    Some(match base {
+        "hips" => [0.5; 3], "spine" | "chest" | "upperchest" => [0.45; 3], "neck" | "head" => [0.35; 3], "clavicle" => [0.9; 3],
+        "arm" => [0.15; 3], "forearm" => [0.12, 0.3, 3.0], "hand" => [0.3; 3],
+        "thigh" => [0.25; 3], "shin" => [0.2, 2.5, 3.0], "foot" => [0.35; 3], "toe" => [0.8; 3],
+        _ => return None,
+    })
+}
+
+impl Body1 {
+    fn of(m: &Model, r: &Rig, b: &Body, fields: &Fields) -> Body1 {
+        let rest = m.rest();
+        let w = World::of(m, &rest);
+        let unit = r.height / 1.65;
+        let mut weight: std::collections::BTreeMap<usize, ([f32; 3], Option<usize>)> = Default::default();
+        for (role, &i) in &r.roles { if let Some(s) = stiff(role) { weight.insert(i, (s, None)); } }
+        for l in &r.legs { for (k, i) in l.bones.iter().enumerate() { weight.entry(*i).or_insert(([0.3; 3], None)); if k == 1 { if let Some(x) = weight.get_mut(i) { x.1 = Some(l.bones[0]); } } } }
+        for s in ["l", "r"] { if let (Some(a), Some(f)) = (r.get(&format!("arm.{s}")), r.get(&format!("forearm.{s}"))) { if let Some(x) = weight.get_mut(&f) { x.1 = Some(a); } } }
+        let hips = r.roles["hips"];
+        let order: Vec<usize> = m.order.iter().copied().filter(|i| weight.contains_key(i) && { let mut k = Some(*i); while let Some(j) = k { if j == hips { break; } k = m.nodes[j].parent; } k.is_some() }).collect();
+        let joints: Vec<Joint> = order.iter().map(|&i| {
+            let (s, upper) = weight[&i];
+            let parent = m.nodes[i].parent.map_or(Quat::IDENTITY, |p| w.rot(p));
+            let stay = match upper.and_then(|u| Some((u, *r.hinge.get(&u)?))) {
+                Some((u, h)) => {
+                    let along = (w.at(i) - w.at(u)).normalize_or(Vec3::Y);
+                    let hinge = along.cross(w.rot(u) * h).normalize_or(along.any_orthonormal_vector());
+                    let axes = Mat3::from_cols(parent.inverse() * hinge, parent.inverse() * along, parent.inverse() * hinge.cross(along));
+                    axes * Mat3::from_diagonal(Vec3::from(s) * Vec3::from(s)) * axes.transpose()
+                }
+                None => Mat3::from_diagonal(Vec3::from(s) * Vec3::from(s)),
+            };
+            Joint { node: i, stay }
+        }).collect();
+        let chain = (0..m.nodes.len()).map(|i| { let mut v = Vec::new(); let mut k = Some(i); while let Some(j) = k { if let Some(x) = joints.iter().position(|x| x.node == j) { v.push(x); } k = m.nodes[j].parent; } v.reverse(); v }).collect();
+
+        let mut chains: Vec<Vec<usize>> = ["l", "r"].iter().filter_map(|s| ["arm", "forearm", "hand"].iter().map(|x| r.get(&format!("{x}.{s}"))).collect::<Option<Vec<_>>>()).collect();
+        let arms = chains.len();
+        chains.extend(r.legs.iter().map(|l| l.bones.clone()));
+        let bends = chains.iter().filter(|c| c.len() > 2).filter_map(|c| Some(([c[0], c[1], c[2]], *r.hinge.get(&c[0])?))).collect();
+        let placed = fields.place(&w);
+        let shape = b.shape(m, &rest);
+        let part_of = |bone: usize| b.parts.iter().position(|p| p.bones.contains(&bone));
+        let mut limits: Vec<Vec<f32>> = Vec::new();
+        let limbs = chains.iter().enumerate().filter_map(|(ci, c)| {
+            let mut own: Vec<usize> = Vec::new();
+            for p in c.iter().filter_map(|x| part_of(*x)) { if !own.contains(&p) { own.push(p); } }
+            if own.is_empty() || c.len() < 2 { return None; }
+            // The thing in a hand belongs to the limb that holds it.
+            let held = b.parts.iter().position(|p| p.kind == Kind::Prop && { let mut k = Some(p.bones[0]); while let Some(i) = k { if c.contains(&i) { break; } k = m.nodes[i].parent; } k.is_some() });
+            // Legs live inside a skirt; only arms go around what hangs there.
+            let mine: u128 = own.iter().fold(if ci < arms { 0 } else { fields.shells }, |x, p| x | 1 << p);
+            let (root, bend) = (w.at(c[0]), w.at(c[1]));
+            let mut skin = Vec::new();
+            for (k, p) in own.iter().copied().chain(held).enumerate() {
+                let prop = Some(p) == held;
+                // How deep is still a touch: flesh gives way, hair gives way more, steel does not.
+                limits.push((0..b.parts.len()).map(|q| unit * if fields.shells >> q & 1 == 1 { 0.02 } else if prop { 0.003 } else if b.joined[p][q] { 0.028 } else { 0.006 }).collect());
+                let cell = r.height * if ci < arms && k == 2 { 0.008 } else { 0.012 };
+                let mut seen = std::collections::HashSet::new();
+                for v in &b.parts[p].verts {
+                    let x = shape[v.0 as usize][v.1 as usize];
+                    // The first third next to the shoulder or hip always presses against the body.
+                    if k == 0 && (x - root).dot(bend - root) < (bend - root).length_squared() * 0.38 { continue; }
+                    let key = (x / cell).floor().as_ivec3();
+                    if !seen.insert((key.x, key.y, key.z)) { continue; }
+                    let mesh = &m.meshes[v.0 as usize];
+                    let bone = mesh.skin.get(v.1 as usize).map_or(mesh.node, |s| s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(mesh.node, |x| x.0 as usize));
+                    skin.push(Skin { bone, at: w.m[bone].inverse().transform_point3(x), skip: fields.held_at_rest(&placed, x, mine), limits: limits.len() - 1 });
+                }
+            }
+            Some(Limb { skin })
+        }).collect();
+        Body1 { joints, chain, hips, limbs, limits, bends, soles: feet::soles(m, r), unit, floor: r.floor }
+    }
+
+    fn size(&self) -> usize { 3 + self.joints.len() * 3 }
+}
+
+/// One wish in one direction: how it answers to every joint.
+struct Row { v: Vec<f32>, on: Vec<usize> }
+
+/// The joints of one moment.
+struct Stance<'a> { b: &'a Body1, at: Vec<Vec3>, inv: Vec<Quat> }
+
+impl<'a> Stance<'a> {
+    fn of(m: &Model, b: &'a Body1, w: &World) -> Stance<'a> {
+        Stance { b, at: b.joints.iter().map(|j| w.at(j.node)).collect(), inv: b.joints.iter().map(|j| m.nodes[j.node].parent.map_or(Quat::IDENTITY, |p| w.rot(p)).inverse()).collect() }
+    }
+    fn row(&self) -> Row { Row { v: vec![0.0; self.b.size()], on: Vec::new() } }
+    fn put(row: &mut Row, base: usize, v: Vec3) {
+        if !row.on.contains(&base) { row.on.push(base); }
+        for k in 0..3 { row.v[base + k] += v[k]; }
+    }
+    /// A point `x` that moves with `bone`, along `n`.
+    fn point(&self, row: &mut Row, bone: usize, x: Vec3, n: Vec3) {
+        Self::put(row, 0, n);
+        for &j in &self.b.chain[bone] { Self::put(row, 3 + j * 3, self.inv[j] * (x - self.at[j]).cross(n)); }
+    }
+    /// A direction `v` that turns with `bone`, along `n`. `last` limits it to the last joints of the chain.
+    fn turn(&self, row: &mut Row, bone: usize, v: Vec3, n: Vec3, last: usize) {
+        let c = &self.b.chain[bone];
+        for &j in &c[c.len().saturating_sub(last)..] { Self::put(row, 3 + j * 3, self.inv[j] * v.cross(n)); }
+    }
+}
+
+/// Everything one pair of neighbouring frames adds to the system.
+struct Sum { b: usize, d0: Vec<f64>, d1: Vec<f64>, e: Vec<f64>, g0: Vec<f64>, g1: Vec<f64>, cross: bool }
+
+impl Sum {
+    fn new(b: usize) -> Sum { Sum { b, d0: vec![0.0; b * b], d1: Vec::new(), e: Vec::new(), g0: vec![0.0; b], g1: Vec::new(), cross: false } }
+    /// `u` is the share of the next frame.
+    fn add(&mut self, row: &Row, need: f32, weight: f32, u: f32) {
+        let b = self.b;
+        let k = (weight * weight) as f64;
+        let mut c: Vec<(usize, f64)> = Vec::with_capacity(row.on.len() * 3);
+        for s in &row.on { for i in 0..3 { let v = row.v[s + i] as f64; if v != 0.0 { c.push((s + i, v)); } } }
+        let (p, q) = ((1.0 - u) as f64, u as f64);
+        let need = need as f64;
+        for (i, x) in &c {
+            self.g0[*i] += x * k * need * p;
+            for (j, y) in &c { self.d0[i * b + j] += x * y * k * p * p; }
+        }
+        if u <= 0.0 { return; }
+        if !self.cross { self.cross = true; self.d1 = vec![0.0; b * b]; self.e = vec![0.0; b * b]; self.g1 = vec![0.0; b]; }
+        for (i, x) in &c {
+            self.g1[*i] += x * k * need * q;
+            for (j, y) in &c { self.d1[i * b + j] += x * y * k * q * q; self.e[i * b + j] += x * y * k * p * q; }
+        }
+    }
+}
+
+const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
+
+fn between(a: &Pose, b: &Pose, t: f32) -> Pose {
+    let mut p = a.clone();
+    for (x, y) in p.local.iter_mut().zip(&b.local) { x.r = x.r.slerp(y.r, t); x.t = x.t.lerp(y.t, t); }
+    p
+}
+
+/// Where a limb crosses a part right through, the nearest way out changes sides on the way. One side is chosen for the whole crossing.
+type Sides = std::collections::HashMap<(usize, usize), Vec<Option<Vec3>>>;
+
+struct Hit { over: f32, n: Vec3, x: Vec3, bone: usize, other: usize }
+
+fn hits(b: &Body1, l: usize, w: &World, p: &Placed, sides: &Sides, moment: usize) -> Vec<Hit> {
+    let margin = 0.003 * b.unit;
+    // Seen from this far inside, a point that is already out still knows how far out it is.
+    let back = 0.03 * b.unit;
+    let mut by: Vec<(usize, Vec<Hit>)> = Vec::new();
+    let mut add = |part: usize, h: Hit| match by.iter_mut().find(|y| y.0 == part) { Some(y) => y.1.push(h), None => by.push((part, vec![h])) };
+    let chosen: Vec<(usize, Vec3)> = sides.iter().filter(|(k, _)| k.0 == l).filter_map(|(k, v)| Some((k.1, v[moment]?))).collect();
+    let mask = chosen.iter().fold(0u128, |s, x| s | 1 << x.0);
+    for s in &b.limbs[l].skin {
+        let x = w.m[s.bone].transform_point3(s.at);
+        for (q, v) in &chosen {
+            if s.skip >> q & 1 == 1 { continue; }
+            let limit = b.limits[s.limits][*q];
+            let mut far = 0.0;
+            let mut other = None;
+            while far < 0.25 * b.unit { match p.deep(x + *v * (far - back), !(1 << q)).filter(|d| d.depth > limit) { Some(d) => other = Some(d.bone), None => break } far += 0.004 * b.unit; }
+            let over = far - back + margin;
+            if let Some(other) = other.filter(|_| over > 0.0) { add(*q, Hit { over, n: *v, x, bone: s.bone, other }); }
+        }
+        let Some(d) = p.deep(x, s.skip | mask) else { continue };
+        let over = d.depth - b.limits[s.limits][d.part] + margin;
+        if over > 0.0 { add(d.part, Hit { over, n: d.out, x, bone: s.bone, other: d.bone }); }
+    }
+    by.into_iter().flat_map(|(_, mut v)| {
+        v.sort_by(|a, b| b.over.total_cmp(&a.over));
+        let mut keep: Vec<Hit> = Vec::new();
+        for h in v { if keep.len() >= 7 { break; } if keep.iter().all(|k| k.x.distance(h.x) > 0.015 * b.unit) { keep.push(h); } }
+        keep
+    }).collect()
+}
+
+fn choose_sides(b: &Body1, worlds: &[World], placed: &[Placed], fps: f32, old: &Sides) -> Sides {
+    let n = worlds.len();
+    let mut out = Sides::new();
+    for l in 0..b.limbs.len() {
+        // Depth and way out for every other part, by moment.
+        let seen: Vec<Vec<(usize, f32, Vec3)>> = (0..n).into_par_iter().map(|i| {
+            let mut v: Vec<(usize, f32, Vec3)> = Vec::new();
+            for s in &b.limbs[l].skin {
+                let x = worlds[i].m[s.bone].transform_point3(s.at);
+                let Some(d) = placed[i].deep(x, s.skip) else { continue };
+                let over = d.depth - b.limits[s.limits][d.part];
+                if over <= 0.0 { continue; }
+                match v.iter_mut().find(|y| y.0 == d.part) { Some(y) => { y.1 = y.1.max(over); y.2 += d.out * over; } None => v.push((d.part, over, d.out * over)) }
+            }
+            v
+        }).collect();
+        let parts: std::collections::BTreeSet<usize> = seen.iter().flatten().map(|x| x.0).collect();
+        for q in parts {
+            let at = |i: usize| seen[i].iter().find(|x| x.0 == q);
+            let gap = (fps * 0.08) as usize;
+            for (a, z) in feet::runs(&(0..n).map(|i| at(i).is_some()).collect::<Vec<_>>(), gap) {
+                let (sum, all) = (a..=z).filter_map(at).fold((Vec3::ZERO, 0.0), |s, x| (s.0 + x.2.normalize_or_zero() * x.1, s.1 + x.1));
+                let before = old.get(&(l, q)).and_then(|v| v[a..=z].iter().flatten().next().copied());
+                let deepest = (a..=z).filter_map(at).map(|x| x.1).fold(0.0, f32::max);
+                if before.is_none() && (sum.length() > all * 0.75 || deepest < 0.012 * b.unit) { continue; }
+                let v = before.unwrap_or_else(|| {
+                    let look: Vec<usize> = { let k = ((z - a) / 8).max(1); (a..=z).step_by(k).chain([z]).collect() };
+                    let mut ways = vec![sum.normalize_or(Vec3::Y)];
+                    for x in -1..=1 { for y in -1..=1 { for z in -1..=1 { let v = Vec3::new(x as f32, y as f32, z as f32); if v != Vec3::ZERO { ways.push(v.normalize()); } } } }
+                    let need = |i: usize, v: Vec3| -> f32 {
+                        for s in [0.0, 0.01, 0.02, 0.03, 0.045, 0.06, 0.08, 0.1, 0.13, 0.17, 0.21] {
+                            let s = s * b.unit;
+                            let free = b.limbs[l].skin.iter().all(|k| placed[i].deep(worlds[i].m[k.bone].transform_point3(k.at) + v * s, k.skip).is_none_or(|d| d.depth <= b.limits[k.limits][d.part]));
+                            if free { return s; }
+                        }
+                        0.5 * b.unit
+                    };
+                    ways.par_iter().map(|v| { let s: Vec<f32> = look.iter().map(|i| need(*i, *v)).collect(); (s.iter().sum::<f32>() / s.len() as f32 + s.iter().fold(0.0, |a: f32, b| a.max(*b)), *v) }).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(Vec3::Y, |x| x.1)
+                });
+                let e = out.entry((l, q)).or_insert_with(|| vec![None; n]);
+                for x in &mut e[a.saturating_sub(gap)..=(z + gap).min(n - 1)] { *x = Some(v); }
+            }
+        }
+    }
+    // A side once chosen stays chosen.
+    for (k, v) in old { let e = out.entry(*k).or_insert_with(|| vec![None; n]); for (x, y) in e.iter_mut().zip(v) { if x.is_none() { *x = *y; } } }
+    out
+}
+
+fn turned(p: &Pose, q: &Pose, i: usize) -> Vec3 { let d = (p.local[i].r * q.local[i].r.inverse()).normalize(); if d.w < 0.0 { -d } else { d }.to_scaled_axis() }
+
+/// Bends the motion as little and as smoothly as it takes to fulfil the plan. Returns what could not be fulfilled.
+pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, plan: &Plan) -> Vec<String> {
+    let b = Body1::of(m, r, body, fields);
+    let (n, size, unit) = (c.frames.len(), b.size(), b.unit);
+    if n < 2 { return Vec::new(); }
+    let source = c.frames.clone();
+    let parent = |w: &World, i: usize| m.nodes[i].parent.map_or(glam::Mat4::IDENTITY, |p| w.m[p]);
+    let start: Vec<Vec3> = source.iter().map(|p| World::of(m, p).at(b.hips)).collect();
+    let rest = World::of(m, &m.rest());
+    let height: Vec<(f32, f32)> = b.soles.iter().map(|s| (s.ball_at(&rest).y, s.heel_at(&rest).y)).collect();
+    // A correction spreads over about a third of a second.
+    let long = (0.17 * c.fps).powi(4) as f64;
+    let root_stay = (0.8f32 / unit).powi(2) as f64;
+    let head = r.get("head").map(|h| (h, rest.rot(h).inverse() * r.forward));
+    let (mut sides, mut weight, mut notes) = (Sides::new(), Vec::new(), Vec::new());
+    let mut last_step = 0.0f32;
+    for round in 0..ROUNDS {
+        let fine = (n - 1) * FINE + 1;
+        let worlds: Vec<World> = (0..fine).into_par_iter().map(|i| { let (f, k) = (i / FINE, i % FINE); if k == 0 { World::of(m, &c.frames[f]) } else { World::of(m, &between(&c.frames[f], &c.frames[f + 1], k as f32 / FINE as f32)) } }).collect();
+        let placed: Vec<Placed> = worlds.par_iter().map(|w| fields.place(w)).collect();
+        if round % 3 == 0 && round < ROUNDS - 3 {
+            sides = choose_sides(&b, &worlds, &placed, c.fps * FINE as f32, &sides);
+            // Where the weight has to be: on a parabola in the air, over the feet on the ground.
+            let (fly, n1) = air::flight(m, r, c);
+            notes = n1;
+            let mut goals: Vec<(usize, Vec3, f32)> = fly.into_iter().map(|(f, p)| (f, p, 12.0)).collect();
+            for (f, d) in balance::lean(m, r, c).into_iter().enumerate() { if d.length() > 1e-4 * unit { goals.push((f, air::centre(r, &worlds[f * FINE]) + d, 4.0)); } }
+            for g in weight { let g: (usize, Vec3, f32) = g; if !goals.iter().any(|x| x.0 == g.0) { goals.push(g); } }
+            weight = goals;
+        }
+        let off = std::env::var("OFF").unwrap_or_default();
+        if std::env::var("DBG").is_ok() {
+            let miss: Vec<f32> = plan.points.iter().map(|p| worlds[p.frame * FINE].m[p.bone].transform_point3(p.at).distance(p.to)).collect();
+            let deep = (0..fine).into_par_iter().map(|i| (0..b.limbs.len()).flat_map(|l| hits(&b, l, &worlds[i], &placed[i], &sides, i)).map(|h| h.over).fold(0.0, f32::max)).reduce(|| 0.0, f32::max);
+            eprintln!("round {round:>2}  miss mean {:.1} max {:.1} cm   deepest {:.1} cm   step {last_step:.2} {}", miss.iter().sum::<f32>() / miss.len().max(1) as f32 * 100.0, miss.iter().copied().fold(0.0, f32::max) * 100.0, deep * 100.0, String::new());
+        }
+        // A foot on its way somewhere else is carried, not dragged.
+        let carry: Vec<Vec<f32>> = b.soles.iter().enumerate().map(|(k, s)| (0..n).map(|f| {
+            if plan.stands.iter().any(|x| x.foot == k && f + 1 >= x.from && f <= x.to + 1) { return 0.0; }
+            let (p, q) = (s.ball_at(&worlds[f.saturating_sub(1) * FINE]), s.ball_at(&worlds[(f + 1).min(n - 1) * FINE]));
+            let speed = Vec3::new(q.x - p.x, 0.0, q.z - p.z).length() * c.fps * 0.5 / r.hip_height;
+            r.hip_height * 0.05 * ((speed - 0.1) / 0.5).clamp(0.0, 1.0)
+        }).collect()).collect();
+        let sums: Vec<Sum> = (0..n).into_par_iter().map(|f| {
+            let mut sum = Sum::new(size);
+            for k in 0..FINE {
+                let i = f * FINE + k;
+                if i >= fine { break; }
+                let u = k as f32 / FINE as f32;
+                let w = &worlds[i];
+                let st = Stance::of(m, &b, w);
+                if !off.contains('h') { for l in 0..b.limbs.len() { for h in hits(&b, l, w, &placed[i], &sides, i) {
+                    let mut row = st.row();
+                    st.point(&mut row, h.bone, h.x, h.n);
+                    st.point(&mut row, h.other, h.x, -h.n);
+                    sum.add(&row, h.over, 22.0 / unit, u);
+                } } }
+                if k > 0 { continue; }
+                let pin = |sum: &mut Sum, bone: usize, at: Vec3, to: Vec3, weight: f32| {
+                    let x = w.m[bone].transform_point3(at);
+                    for a in AXES { let mut row = st.row(); st.point(&mut row, bone, x, a); sum.add(&row, (to - x).dot(a), weight / unit, 0.0); }
+                };
+                for p in plan.points.iter().filter(|p| p.frame == f) { pin(&mut sum, p.bone, p.at, p.to, p.weight); }
+                for p in plan.axes.iter().filter(|p| p.frame == f) {
+                    let v = w.rot(p.bone) * p.at;
+                    for a in AXES { let mut row = st.row(); st.turn(&mut row, p.bone, v, a, 99); sum.add(&row, (p.to - v).dot(a), p.weight, 0.0); }
+                }
+                if let Some((h, axis)) = head.filter(|_| !off.contains('l')) { for (_, to, weight) in plan.looks.iter().filter(|x| x.0 == f) {
+                    let v = w.rot(h) * axis;
+                    let to = (*to - w.at(h) - Vec3::Y * 0.08 * unit).normalize_or(v);
+                    // Only the neck and the head follow the eyes, and not beyond what a neck can do.
+                    for a in AXES { let mut row = st.row(); st.turn(&mut row, h, v, a, 3); sum.add(&row, (to - v).clamp_length_max(0.6).dot(a), *weight, 0.0); }
+                } }
+                for s in plan.stands.iter().filter(|s| f >= s.from && f <= s.to && !off.contains('s')) {
+                    let sole = &b.soles[s.foot];
+                    let (ball, heel) = height[s.foot];
+                    let foot = sole.limb[2];
+                    pin(&mut sum, foot, sole.ball, Vec3::new(s.spot.x, ball, s.spot.z), 40.0);
+                    let x = sole.heel_at(w);
+                    if x.y - heel < 0.05 * unit { let mut row = st.row(); st.point(&mut row, foot, x, Vec3::Y); sum.add(&row, heel - x.y, 12.0 / unit, 0.0); }
+                }
+                // Nothing goes under the ground.
+                for (k, sole) in b.soles.iter().enumerate() {
+                    let ground = b.floor + 0.001 * unit + carry[k][f];
+                    let mut low: Vec<(f32, usize, Vec3)> = sole.points().map(|(bone, p)| { let x = w.m[bone].transform_point3(p); (x.y, bone, x) }).filter(|x| x.0 < ground).collect();
+                    low.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    for (y, bone, x) in low.into_iter().take(4) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, ground - y, 25.0 / unit, 0.0); }
+                }
+                for l in &b.limbs {
+                    if let Some((x, bone)) = l.skin.iter().map(|s| (w.m[s.bone].transform_point3(s.at), s.bone)).min_by(|a, b| a.0.y.total_cmp(&b.0.y)).filter(|x| x.0.y < b.floor) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, b.floor - x.y, 15.0 / unit, 0.0); }
+                }
+                // Elbows and knees bend one way only.
+                for ([a, j, z], hinge) in &b.bends {
+                    let (pa, pj, pz) = (w.at(*a), w.at(*j), w.at(*z));
+                    let line = (pz - pa).normalize_or(Vec3::Y);
+                    let way = w.rot(*a) * *hinge;
+                    let way = (way - line * way.dot(line)).normalize_or_zero();
+                    let least = (pa.distance(pj) + pj.distance(pz)) * 0.012;
+                    let have = (pj - pa).dot(way);
+                    if have < least && !off.contains('b') {
+                        let mut row = st.row();
+                        st.point(&mut row, *j, pj, way);
+                        st.point(&mut row, *a, pa, way * -0.5);
+                        st.point(&mut row, *z, pz, way * -0.5);
+                        sum.add(&row, least - have, 15.0 / unit, 0.0);
+                    }
+                }
+                if let Some(s) = &plan.second {
+                    let (x, y) = (w.m[s.hand].transform_point3(s.at), w.m[s.thing].transform_point3(s.down));
+                    let (v, along) = (w.rot(s.hand) * s.axis, w.m[s.thing].transform_vector3(Vec3::Y).normalize_or(Vec3::Y));
+                    for a in AXES {
+                        let mut row = st.row();
+                        st.point(&mut row, s.hand, x, a);
+                        st.point(&mut row, s.thing, y, -a);
+                        sum.add(&row, (y - x).dot(a), 30.0 / unit, 0.0);
+                        let mut row = st.row();
+                        st.turn(&mut row, s.hand, v, a, 99);
+                        st.turn(&mut row, s.thing, along, -a, 99);
+                        sum.add(&row, (along - v).dot(a), 5.0, 0.0);
+                    }
+                }
+                for (_, to, weight) in weight.iter().filter(|x| x.0 == f && !off.contains('w')) {
+                    let x = air::centre(r, w);
+                    // On the ground only the lean matters, the height is free.
+                    for a in AXES { if a == Vec3::Y && *weight < 10.0 { continue; }
+                        let mut row = st.row();
+                        for (bone, x, share) in air::parts(r, w) { st.point(&mut row, bone, x, a * share); }
+                        sum.add(&row, (*to - x).dot(a), *weight / unit, 0.0);
+                    }
+                }
+            }
+            sum
+        }).collect();
+        let mut s = Band::new(n, size);
+        for (f, x) in sums.iter().enumerate() {
+            for (a, b) in s.block(f, 0).iter_mut().zip(&x.d0) { *a += b; }
+            for (a, b) in s.g[f * size..].iter_mut().zip(&x.g0) { *a += b; }
+            if !x.cross { continue; }
+            for (a, b) in s.block(f + 1, 0).iter_mut().zip(&x.d1) { *a += b; }
+            for (a, b) in s.block(f, 1).iter_mut().zip(&x.e) { *a += b; }
+            for (a, b) in s.g[(f + 1) * size..].iter_mut().zip(&x.g1) { *a += b; }
+        }
+        // Stay with the source, and where that is impossible, leave it and come back smoothly.
+        let gone: Vec<Vec<Vec3>> = (0..n).map(|f| std::iter::once(worlds[f * FINE].at(b.hips) - start[f]).chain(b.joints.iter().map(|j| turned(&c.frames[f], &source[f], j.node))).collect()).collect();
+        let near = if round < 4 { 1e-3 } else { PROX };
+        for j in 0..=b.joints.len() {
+            let w = if j == 0 { Mat3::IDENTITY } else { b.joints[j - 1].stay };
+            let k = if j == 0 { root_stay } else { 1.0 };
+            let mut put = |f: usize, d: usize, x: f64| for p in 0..3 { for q in 0..3 { s.block(f, d)[(j * 3 + p) * size + j * 3 + q] += w.col(q)[p] as f64 * k * x; } };
+            // Later rounds also stay near the round before: a wish that is just fulfilled does not let everything spring back.
+            for f in 0..n { put(f, 0, 1.0 + near); }
+            for f in 1..n - 1 { for (p, a) in [(0, 1.0), (1, -2.0), (2, 1.0)] { for (q, b) in [(0, 1.0), (1, -2.0), (2, 1.0)] { if p >= q { put(f - 1 + q, p - q, a * b * long); } } } }
+            for f in 0..n {
+                let g = w * gone[f][j];
+                for p in 0..3 { s.g[f * size + j * 3 + p] -= g[p] as f64 * k; }
+            }
+            for f in 1..n - 1 {
+                let g = w * (gone[f - 1][j] - gone[f][j] * 2.0 + gone[f + 1][j]);
+                for (q, a) in [(f - 1, 1.0), (f, -2.0), (f + 1, 1.0)] { for p in 0..3 { s.g[q * size + j * 3 + p] -= g[p] as f64 * k * long * a; } }
+            }
+        }
+        let Some(x) = s.solve() else { break };
+        let mut big = 0.0f32;
+        for (f, p) in c.frames.iter_mut().enumerate() {
+            let x = &x[f * size..(f + 1) * size];
+            let v = |i: usize| Vec3::new(x[i] as f32, x[i + 1] as f32, x[i + 2] as f32);
+            let w = &worlds[f * FINE];
+            let by = v(0).clamp_length_max(0.3 * unit);
+            big = big.max(by.length() / unit);
+            p.local[b.hips].t = parent(w, b.hips).inverse().transform_point3(w.at(b.hips) + by);
+            for (j, joint) in b.joints.iter().enumerate() {
+                let u = v(3 + j * 3).clamp_length_max(0.5);
+                big = big.max(u.length());
+                p.local[joint.node].r = (Quat::from_scaled_axis(u) * p.local[joint.node].r).normalize();
+            }
+        }
+        last_step = big;
+        if big < 0.004 && round > 6 { break; }
+    }
+    for p in &plan.points {
+        let far = World::of(m, &c.frames[p.frame]).m[p.bone].transform_point3(p.at).distance(p.to);
+        if far > 0.025 * unit && !p.name.is_empty() { notes.push(format!("{} at {:.2} s stays {:.0} cm away from where it was asked: out of reach, or the body is in the way", p.name, p.frame as f32 / c.fps, far * 100.0)); }
+    }
+    notes
+}
+const ROUNDS: usize = 16;
+const PROX: f64 = 6.0;
+
+impl Second {
+    pub fn of(m: &Model, r: &Rig, p: &Prop, node: usize) -> Option<Second> {
+        let h = Hand::of(m, r, if p.hand == 'r' { 'l' } else { 'r' })?;
+        let rest = World::of(m, &m.rest());
+        let inv = rest.m[h.bone].inverse();
+        Some(Second { hand: h.bone, at: inv.transform_vector3(h.handle(p.radius / 100.0)), axis: rest.rot(h.bone).inverse() * h.side, thing: node, down: Vec3::NEG_Y * p.second? / 100.0 })
+    }
+}
+
+/// Turns keys, told in metres of a person facing +Z, into wishes for this body.
+pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thing: Option<usize>) -> Plan {
+    let rest = World::of(m, &m.rest());
+    let hips = r.roles["hips"];
+    let turn = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
+    let (k, floor) = (r.hip_height, rest.at(hips).y - r.hip_height);
+    let place = |p: [f32; 3]| { let d = Vec3::from(p) - Vec3::new(start.x, 0.0, start.z); turn * (d * k) + Vec3::new(rest.at(hips).x, floor, rest.at(hips).z) };
+    let local = |bone: usize, v: Vec3| rest.rot(bone).inverse() * v;
+    let aim = |yaw: f32, lean: f32| { let (y, l) = (yaw.to_radians(), lean.to_radians()); turn * Vec3::new(y.sin() * l.cos(), -l.sin(), y.cos() * l.cos()) };
+    let soles = feet::soles(m, r);
+    let mut p = Plan::default();
+    for (key, &frame) in keys.iter().zip(marks) {
+        for (role, to, weight, name) in [("hips", key.hips, 20.0, "hips"), ("head", key.head, 15.0, "head"), ("hand.l", key.hand_l, 30.0, "hand.l"), ("hand.r", key.hand_r, 30.0, "hand.r"),
+            ("forearm.l", key.elbow_l, 8.0, "elbow.l"), ("forearm.r", key.elbow_r, 8.0, "elbow.r"), ("shin.l", key.knee_l, 8.0, "knee.l"), ("shin.r", key.knee_r, 8.0, "knee.r")] {
+            let (Some(to), Some(bone)) = (to, r.get(role)) else { continue };
+            p.points.push(Point { frame, bone, at: Vec3::ZERO, to: place(to), weight, name: name.into() });
+        }
+        let mut axis = |bone: Option<usize>, v: Vec3, to: Vec3, weight: f32| if let Some(bone) = bone { p.axes.push(Axis { frame, bone, at: local(bone, v), to: to.normalize_or(v), weight }); };
+        if key.hips_yaw.is_some() || key.hips_lean.is_some() { axis(Some(hips), r.forward, aim(key.hips_yaw.unwrap_or(0.0), key.hips_lean.unwrap_or(0.0)), 4.0); }
+        if key.chest_yaw.is_some() || key.chest_lean.is_some() { axis(r.get("chest"), r.forward, aim(key.chest_yaw.or(key.hips_yaw).unwrap_or(0.0), key.chest_lean.unwrap_or(0.0)), 4.0); }
+        if let Some(s) = key.chest_side { axis(r.get("chest"), turn * Vec3::X, turn * Quat::from_rotation_y(key.chest_yaw.or(key.hips_yaw).unwrap_or(0.0).to_radians()) * Quat::from_rotation_z(-s.to_radians()) * Vec3::X, 3.0); }
+        for (s, fingers, palm) in [('l', key.fingers_l, key.palm_l), ('r', key.fingers_r, key.palm_r)] {
+            let Some(h) = Hand::of(m, r, s) else { continue };
+            if let Some(d) = fingers { axis(Some(h.bone), h.along, turn * Vec3::from(d), 5.0); }
+            if let Some(d) = palm { axis(Some(h.bone), h.palm, turn * Vec3::from(d), 4.0); }
+        }
+        if let (Some(d), Some(node)) = (key.blade, thing) { p.axes.push(Axis { frame, bone: node, at: Vec3::Y, to: (turn * Vec3::from(d)).normalize_or(Vec3::Y), weight: 6.0 }); }
+        for (i, f) in [key.foot_l, key.foot_r].into_iter().enumerate() {
+            let (Some(f), Some(s)) = (f, soles.get(i)) else { continue };
+            let (ball, heel) = (s.ball_at(&rest), s.heel_at(&rest));
+            let long = Vec3::new(ball.x - heel.x, 0.0, ball.z - heel.z).length();
+            let way = turn * Quat::from_rotation_y(f.yaw.to_radians()) * Vec3::Z;
+            let mid = place([f.at[0], 0.0, f.at[1]]) + Vec3::Y * f.up * k;
+            let at = mid + way * long * 0.5;
+            let raise = f.heel.to_radians();
+            let bone = s.limb[2];
+            let name = if i == 0 { "foot.l" } else { "foot.r" };
+            p.points.push(Point { frame, bone, at: s.ball, to: Vec3::new(at.x, at.y - floor + ball.y, at.z), weight: 30.0, name: name.into() });
+            let back = at - way * long * raise.cos();
+            p.points.push(Point { frame, bone, at: s.heel, to: Vec3::new(back.x, at.y - floor + heel.y + long * raise.sin(), back.z), weight: 15.0, name: String::new() });
+            p.axes.push(Axis { frame, bone, at: local(bone, turn * Vec3::X), to: turn * Quat::from_rotation_y(f.yaw.to_radians()) * Vec3::X, weight: 3.0 });
+        }
+    }
+    // The eyes go from one thing to the next; between two looks they are on the way.
+    let looks: Vec<(usize, Vec3)> = keys.iter().zip(marks).filter_map(|(k, f)| Some((*f, place(k.look?)))).collect();
+    for x in looks.windows(2) { for f in x[0].0..x[1].0 {
+        let u = (f - x[0].0) as f32 / (x[1].0 - x[0].0) as f32;
+        let near = (u.min(1.0 - u) * 4.0).min(1.0);
+        p.looks.push((f, x[0].1.lerp(x[1].1, u * u * (3.0 - 2.0 * u)), 2.5 - 1.7 * near));
+    } }
+    if let Some(x) = looks.last() { p.looks.push((x.0, x.1, 2.5)); }
+    p
+}

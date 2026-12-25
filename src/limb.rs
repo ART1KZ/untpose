@@ -1,5 +1,5 @@
 //! Two-bone reach on a real rig and small helpers shared by the finishing steps.
-use crate::model::{Clip, Model, Pose};
+use crate::{model::{Clip, Model, Pose}, rig::Rig};
 use glam::{Mat4, Quat, Vec3};
 
 pub struct World { pub m: Vec<Mat4> }
@@ -15,38 +15,46 @@ pub fn set_rot(m: &Model, p: &mut Pose, w: &World, bone: usize, world: Quat) {
     p.local[bone].r = (parent.inverse() * world).normalize();
 }
 
-/// Moves the end of a limb to `target`, keeps the side the joint bends to and the world rotation `end` of the tip.
-/// Returns how far the limb stays from the target.
-pub fn reach(m: &Model, p: &mut Pose, [a, b, c]: [usize; 3], target: Vec3, end: Quat) -> f32 {
-    let w = World::of(m, p);
-    let (pa, pb, pc) = (w.at(a), w.at(b), w.at(c));
-    let (l1, l2) = (pa.distance(pb), pb.distance(pc));
-    let to = target - pa;
+/// New turns of the two bones of a limb and the new places of its joint and its end.
+pub struct Bend { pub upper: Quat, pub lower: Quat, #[cfg_attr(not(test), allow(dead_code))] pub joint: Vec3, pub end: Vec3 }
+
+/// Takes the end of a limb to `target` and swings its joint around by `swing`.
+/// The whole limb turns as one thing first and only then opens or closes, so nothing twists, not even a straight arm.
+/// `hinge` is where the joint points when it bends; it decides only while the limb is nearly straight.
+pub fn bend(a: Vec3, b: Vec3, c: Vec3, target: Vec3, hinge: Vec3, swing: f32) -> Bend {
+    let (l1, l2) = (a.distance(b), b.distance(c));
+    let to = target - a;
     let d = to.length().clamp((l1 - l2).abs() * 1.02 + 1e-4, (l1 + l2) * 0.9985);
     let dir = to.normalize_or(Vec3::NEG_Y);
-    let line = (pc - pa).normalize_or(Vec3::NEG_Y);
-    let mut bend = pb - pa - line * (pb - pa).dot(line);
-    if bend.length() < 1e-4 * (l1 + l2) { bend = w.rot(a) * Vec3::Z; }
-    let bend = Quat::from_rotation_arc(line, dir) * bend;
-    let bend = (bend - dir * bend.dot(dir)).normalize_or(dir.any_orthonormal_vector());
-    let x = (l1 * l1 - l2 * l2 + d * d) / (2.0 * d);
-    let nb = pa + dir * x + bend * (l1 * l1 - x * x).max(0.0).sqrt();
-    let nc = pa + dir * d;
-    // Turn each bone together with the plane of the limb, otherwise the skin twists.
-    let turn = |u0: Vec3, v0: Vec3, u1: Vec3, v1: Vec3| {
-        let f = |u: Vec3, v: Vec3| { let z = u.cross(v).normalize_or_zero(); glam::Mat3::from_cols(u, z.cross(u), z) };
-        if u0.cross(v0).length() < 1e-4 || u1.cross(v1).length() < 1e-4 { Quat::from_rotation_arc(u0, u1) } else { Quat::from_mat3(&(f(u1, v1) * f(u0, v0).transpose())) }
-    };
-    let (u0, v0) = ((pb - pa).normalize_or_zero(), (pc - pb).normalize_or_zero());
-    let (u1, v1) = ((nb - pa).normalize_or_zero(), (nc - nb).normalize_or_zero());
-    let q = turn(u0, v0, u1, v1);
-    set_rot(m, p, &w, a, q * w.rot(a));
-    let w2 = World::of(m, p);
-    let q2 = turn(v0, u0, v1, u1);
-    set_rot(m, p, &w2, b, q2 * w.rot(b));
-    let w3 = World::of(m, p);
-    set_rot(m, p, &w3, c, end);
-    nc.distance(target)
+    let line = (c - a).normalize_or(Vec3::NEG_Y);
+    let whole = Quat::from_axis_angle(dir, swing) * Quat::from_rotation_arc(line, dir);
+    let across = |v: Vec3, n: Vec3| v - n * v.dot(n);
+    let own = across(b - a, line);
+    let sure = (l1 + l2) * 0.05;
+    let own = own + across(hinge, line).normalize_or_zero() * (sure - own.length()).max(0.0);
+    let side = across(whole * own, dir).normalize_or(dir.any_orthonormal_vector());
+    let u = (l1 * l1 - l2 * l2 + d * d) / (2.0 * d);
+    let joint = a + dir * u + side * (l1 * l1 - u * u).max(0.0).sqrt();
+    let end = a + dir * d;
+    let set = |from: Vec3, to: Vec3| Quat::from_rotation_arc((whole * from).normalize_or(dir), to.normalize_or(dir)) * whole;
+    Bend { upper: set(b - a, joint - a), lower: set(c - b, end - joint), joint, end }
+}
+
+/// Moves the end of a limb to `target`, keeps the side the joint bends to and the world rotation `end` of the tip.
+/// Returns how far the limb stays from the target.
+pub fn reach(m: &Model, r: &Rig, p: &mut Pose, [a, b, c]: [usize; 3], target: Vec3, end: Quat) -> f32 {
+    let w = World::of(m, p);
+    let hinge = w.rot(a) * r.hinge.get(&a).copied().unwrap_or(Vec3::Z);
+    let x = bend(w.at(a), w.at(b), w.at(c), target, hinge, 0.0);
+    turn(m, p, &w, [a, b, c], &x, end);
+    x.end.distance(target)
+}
+
+/// Gives a limb the turns of a `Bend`, its tip the world rotation `end`.
+pub fn turn(m: &Model, p: &mut Pose, w: &World, [a, b, c]: [usize; 3], x: &Bend, end: Quat) {
+    set_rot(m, p, w, a, x.upper * w.rot(a));
+    set_rot(m, p, &World::of(m, p), b, x.lower * w.rot(b));
+    set_rot(m, p, &World::of(m, p), c, end);
 }
 
 /// Eases a set of corrections into the frames around the runs they belong to.
@@ -91,6 +99,20 @@ pub fn close_loop(c: &mut Clip) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A nearly straight arm whose tiny bend wanders: the skin may not spin around the bone.
+    #[test]
+    fn a_straight_limb_does_not_twist() {
+        let mut last: Option<Quat> = None;
+        for i in 0..24 {
+            let g = i as f32 * 0.8;
+            let b = Vec3::new(0.3, 0.0006 * g.sin(), 0.0006 * g.cos());
+            let x = bend(Vec3::ZERO, b, Vec3::new(0.6, 0.0, 0.0), Vec3::new(0.5, 0.1, 0.0), Vec3::NEG_Z, 0.0);
+            assert!((x.upper * b).distance(x.joint) < 2e-3 && x.end.distance(Vec3::new(0.5, 0.1, 0.0)) < 1e-3);
+            if let Some(q) = last { assert!(q.angle_between(x.upper) < 0.03, "{}", q.angle_between(x.upper)); }
+            last = Some(x.upper);
+        }
+    }
+
     use crate::model::Trs;
     #[test]
     fn a_loop_is_closed_without_touching_its_start() {

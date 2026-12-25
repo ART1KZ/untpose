@@ -99,7 +99,7 @@ pub fn second_hand(m: &Model, r: &Rig, c: &mut Clip, p: &Prop, node: usize) -> R
     for round in 0..4 {
         for (f, pose) in start.iter().enumerate() {
             let mut q = pose.clone();
-            if give[f].length() > 1e-5 { let w = World::of(m, pose); limb::reach(m, &mut q, main, w.at(main[2]) + give[f], w.rot(main[2])); }
+            if give[f].length() > 1e-5 { let w = World::of(m, pose); limb::reach(m, r, &mut q, main, w.at(main[2]) + give[f], w.rot(main[2])); }
             c.frames[f] = q;
         }
         let worlds: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
@@ -128,7 +128,7 @@ pub fn second_hand(m: &Model, r: &Rig, c: &mut Clip, p: &Prop, node: usize) -> R
         for (f, w) in worlds.iter().enumerate() {
             let d = turn(w, way[f]);
             let goal = spot(w) - d * hold;
-            let far = limb::reach(m, &mut c.frames[f], own, goal, d * rest_rot);
+            let far = limb::reach(m, r, &mut c.frames[f], own, goal, d * rest_rot);
             worst = worst.max(far);
             if far > 0.002 { miss[f] = (w.at(own[0]) - goal).normalize_or_zero() * far * 1.15; }
         }

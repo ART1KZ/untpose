@@ -58,13 +58,12 @@ pub struct Key {
 
 enum Goal { Point(usize, Vec3, f32), Axis(usize, Vec3, Vec3, f32) }
 
-pub struct Solved { pub root: Vec3, pub world: [Quat; N], pub pos: [Vec3; N], pub misses: BTreeMap<&'static str, f32>,
-    /// Joints whose turn nobody asked for: the motion source may keep its own.
-    pub free: [bool; N] }
+pub struct Solved { pub root: Vec3, pub world: [Quat; N], #[cfg_attr(not(test), allow(dead_code))] pub pos: [Vec3; N], pub misses: BTreeMap<&'static str, f32>,
+    /// Joints whose place and joints whose turn the key speaks about.
+    pub points: Vec<&'static str>, pub turns: Vec<&'static str>, pub heading: bool }
 
 fn id(role: &str) -> usize { BODY.iter().position(|b| b.0 == role).expect("known role") }
 pub fn roles() -> Vec<String> { BODY.iter().map(|b| b.0.to_owned()).collect() }
-pub fn parents() -> Vec<usize> { BODY.iter().map(|b| b.1).collect() }
 pub fn rest() -> Vec<[f32; 3]> { BODY.iter().map(|b| b.2).collect() }
 
 fn aim(yaw: f32, lean: f32) -> Vec3 {
@@ -213,12 +212,27 @@ pub fn solve(k: &Key, start: Option<&Solved>) -> Solved {
     let (world, pos) = forward(root, &local);
     let mut misses = BTreeMap::new();
     for g in &goals { if let Goal::Point(j, t, 1.0..) = g { let e = t.distance(pos[*j]); if e > 0.02 { misses.insert(BODY[*j].0, e); } } }
-    let mut free = [false; N];
-    for (s, turned, foot) in [("l", k.fingers_l.is_some() || k.palm_l.is_some() || k.blade.is_some() && k.left_blade, k.foot_l.is_some()), ("r", k.fingers_r.is_some() || k.palm_r.is_some() || k.blade.is_some() && !k.left_blade, k.foot_r.is_some())] {
-        free[id(&format!("hand.{s}"))] = !turned;
-        for j in ["foot", "toe"] { free[id(&format!("{j}.{s}"))] = !foot; }
-    }
-    Solved { root, world, pos, misses, free }
+    let (points, turns) = asked(k);
+    Solved { root, world, pos, misses, points, turns, heading: k.hips_yaw.is_some() }
+}
+
+/// What a key says, and nothing that was only filled in around it.
+fn asked(k: &Key) -> (Vec<&'static str>, Vec<&'static str>) {
+    let (mut points, mut turns) = (Vec::new(), Vec::new());
+    let mut say = |on: bool, r: &'static str| if on { points.push(r) };
+    say(k.hips.is_some(), "hips");
+    say(k.head.is_some(), "head");
+    say(k.hand_l.is_some(), "hand.l"); say(k.hand_r.is_some(), "hand.r");
+    say(k.elbow_l.is_some(), "forearm.l"); say(k.elbow_r.is_some(), "forearm.r");
+    say(k.knee_l.is_some(), "shin.l"); say(k.knee_r.is_some(), "shin.r");
+    say(k.foot_l.is_some(), "foot.l"); say(k.foot_r.is_some(), "foot.r");
+    // The turn of a chest is where its shoulders are.
+    if k.hips.is_some() && (k.chest_yaw.is_some() || k.chest_lean.is_some() || k.chest_side.is_some()) { for r in ["chest", "neck", "arm.l", "arm.r"] { say(true, r); } }
+    let mut turn = |on: bool, r: &'static str| if on { turns.push(r) };
+    turn(k.foot_l.is_some(), "foot.l"); turn(k.foot_r.is_some(), "foot.r");
+    turn(k.hand_l.is_some() && (k.fingers_l.is_some() || k.palm_l.is_some() || k.blade.is_some() && k.left_blade), "hand.l");
+    turn(k.hand_r.is_some() && (k.fingers_r.is_some() || k.palm_r.is_some() || k.blade.is_some() && !k.left_blade), "hand.r");
+    (points, turns)
 }
 
 /// Knees and elbows are hinges that bend one way only.

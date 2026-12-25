@@ -1,16 +1,16 @@
 //! Finds what the eye misses on a sheet of frames: sliding feet, sudden jumps, body and cloth going through each other.
-use crate::{balance, cloth, feet, limb::World, model::{Clip, Model}, rig::Rig};
+use crate::{balance, feet, limb::World, model::{Clip, Model}, rig::Rig, touch::{self, Body, Kind}};
 use glam::Vec3;
 use rayon::prelude::*;
 
 #[derive(serde::Serialize)]
-pub struct Problem { pub what: &'static str, pub part: String, pub frame: usize, pub amount: f32, pub unit: &'static str, pub hint: &'static str }
+pub struct Problem { pub what: &'static str, pub part: String, #[serde(skip_serializing_if = "Option::is_none")] pub into: Option<String>, pub frame: usize, pub frames: usize, pub amount: f32, pub unit: &'static str, pub hint: &'static str, #[serde(skip_serializing_if = "Option::is_none")] pub bone: Option<String>, #[serde(skip)] pub at: Vec3 }
 
-pub fn run(m: &Model, r: &Rig, c: &Clip) -> Vec<Problem> {
+pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
     let w: Vec<World> = c.frames.par_iter().map(|p| World::of(m, p)).collect();
     let n = w.len();
     let mut out = Vec::new();
-    let mut add = |what, part: String, frame, amount, unit, hint| out.push(Problem { what, part, frame, amount, unit, hint });
+    let mut add = |what, part: String, frame, amount, unit, hint, at| out.push(Problem { what, part, into: None, frame, frames: 1, amount, unit, hint, bone: None, at });
 
     let low = |points: &[(usize, Vec3)], f: usize| points.iter().map(|(b, p)| w[f].m[*b].transform_point3(*p)).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or_default();
     for (name, points) in touching(m, r) {
@@ -28,14 +28,14 @@ pub fn run(m: &Model, r: &Rig, c: &Clip) -> Vec<Problem> {
             }
             f += 1;
         }
-        if worst.0 > r.hip_height * 0.045 { add("slides", name.clone(), worst.1, worst.0 * 100.0, "cm", "run fix, or add a key where the foot lands"); }
+        if worst.0 > r.hip_height * 0.045 { add("slides", name.clone(), worst.1, worst.0 * 100.0, "cm", "run fix, or add a key where the foot lands", at[worst.1.min(n - 1)]); }
         let (f, y) = at.iter().enumerate().map(|(f, p)| (f, p.y - r.floor)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
-        if y < -r.height * 0.008 { add("under the ground", name, f, -y * 100.0, "cm", "run fix, or raise the foot"); }
+        if y < -r.height * 0.008 { add("under the ground", name, f, -y * 100.0, "cm", "run fix, or raise the foot", at[f]); }
     }
 
     // Losing balance for a moment is part of a strike; standing like that is not.
     let (f, d) = balance::lasting(&balance::outside(m, r, c), c.fps);
-    if d > r.hip_height * balance::LIMIT { add("would fall over", "the body".into(), f, d * 100.0, "cm outside the feet", "lean less, move the pelvis against the lean, or let a foot step"); }
+    if d > r.hip_height * balance::LIMIT { add("would fall over", "the body".into(), f, d * 100.0, "cm outside the feet", "lean less, move the pelvis against the lean, or let a foot step", r.get("hips").map_or(Vec3::ZERO, |h| w[f].at(h))); }
 
     // A jump is a turn far larger than what the bone does right before and after it.
     let fast = 30.0 / c.fps;
@@ -44,25 +44,29 @@ pub fn run(m: &Model, r: &Rig, c: &Clip) -> Vec<Problem> {
         let turn: Vec<f32> = w.windows(2).map(|x| x[0].rot(b).angle_between(x[1].rot(b)).to_degrees()).collect();
         for f in 0..turn.len() {
             let near = turn[f.saturating_sub(1)].min(*turn.get(f + 1).unwrap_or(&0.0));
-            if turn[f] > 55.0 * fast && turn[f] > near * 2.5 + 10.0 { add("jumps", role.clone(), f + 1, turn[f], "deg in a frame", "the joint flips: give the elbow or knee a place in the keys around it"); break; }
+            if turn[f] > 55.0 * fast && turn[f] > near * 2.5 + 10.0 { add("jumps", role.clone(), f + 1, turn[f], "deg in a frame", "the joint flips: give the elbow or knee a place in the keys around it", w[f + 1].at(b)); break; }
         }
     }
 
-    let caps = cloth::body(m, r);
-    let pairs: Vec<(usize, usize)> = {
-        let arm = |k: &cloth::Capsule| ["forearm.l", "forearm.r"].iter().any(|x| r.get(x) == Some(k.a));
-        let trunk = |k: &cloth::Capsule| ["hips", "spine", "chest", "thigh.l", "thigh.r"].iter().any(|x| r.get(x) == Some(k.a));
-        (0..caps.len()).flat_map(|i| (0..caps.len()).map(move |j| (i, j))).filter(|(i, j)| arm(&caps[*i]) && trunk(&caps[*j])).collect()
-    };
-    for (i, j) in pairs {
-        let deep = |f: usize| { let (a, b) = (&caps[i], &caps[j]); a.ra.min(a.rb) + b.ra.min(b.rb) - between(w[f].at(a.a).lerp(w[f].at(a.b), 0.3), w[f].at(a.b), w[f].at(b.a), w[f].at(b.b)) };
-        let (f, d) = (0..n).map(|f| (f, deep(f))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
-        if d > r.height * 0.018 { add("goes through the body", format!("{} in {}", m.nodes[caps[i].a].name, m.nodes[caps[j].a].name), f, d * 100.0, "cm", "move the hand or the elbow outwards in the nearest key"); }
+    for h in body.hits(m, r, c) {
+        let (a, b) = (&body.parts[h.a], &body.parts[h.b]);
+        let soft = |p: &touch::Part| matches!(p.kind, Kind::Hair | Kind::Cloth);
+        let hint = if soft(a) || soft(b) { "run fix; if it stays, move the limb away from the hair or cloth in the nearest key" } else if a.kind == Kind::Prop || b.kind == Kind::Prop { "turn or move the held thing in the nearest key" } else { "run fix; if it stays, give both parts more room in the nearest key" };
+        out.push(Problem { what: h.how, part: a.name.clone(), into: Some(b.name.clone()), frame: h.frame, frames: h.frames, amount: h.depth * 100.0, unit: "cm", hint, bone: Some(m.nodes[h.bone].name.clone()), at: h.at });
     }
-
-    for (f, depth, bone) in cloth_depth(m, r, c, &w, &caps) { add("shows through the cloth", bone, f, depth * 100.0, "cm", "run fix; a larger miss means the cloth bones are too short for this pose"); }
-    out.sort_by(|a, b| b.amount.total_cmp(&a.amount));
+    out.sort_by(|a, b| b.weight().total_cmp(&a.weight()));
     out
+}
+
+/// The largest turn of a main bone between two frames.
+pub fn sharpest(m: &Model, r: &Rig, c: &Clip) -> Option<(String, usize, f32)> {
+    let w: Vec<World> = c.frames.par_iter().map(|p| World::of(m, p)).collect();
+    r.roles.iter().filter(|(k, _)| !k.contains(|c: char| c.is_ascii_digit()) && !k.starts_with("eye")).flat_map(|(k, b)| w.windows(2).enumerate().map(move |(f, x)| (k.clone(), f + 1, x[0].rot(*b).angle_between(x[1].rot(*b)).to_degrees()))).max_by(|a, b| a.2.total_cmp(&b.2))
+}
+
+impl Problem {
+    /// How much it hurts the eye: a deep or long miss more than a short one.
+    pub fn weight(&self) -> f32 { (1.0 + self.amount / if self.unit.starts_with("cm") { 3.0 } else { 60.0 }) * (self.frames as f32).sqrt().min(5.0) }
 }
 
 /// Name of every foot or paw with the skin points that can touch the ground. The first point stands for the whole.
@@ -84,41 +88,3 @@ fn touching(m: &Model, r: &Rig) -> Vec<(String, Vec<(usize, Vec3)>)> {
     }).collect()
 }
 
-fn between(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> f32 {
-    let mut best = f32::MAX;
-    for i in 0..=12 {
-        let p = a.lerp(b, i as f32 / 12.0);
-        let u = ((p - c).dot(d - c) / (d - c).length_squared().max(1e-9)).clamp(0.0, 1.0);
-        best = best.min(p.distance(c.lerp(d, u)));
-    }
-    best
-}
-
-/// Deepest cloth vertex inside each thigh over the clip, against the true skin radius.
-fn cloth_depth(m: &Model, r: &Rig, c: &Clip, w: &[World], caps: &[cloth::Capsule]) -> Vec<(usize, f32, String)> {
-    let loose = |i: u32| r.loose.contains(&(i as usize));
-    let picks: Vec<(usize, Vec<usize>)> = m.meshes.iter().enumerate().filter_map(|(k, mesh)| {
-        let v: Vec<usize> = mesh.skin.iter().enumerate().filter(|(_, s)| s.iter().filter(|x| loose(x.0)).map(|x| x.1).sum::<f32>() > 0.6).map(|x| x.0).collect();
-        (!v.is_empty()).then_some((k, v))
-    }).collect();
-    if picks.is_empty() { return Vec::new(); }
-    let legs: Vec<&cloth::Capsule> = caps.iter().filter(|k| ["thigh.l", "thigh.r"].iter().any(|x| r.get(x) == Some(k.a))).collect();
-    let worst: Vec<Vec<f32>> = c.frames.par_iter().zip(w).map(|(p, w)| {
-        let mut deep = vec![0.0f32; legs.len()];
-        for (k, list) in &picks {
-            let v = m.deform(&m.meshes[*k], *k, p, &w.m);
-            for i in list {
-                for (l, cap) in legs.iter().enumerate() {
-                    let (a, b) = (w.at(cap.a), w.at(cap.b));
-                    let u = (v[*i] - a).dot(b - a) / (b - a).length_squared();
-                    if (0.15..=1.0).contains(&u) { deep[l] = deep[l].max(cap.ra + (cap.rb - cap.ra) * u - v[*i].distance(a.lerp(b, u))); }
-                }
-            }
-        }
-        deep
-    }).collect();
-    legs.iter().enumerate().filter_map(|(l, cap)| {
-        let (f, d) = worst.iter().enumerate().map(|(f, x)| (f, x[l])).max_by(|a, b| a.1.total_cmp(&b.1))?;
-        (d > r.height * 0.008).then(|| (f, d, m.nodes[cap.a].name.clone()))
-    }).collect()
-}

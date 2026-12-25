@@ -20,6 +20,13 @@ pub fn centre(r: &Rig, w: &World) -> Vec3 {
     if mass > 0.0 { sum / mass } else { w.at(r.roles["hips"]) }
 }
 
+/// The same parts one by one: bone, middle and share of the whole weight.
+pub fn parts(r: &Rig, w: &World) -> Vec<(usize, Vec3, f32)> {
+    let v: Vec<(usize, Vec3, f32)> = MASS.iter().filter_map(|(a, b, m)| { let a = r.get(a)?; Some((a, w.at(a).lerp(w.at(r.get(b).unwrap_or(a)), 0.46), *m)) }).collect();
+    let all: f32 = v.iter().map(|x| x.2).sum();
+    v.into_iter().map(|(b, x, m)| (b, x, m / all)).collect()
+}
+
 /// Start speed and gravity of a parabola that rises `h`, ends `d` above its start and lasts `t`.
 fn arc(h: f32, d: f32, t: f32) -> (f32, f32) {
     let h = h.max(d.max(0.0) + 1e-4);
@@ -27,12 +34,12 @@ fn arc(h: f32, d: f32, t: f32) -> (f32, f32) {
     (v, v * v / (2.0 * h))
 }
 
-/// Returns a note for every flight that is far from what gravity allows.
-pub fn fly(m: &Model, r: &Rig, c: &mut Clip) -> Vec<String> {
+/// Where the centre of mass has to be in every frame of a flight, and a note for every flight that is far from what gravity allows.
+pub fn flight(m: &Model, r: &Rig, c: &Clip) -> (Vec<(usize, Vec3)>, Vec<String>) {
     let soles = feet::soles(m, r);
     let n = c.frames.len();
-    if soles.len() < 2 || n < 6 { return Vec::new(); }
-    let hips = r.roles["hips"];
+    if soles.len() < 2 || n < 6 { return (Vec::new(), Vec::new()); }
+    let mut goals = Vec::new();
     let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
     let up: Vec<bool> = w.iter().map(|w| soles.iter().all(|s| s.lowest(w) > r.hip_height * 0.05)).collect();
     let mut notes = Vec::new();
@@ -53,9 +60,7 @@ pub fn fly(m: &Model, r: &Rig, c: &mut Clip) -> Vec<String> {
             let s = (k - a) as f32 / c.fps;
             let flat = p.lerp(q, s / t);
             let goal = Vec3::new(flat.x, p.y + v * s - g * s * s * 0.5, flat.z);
-            let d = goal - com[k - a];
-            let parent = m.nodes[hips].parent.map_or(glam::Mat4::IDENTITY, |i| w[k].m[i]);
-            c.frames[k].local[hips].t = parent.inverse().transform_point3(w[k].at(hips) + d);
+            goals.push((k, goal));
         }
         // Metres of a real person: this body may be of any size.
         let real = g / r.hip_height * 0.93 / 9.81;
@@ -64,7 +69,7 @@ pub fn fly(m: &Model, r: &Rig, c: &mut Clip) -> Vec<String> {
             notes.push(format!("the flight at {:.2} s falls {real:.1} times as fast as on Earth; for a real jump of this height make it {want:.2} s long", a as f32 / c.fps));
         }
     }
-    notes
+    (goals, notes)
 }
 
 #[cfg(test)]

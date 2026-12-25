@@ -2,7 +2,7 @@
 use crate::{limb::{self, World}, model::{Clip, Model, Pose}, rig::Rig};
 use glam::{Quat, Vec3};
 
-pub struct Sole { pub limb: [usize; 3], pub toe: Option<usize>, pub ball: Vec3, pub heel: Vec3, points: Vec<(usize, Vec3)>, floor: f32 }
+pub struct Sole { pub limb: [usize; 3], pub ball: Vec3, pub heel: Vec3, points: Vec<(usize, Vec3)>, floor: f32 }
 
 /// The underside of each foot, taken from the mesh so that thick boots and bare feet both work.
 pub fn soles(m: &Model, r: &Rig) -> Vec<Sole> {
@@ -34,7 +34,7 @@ pub fn soles(m: &Model, r: &Rig) -> Vec<Sole> {
         let ball = inv.transform_point3(mean(b - len * 0.45, b - len * 0.15));
         let heel = inv.transform_point3(mean(a, a + len * 0.25));
         let points = pts.iter().map(|(b, p)| (*b, w.m[*b].inverse().transform_point3(*p))).collect();
-        Some(Sole { limb: [thigh, shin, foot], toe, ball, heel, points, floor: r.floor })
+        Some(Sole { limb: [thigh, shin, foot], ball, heel, points, floor: r.floor })
     }).collect()
 }
 
@@ -67,6 +67,16 @@ pub fn standing(m: &Model, r: &Rig, c: &Clip, s: &Sole, hint: Option<&[bool]>, t
     let mut f = 0;
     while f < n { if on[f] { let a = f; while f + 1 < n && on[f + 1] { f += 1; } runs.push((a, f)); } f += 1; }
     runs
+}
+
+/// Stretches that are on, joined over gaps up to `gap`.
+pub fn runs(on: &[bool], gap: usize) -> Vec<(usize, usize)> {
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for (i, x) in on.iter().enumerate() {
+        if !x { continue; }
+        match out.last_mut() { Some(r) if i - r.1 <= gap => r.1 = i, _ => out.push((i, i)) }
+    }
+    out
 }
 
 /// Drops runs of `!keep` that are shorter than `gap` and lie between two runs of `keep`.
@@ -127,6 +137,22 @@ fn sink(m: &Model, r: &Rig, c: &mut Clip, told: &[[bool; 2]]) {
         let parent = m.nodes[hips].parent.map_or(glam::Mat4::IDENTITY, |k| w.m[k]);
         p.local[hips].t = parent.inverse().transform_point3(w.at(hips) - Vec3::Y * d);
     }
+}
+
+/// Where and when each foot stands: (foot, first frame, last frame, spot of its ball).
+pub fn stands(m: &Model, r: &Rig, c: &Clip, contacts: &[[bool; 2]], told: &[[bool; 2]]) -> Vec<(usize, usize, usize, Vec3)> {
+    let n = c.frames.len();
+    let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
+    soles(m, r).iter().enumerate().flat_map(|(k, s)| {
+        let hint: Option<Vec<bool>> = (contacts.len() == n).then(|| contacts.iter().map(|x| x[k]).collect());
+        let must: Option<Vec<bool>> = (told.len() == n).then(|| told.iter().map(|x| x[k]).collect());
+        standing(m, r, c, s, hint.as_deref(), must.as_deref()).into_iter().filter(|x| x.1 > x.0).map(|(a, b)| {
+            // The spot is where the foot rests in the middle of its stand, not where it happens to touch first.
+            let q = (b - a) / 4;
+            let mid = &w[a + q..=b - q];
+            (k, a, b, mid.iter().map(|w| s.ball_at(w)).sum::<Vec3>() / mid.len() as f32)
+        }).collect::<Vec<_>>()
+    }).collect()
 }
 
 pub fn plant(m: &Model, r: &Rig, c: &mut Clip, contacts: &[[bool; 2]], told: &[[bool; 2]], marks: &[usize], looped: bool) -> Vec<Vec<(usize, usize)>> {
@@ -197,7 +223,7 @@ pub fn plant(m: &Model, r: &Rig, c: &mut Clip, contacts: &[[bool; 2]], told: &[[
             let end = w[f].rot(s.limb[2]);
             let target = w[f].at(s.limb[2]) + d;
             let mut p = turned[f].clone();
-            limb::reach(m, &mut p, s.limb, target, end);
+            limb::reach(m, r, &mut p, s.limb, target, end);
             c.frames[f] = p;
         }
         all.push(runs);

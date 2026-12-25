@@ -1,11 +1,11 @@
 //! Hair, skirts, tails and straps: every chain of bones nobody animates follows the body and stays out of it.
-use crate::{field::{Fields, Placed}, limb::World, model::{Clip, Model}, rig::Rig, touch::Body};
+use crate::{field::{Fields, Placed}, limb::World, model::{Clip, Model}, rig::Rig, touch::{Body, Kind}};
 use glam::{Mat4, Quat, Vec3};
 use rayon::prelude::*;
 
 pub struct Capsule { pub a: usize, pub b: usize, pub ra: f32, pub rb: f32 }
 
-struct Chain { bones: Vec<usize>, parent: usize, ring: bool, next: Option<usize>, rest: Vec<Vec3>,
+struct Chain { bones: Vec<usize>, parent: usize, ring: bool, inside: u128, next: Option<usize>, rest: Vec<Vec3>,
     /// The axis a strip of a skirt opens around, in the space of the bone it hangs from.
     hinge: Vec3 }
 
@@ -35,7 +35,7 @@ pub fn body(m: &Model, r: &Rig) -> Vec<Capsule> {
     }).collect()
 }
 
-fn chains(m: &Model, r: &Rig) -> Vec<Chain> {
+fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
     let w = World::of(m, &m.rest());
     let loose = |i: usize| r.loose.contains(&i);
     let used: Vec<bool> = { // Only bones that move some skin are worth the time.
@@ -53,7 +53,7 @@ fn chains(m: &Model, r: &Rig) -> Vec<Chain> {
         let mut rest: Vec<Vec3> = bones.iter().map(|b| w.at(*b)).collect();
         let n = rest.len();
         rest.push(rest[n - 1] + (rest[n - 1] - rest[n - 2]) * 1.2);
-        out.push(Chain { bones, parent: p, ring: false, next: None, rest, hinge: Vec3::X });
+        out.push(Chain { bones, parent: p, ring: false, inside: 0, next: None, rest, hinge: Vec3::X });
     }
     // Chains that hang around one bone at the same height form a skirt.
     for i in 0..out.len() {
@@ -66,6 +66,9 @@ fn chains(m: &Model, r: &Rig) -> Vec<Chain> {
         let (a, z) = (out[i].rest[0], out[i].rest[out[i].rest.len() - 1]);
         let away = Vec3::new(a.x - mid.x, 0.0, a.z - mid.z).normalize_or(Vec3::Z);
         out[i].hinge = w.rot(out[i].parent).inverse() * (z - a).cross(away).normalize_or(Vec3::X);
+        // Legs and the pelvis are inside the ring: below its top and closer to its middle than its hem.
+        let wide = group.iter().map(|k| { let d = out[*k].rest[out[*k].rest.len() - 1] - mid; d.x.hypot(d.z) }).fold(0.0, f32::max);
+        out[i].inside = b.parts.iter().enumerate().take(120).filter(|(_, p)| p.kind == Kind::Solid && { let x = w.at(p.bones[0]) - mid; x.x.hypot(x.z) < wide } && p.bones.iter().any(|b| w.at(*b).y < mid.y + r.height * 0.02)).fold(0, |s, (k, _)| s | 1 << k);
         out[i].ring = true;
         out[i].next = next;
     }
@@ -76,13 +79,13 @@ fn chains(m: &Model, r: &Rig) -> Vec<Chain> {
 struct Moment<'a> { placed: Placed<'a>, bars: Vec<Bar>, root: Vec<(Vec3, Quat)>, others: Vec<Mat4> }
 
 /// A point of real hair or cloth: the chain bones that carry it, seen from each, and the body bones that hold it back.
-struct Skin { chain: Vec<(usize, usize, f32, Vec3)>, other: Vec<(usize, f32, Vec3)>, skip: u128 }
+struct Skin { chain: Vec<(usize, usize, f32, Vec3)>, other: Vec<(usize, f32, Vec3)>, skip: u128, near: Vec<(usize, f32)> }
 
 /// Points of the surface that chains can move, the chains they join together and the body bones they need.
 fn samples(m: &Model, r: &Rig, b: &Body, fields: &Fields, ch: &[Chain], rest_w: &World) -> (Vec<Skin>, Vec<usize>) {
     let shape = b.shape(m, &m.rest());
     let placed = fields.place(rest_w);
-    let own = fields.hair.map_or(0, |h| 1u128 << h);
+    let own = fields.shells;
     let place: std::collections::HashMap<usize, (usize, usize)> = ch.iter().enumerate().flat_map(|(i, h)| h.bones.iter().enumerate().map(move |(k, b)| (*b, (i, k)))).collect();
     let cell = r.height * 0.0085;
     let mut out = Vec::new();
@@ -96,7 +99,10 @@ fn samples(m: &Model, r: &Rig, b: &Body, fields: &Fields, ch: &[Chain], rest_w: 
         let main = s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |x| x.0);
         let c = (x / cell).floor().as_ivec3();
         if !seen.insert((main, c.x, c.y, c.z)) { continue; }
-        let mut p = Skin { chain: Vec::new(), other: Vec::new(), skip: fields.held_at_rest(&placed, x, own) };
+        let mut p = Skin { chain: Vec::new(), other: Vec::new(), skip: own, near: Vec::new() };
+        // Roots sit inside the head for good. What only lies on the skin may lie as deep as at rest, but no deeper.
+        while let Some(d) = placed.deep(x, p.skip) { p.skip |= 1 << d.part; if d.depth < 0.008 * r.height / 1.65 { p.near.push((d.part, d.depth)); } }
+        for (q, _) in &p.near { p.skip &= !(1 << q); }
         for (bone, w) in s.iter().filter(|x| x.1 > 0.0) {
             let (bone, w) = (*bone as usize, w / sum);
             match place.get(&bone) {
@@ -111,10 +117,11 @@ fn samples(m: &Model, r: &Rig, b: &Body, fields: &Fields, ch: &[Chain], rest_w: 
 
 /// Takes every point of a group out of the body by turning the bones that carry it, the least that is enough.
 #[allow(clippy::too_many_arguments)]
-fn touch(g: &[usize], worn: &[&Skin], mo: &Moment, ch: &[Chain], local: &[(Vec3, Quat)], tip: &dyn Fn(&Chain, usize) -> Vec3, gap: f32, soft: f32, now: &mut [Vec<Vec3>], old: &mut [Vec<Vec3>]) {
+fn touch(g: &[usize], worn: &[&Skin], rounds: usize, mo: &Moment, ch: &[Chain], local: &[(Vec3, Quat)], tip: &dyn Fn(&Chain, usize) -> Vec3, gap: f32, soft: f32, now: &mut [Vec<Vec3>], old: &mut [Vec<Vec3>]) {
     let slot = |c: usize| g.iter().position(|x| *x == c);
     let mut look: Vec<usize> = (0..worn.len()).collect();
-    for round in 0..6 {
+    let free = if ch[g[0]].ring { ch[g[0]].inside } else { 0 };
+    for round in 0..rounds {
         // Where every bone of the group stands now.
         let bones: Vec<Vec<(Vec3, Quat)>> = g.iter().enumerate().map(|(n, i)| stand(&ch[*i], mo.root[*i], local, tip, &now[n])).collect();
         let mut wish: Vec<Vec<(Vec3, f32)>> = bones.iter().map(|b| vec![(Vec3::ZERO, 0.0); b.len()]).collect();
@@ -124,9 +131,9 @@ fn touch(g: &[usize], worn: &[&Skin], mo: &Moment, ch: &[Chain], local: &[(Vec3,
             let mut x = Vec3::ZERO;
             for (c, k, w, at) in &s.chain { let Some(n) = slot(*c) else { continue }; let (p, q) = bones[n][*k]; x += (p + q * *at) * *w; }
             for (o, w, at) in &s.other { x += mo.others[*o].transform_point3(*at) * *w; }
-            let Some((d, out, _)) = mo.placed.deep(x, s.skip) else { continue };
+            let Some((deep, out)) = s.deep(&mo.placed, x, free) else { continue };
             wet.push(i);
-            let go = out * (d + gap);
+            let go = out * (deep + gap);
             // A bone also moves what its children carry.
             let mut part: Vec<(usize, usize, f32)> = Vec::new();
             for (c, k, w, _) in &s.chain { let Some(n) = slot(*c) else { continue }; for up in 0..=*k {
@@ -175,12 +182,14 @@ fn open(g: &[usize], worn: &[&Skin], mo: &Moment, ch: &[Chain], local: &[(Vec3, 
             let x = at(0.0);
             let lever: f32 = s.chain.iter().filter_map(|(c, _, w, _)| slot[*c].map(|n| { let (o, a) = hinge[n]; let v = x - o; (v - a * v.dot(a)).length() * w })).sum();
             if lever < reach * 0.3 { continue; }
-            let Some((d0, ..)) = mo.placed.deep(x, s.skip) else { continue };
+            // Only what is inside the ring, as legs are, opens it; an arm from outside presses it in.
+            let within = !ch[g[0]].inside | s.skip;
+            let Some(d0) = mo.placed.deep(x, within).map(|d| d.depth) else { continue };
             wet.push(i);
             let (mut by, mut best) = (0.0, (d0, 0.0));
             while by < 1.7 {
                 by += 0.05;
-                match mo.placed.deep(at(by), s.skip) { None => { best = (0.0, by); break; } Some((d, ..)) => if d < best.0 - 0.001 { best = (d, by); } }
+                match mo.placed.deep(at(by), within) { None => { best = (0.0, by); break; } Some(d) => if d.depth < best.0 - 0.001 { best = (d.depth, by); } }
             }
             for (c, _, w, _) in &s.chain { if let Some(n) = slot[*c] { if *w > 0.08 { wish[n] = wish[n].max(best.1); } } }
         }
@@ -206,11 +215,20 @@ fn stand(h: &Chain, (mut p, mut q): (Vec3, Quat), local: &[(Vec3, Quat)], tip: &
     }).collect()
 }
 
+impl Skin {
+    /// How far this point has to move and which way, if the body holds it deeper than it may.
+    fn deep(&self, placed: &Placed, x: Vec3, but: u128) -> Option<(f32, Vec3)> {
+        let d = placed.deep(x, self.skip | but)?;
+        let free = self.near.iter().find(|n| n.0 == d.part).map_or(0.0, |n| n.1);
+        (d.depth > free).then_some((d.depth - free, d.out))
+    }
+}
+
 struct Bar { p: Vec3, q: Vec3, ra: f32, rb: f32, turn: Quat }
 
 /// With `looped` the cloth first plays the whole clip once, so its end flows into its start.
 pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &Fields) -> usize {
-    let ch = chains(m, r);
+    let ch = chains(m, r, b);
     if ch.is_empty() { return 0; }
     let caps = body(m, r);
     let rest_w = World::of(m, &m.rest());
@@ -327,7 +345,8 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
                         now[b_i][k] = b - e + out;
                     }
                 } } }
-                if ch[g[0]].ring { open(g, worn, mo, &ch, &local, &tip, &mut now, &mut old); } else { touch(g, worn, mo, &ch, &local, &tip, 0.0015 * unit, 0.03 * unit, &mut now, &mut old); }
+                if ch[g[0]].ring { open(g, worn, mo, &ch, &local, &tip, &mut now, &mut old); }
+                { touch(g, worn, if ch[g[0]].ring { 3 } else { 6 }, mo, &ch, &local, &tip, 0.0015 * unit, 0.03 * unit, &mut now, &mut old); }
             }
             if n < warm { continue; }
             let mo = &moments[n * SUB + SUB - 1];

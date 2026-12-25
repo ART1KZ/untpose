@@ -101,8 +101,6 @@ impl Body {
         m.meshes.iter().enumerate().map(|(k, mesh): (usize, &Mesh)| m.deform(mesh, k, p, &w)).collect()
     }
 
-    pub fn was_inside(&self, a: usize, b: usize, vertex: usize) -> bool { self.inside_at_rest[a][b].get(vertex).copied().unwrap_or(false) }
-
     /// The bones of a part as a line, and beyond its last joint where it has no child of its own.
     fn line(&self, m: &Model, w: &World, p: usize) -> Vec<Vec3> {
         let part = &self.parts[p];

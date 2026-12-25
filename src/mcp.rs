@@ -19,7 +19,7 @@ fn tools() -> Value {
             "seed": {"type": "integer", "description": "another number gives another variant"}, "takes": {"type": "integer", "description": "make several variants and keep the cleanest, about 8 s each"}, "snap": {"type": "number", "description": "rhythm: 0 natural, 0.4-0.7 anime - fast parts faster, poses held longer"}, "follow": {"type": "number", "description": "1 loose .. 6 strict, default 4"}, "yaw": {"type": "number"}}), &["model", "out", "keys"]),
         tool("walk", "Walking for a rig with any number of legs.", json!({"model": file("model"), "out": file("GLB to write"), "gait": {"enum": ["walk", "trot", "gallop"]}, "speed": {"type": "number"}, "time": {"type": "number"}, "seed": {"type": "integer"}}), &["model", "out"]),
         tool("fix", "Clean an existing clip, such as a recording: feet, elbows, snaps, hair and cloth. Loops stay loops.", json!({"model": file("GLB with clips"), "out": file("GLB to write"), "clip": {"type": "string"}, "hands": {"type": "string", "description": "hand shape for the whole clip, such as fist"}, "snap": {"type": "number", "description": "rhythm 0..1, see move"}}), &["model", "out"]),
-        tool("check", "Numbers for what the eye misses: sliding feet, jumping joints, body and cloth passing through.", json!({"model": file("GLB with clips"), "clip": {"type": "string"}}), &["model"]),
+        tool("check", "Everything the eye misses: sliding feet, jumping joints, lost balance, any part passing through any other. Returns the list and the worst places close up, each from two sides.", json!({"model": file("GLB with clips"), "clip": {"type": "string"}, "count": {"type": "integer"}}), &["model"]),
         tool("sheet", "Frames of a clip side by side. Use at with a role such as hand.r or head to look closely.", json!({"model": file("GLB with clips"), "clip": {"type": "string"}, "yaw": {"type": "number"}, "pitch": {"type": "number"}, "at": {"type": "string"}, "span": {"type": "number"}, "count": {"type": "integer"}, "from": {"type": "number"}, "to": {"type": "number"}}), &["model"]),
     ])
 }
@@ -48,12 +48,12 @@ fn call(root: &Path, name: &str, a: &Value) -> Result<Vec<Value>, String> {
         names.iter().filter_map(|n| { let v = &a[*n]; let t = v.as_str().map(str::to_owned).or_else(|| (!v.is_null()).then(|| v.to_string()))?; Some([format!("--{n}"), t]) }).flatten().collect()
     };
     let tmp = std::env::temp_dir().join(format!("livebone-{}.jpg", std::process::id()));
-    let picture = |args: Vec<String>, text: String| -> Result<Vec<Value>, String> {
-        run(args)?;
+    let shown = |text: String| -> Result<Vec<Value>, String> {
         let data = std::fs::read(&tmp).map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(&tmp);
         Ok(vec![json!({"type": "text", "text": text}), json!({"type": "image", "data": base64(&data), "mimeType": "image/jpeg"})])
     };
+    let picture = |args: Vec<String>, text: String| { run(args)?; shown(text) };
     match name {
         "look" => { let m = path("model")?; let t = run(vec!["rig".into(), s(&m)])?; picture(vec!["look".into(), s(&m), s(&tmp)], t) }
         "move" => {
@@ -87,7 +87,7 @@ fn call(root: &Path, name: &str, a: &Value) -> Result<Vec<Value>, String> {
             view.extend(flags(&["clip"]));
             picture(view, t)
         }
-        "check" => { let mut args = vec!["check".into(), s(&path("model")?)]; args.extend(flags(&["clip"])); Ok(vec![json!({"type": "text", "text": run(args)?})]) }
+        "check" => { let _ = std::fs::remove_file(&tmp); let mut args = vec!["check".into(), s(&path("model")?), "--show".into(), s(&tmp)]; args.extend(flags(&["clip", "count"])); let t = run(args)?; if tmp.exists() { shown(t) } else { Ok(vec![json!({"type": "text", "text": t})]) } }
         "sheet" => {
             let m = path("model")?;
             let mut args = vec!["sheet".into(), s(&m), s(&tmp)];

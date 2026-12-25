@@ -37,37 +37,19 @@ pub fn outside(m: &Model, r: &Rig, c: &Clip) -> Vec<Vec2> {
     }).collect()
 }
 
-/// Moves the pelvis against a lean the feet could not hold. When it returns true the feet have to be planted again.
-pub fn hold(m: &Model, r: &Rig, c: &mut Clip) -> bool {
-    let hips = r.roles["hips"];
-    let before = c.frames.clone();
-    let start = lasting(&outside(m, r, c), c.fps).1;
-    // Strikes cross the line for a moment and recover; only a body that stays outside is helped.
-    // A body far outside its feet is meant to fall or was asked for something impossible: that is reported, not bent.
-    if !(LIMIT..LIMIT * 2.2).contains(&(start / r.hip_height)) { return false; }
-    let mut given = vec![Vec3::ZERO; c.frames.len()];
-    for _ in 0..8 {
-        let off = outside(m, r, c);
-        let n = off.len();
-        let wide = ((c.fps * 0.3) as usize).max(2);
-        let calm: Vec<Vec3> = (0..n).map(|f| {
-            let (a, b) = (f.saturating_sub(wide / 2), (f + wide / 2 + 1).min(n));
-            let small = off[a..b].iter().min_by(|x, y| x.length().total_cmp(&y.length())).copied().unwrap_or_default();
-            Vec3::new(small.x, 0.0, small.y)
-        }).collect();
-        let slow = crate::arms::ease(&calm, &|v: Vec3| v.length(), Vec3::ZERO, wide);
-        for ((p, d), sum) in c.frames.iter_mut().zip(&slow).zip(&mut given) {
-            let next = (*sum + *d * 0.7).clamp_length_max(r.hip_height * 0.12);
-            let d = next - *sum;
-            *sum = next;
-            let w = World::of(m, p);
-            let parent = m.nodes[hips].parent.map_or(glam::Mat4::IDENTITY, |i| w.m[i]);
-            p.local[hips].t = parent.inverse().transform_point3(w.at(hips) + d);
-        }
-    }
-    let better = lasting(&outside(m, r, c), c.fps).1 < start * 0.9;
-    if !better { c.frames = before; }
-    better
+/// How far the weight has to move back in every frame. Strikes cross the line for a moment and recover; only a lean that lasts counts.
+/// A body far outside its feet is meant to fall or was asked for something impossible: that is reported, not bent.
+pub fn lean(m: &Model, r: &Rig, c: &Clip) -> Vec<Vec3> {
+    let off = outside(m, r, c);
+    let n = off.len();
+    if !(LIMIT * 0.5..LIMIT * 2.2).contains(&(lasting(&off, c.fps).1 / r.hip_height)) { return vec![Vec3::ZERO; n]; }
+    let wide = ((c.fps * 0.3) as usize).max(2);
+    let calm: Vec<Vec3> = (0..n).map(|f| {
+        let (a, b) = (f.saturating_sub(wide / 2), (f + wide / 2 + 1).min(n));
+        let small = off[a..b].iter().min_by(|x, y| x.length().total_cmp(&y.length())).copied().unwrap_or_default();
+        Vec3::new(small.x, 0.0, small.y)
+    }).collect();
+    crate::arms::ease(&calm, &|v: Vec3| v.length(), Vec3::ZERO, wide)
 }
 
 /// Recorded fighters lean up to 0.14 of their hip height outside the feet in the middle of a strike.

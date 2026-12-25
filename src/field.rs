@@ -1,14 +1,15 @@
 //! How deep a point sits in the body, answered in nanoseconds: one small grid of distances per bone, measured once.
 use crate::{limb::World, model::Model, rig::Rig, touch::{Body, Kind, Solid}};
-use glam::{Mat4, Quat, UVec3, Vec3};
+use glam::{Mat4, UVec3, Vec3};
 use rayon::prelude::*;
 
 struct Grid { bone: usize, part: usize, min: Vec3, step: f32, dim: UVec3, v: Vec<f32>, mid: Vec3, rad: f32 }
 
-pub struct Fields { grids: Vec<Grid>, balls: Vec<(usize, usize, f32)>, rest: Vec<Mat4>, pub hair: Option<usize>, roots: Vec<usize> }
+pub struct Fields { grids: Vec<Grid>, balls: Vec<(usize, usize, f32)>, rest: Vec<Mat4>,     /// Parts that only arms and held things have to respect as if they were solid: hair near the skull, a skirt, a bag.
+    pub shells: u128 }
 
 /// The fields standing in one pose.
-pub struct Placed<'a> { of: &'a Fields, to: Vec<Mat4>, mid: Vec<Vec3>, balls: Vec<Vec3>, turn: Vec<Quat> }
+pub struct Placed<'a> { of: &'a Fields, to: Vec<Mat4>, mid: Vec<Vec3>, balls: Vec<Vec3> }
 
 impl Fields {
     pub fn of(m: &Model, r: &Rig, b: &Body) -> Fields {
@@ -18,18 +19,18 @@ impl Fields {
         let unit = r.height / 1.65;
         let mut jobs: Vec<(usize, usize, std::sync::Arc<Solid>, Vec<usize>)> = Vec::new(); // bone, part, surface, its own triangles
         let head = r.get("head");
-        let mut hair = None;
+        let mut shells = 0u128;
         for (p, part) in b.parts.iter().enumerate().take(120) {
-            let shell = part.kind == Kind::Hair && head.is_some();
+            // Hair turns with the head and a skirt with the pelvis; seen from outside both are one closed volume.
+            let holder = match part.kind { Kind::Hair => head, Kind::Cloth => m.nodes[part.bones[0]].parent, _ => None };
+            let shell = holder.is_some();
             if part.kind != Kind::Solid && !shell { continue; }
             let (mut s, mut owner) = Solid::owned(m, part, &shape);
-            if shell {
-                // For arms the hair close to the skull is a helmet that turns with the head.
-                hair = Some(p);
-                let c = w.at(head.unwrap_or(0));
-                let far = r.height * 0.17;
-                let keep: Vec<bool> = s.triangles().iter().map(|t| t.iter().all(|v| v.distance(c + Vec3::Y * 0.06 * unit) < far)).collect();
-                owner = owner.iter().zip(&keep).map(|(_, k)| if *k { head.unwrap_or(0) } else { usize::MAX }).collect();
+            if let Some(h) = holder {
+                shells |= 1 << p;
+                let c = w.at(h);
+                let far = if part.kind == Kind::Hair { r.height * 0.17 } else { f32::MAX };
+                owner = s.triangles().iter().map(|t| if t.iter().all(|v| v.distance(c + Vec3::Y * 0.06 * unit) < far) { h } else { usize::MAX }).collect();
             }
             let outer = s.outer(0.002 * unit);
             for (o, keep) in owner.iter_mut().zip(&outer) { if !keep { *o = usize::MAX; } }
@@ -69,7 +70,7 @@ impl Fields {
             let p = w.at(*bone);
             if s.holds(p) { balls.push((*bone, *part, s.nearest_of(p, None).0)); }
         }
-        Fields { grids, balls, rest: w.m, hair, roots: b.parts.iter().map(|p| p.bones[0]).collect() }
+        Fields { grids, balls, rest: w.m, shells }
     }
 
     pub fn place(&self, w: &World) -> Placed<'_> { self.place_by(&|i| w.m[i]) }
@@ -78,13 +79,12 @@ impl Fields {
     pub fn place_by(&self, at: &dyn Fn(usize) -> Mat4) -> Placed<'_> {
         let from: Vec<Mat4> = self.grids.iter().map(|g| at(g.bone) * self.rest[g.bone].inverse()).collect();
         let mid = from.iter().zip(&self.grids).map(|(x, g)| x.transform_point3(g.mid)).collect();
-        Placed { of: self, to: from.iter().map(|x| x.inverse()).collect(), mid, balls: self.balls.iter().map(|b| at(b.0).w_axis.truncate()).collect(),
-            turn: self.roots.iter().map(|b| (at(*b) * self.rest[*b].inverse()).to_scale_rotation_translation().1).collect() }
+        Placed { of: self, to: from.iter().map(|x| x.inverse()).collect(), mid, balls: self.balls.iter().map(|b| at(b.0).w_axis.truncate()).collect() }
     }
 
     /// The parts that already hold this point in the rest pose do not count for it later.
     pub fn held_at_rest(&self, rest: &Placed, x: Vec3, mut skip: u128) -> u128 {
-        while let Some((_, _, q)) = rest.deep(x, skip) { skip |= 1 << q; }
+        while let Some(d) = rest.deep(x, skip) { skip |= 1 << d.part; }
         skip
     }
 }
@@ -110,23 +110,23 @@ impl Grid {
 }
 
 impl Placed<'_> {
-    /// How a part has turned since the rest pose.
-    pub fn turned(&self, part: usize) -> Quat { self.turn[part] }
-
-    /// The deepest any part holds this point, the way out and that part. `skip` has a bit for every part that does not count.
-    pub fn deep(&self, x: Vec3, skip: u128) -> Option<(f32, Vec3, usize)> {
-        let mut best: Option<(f32, Vec3, usize)> = None;
+    /// The deepest any part holds this point. `skip` has a bit for every part that does not count.
+    pub fn deep(&self, x: Vec3, skip: u128) -> Option<Deep> {
+        let mut best: Option<Deep> = None;
         for (k, g) in self.of.grids.iter().enumerate() {
             if skip >> g.part & 1 == 1 || self.mid[k].distance_squared(x) > g.rad * g.rad { continue; }
             if let Some((d, n)) = g.at(self.to[k].transform_point3(x)) {
-                if d < 0.0 && best.is_none_or(|b| -d > b.0) { best = Some((-d, self.to[k].inverse().transform_vector3(n).normalize_or(Vec3::Y), g.part)); }
+                if d < 0.0 && best.as_ref().is_none_or(|b| -d > b.depth) { best = Some(Deep { depth: -d, out: self.to[k].inverse().transform_vector3(n).normalize_or(Vec3::Y), part: g.part, bone: g.bone }); }
             }
         }
-        for (c, (_, part, r)) in self.balls.iter().zip(&self.of.balls) {
+        for (c, (bone, part, r)) in self.balls.iter().zip(&self.of.balls) {
             if skip >> part & 1 == 1 { continue; }
             let d = r - c.distance(x);
-            if d > 0.0 && best.is_none_or(|b| d > b.0) { best = Some((d, (x - *c).normalize_or(Vec3::Y), *part)); }
+            if d > 0.0 && best.as_ref().is_none_or(|b| d > b.depth) { best = Some(Deep { depth: d, out: (x - *c).normalize_or(Vec3::Y), part: *part, bone: *bone }); }
         }
         best
     }
 }
+
+/// How deep, which way is out, in which part and on which of its bones.
+pub struct Deep { pub depth: f32, pub out: Vec3, pub part: usize, pub bone: usize }

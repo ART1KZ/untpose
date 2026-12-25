@@ -2,8 +2,8 @@
 
 Runs NVIDIA Kimodo (code Apache-2.0, weights under the NVIDIA Open Model License) on the processor.
   python server.py --kimodo <repo> --weights <folder> [--port 8791]
-POST /fill {"frames": n, "keys": [{"frame": f, "root": [x,y,z], "rotations": [[x,y,z,w]...]}], "roles": [...],
-            "seed": 1, "steps": 12, "follow": 4.0}
+POST /fill {"frames": n, "roles": [...], "seed": 1, "takes": 1, "steps": 12, "follow": 1.0, "keys": [{"frame": f, "root": [x,y,z],
+            "rotations": [[x,y,z,w]...], "points": [roles to pin], "turns": [roles whose turn is pinned], "heading": true}]}
 """
 import argparse, json, sys, time, types
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -58,28 +58,48 @@ def quaternions(m):
     return Rotation.from_matrix(m.reshape(-1, 3, 3)).as_quat().reshape(*m.shape[:-2], 4)
 
 
-# What to leave open when the turn of a hand or a foot was not asked for.
-ENDS = {"hand.l": ("LeftHandThumbEnd", "LeftHandMiddleEnd"), "hand.r": ("RightHandThumbEnd", "RightHandMiddleEnd"),
-        "foot.l": ("LeftToeBase",), "foot.r": ("RightToeBase",)}
+# The joint that shows where the end of a chain points.
+ENDS = {"hand.l": "LeftHandMiddleEnd", "hand.r": "RightHandMiddleEnd", "foot.l": "LeftToeBase", "foot.r": "RightToeBase"}
 
 
-def constraint(sk, frames, pos, rot, open_joints):
-    """Fixes whole poses except the listed (key, joint) pairs: forcing those makes the model snap for one frame."""
+def constraint(sk, keys, pos, world):
+    """Pins only what was asked for. Whole poses would force joints nobody spoke about, and the model snaps to reach them."""
     from kimodo.constraints import FullBodyConstraintSet
 
-    class Partial(FullBodyConstraintSet):
-        def update_constraints(self, data, index):
-            super().update_constraints(data, index)
-            pairs, values = index["global_joints_positions"][-1], data["global_joints_positions"][-1]
-            number = {int(f): i for i, f in enumerate(self.frame_indices)}
-            keep = torch.tensor([(number[int(f)], int(j)) not in open_joints for f, j in pairs])
-            index["global_joints_positions"][-1], data["global_joints_positions"][-1] = pairs[keep], values[keep]
+    index = sk.bone_index
+    frames = torch.tensor([k["frame"] for k in keys])
 
-    return Partial(sk, frames, pos, rot)
+    class Asked(FullBodyConstraintSet):
+        def update_constraints(self, data, idx):
+            points, turns, roots, heads = [], [], [], []
+            for i, k in enumerate(keys):
+                points += [(i, index[NAMES[r]]) for r in k["points"]]
+                turns += [(i, index[NAMES[r]]) for r in k["turns"]]
+                points += [(i, index[ENDS[r]]) for r in k["turns"] if r in ENDS]
+                if "hips" in k["points"]:
+                    roots.append(i)
+                if k["heading"]:
+                    heads.append(i)
+            at = lambda v: torch.tensor([[int(self.frame_indices[i]), j] for i, j in v])
+            if points:
+                data["global_joints_positions"].append(torch.stack([self.global_joints_positions[i, j] for i, j in points]))
+                idx["global_joints_positions"].append(at(points))
+            if turns:
+                data["global_joints_rots"].append(torch.stack([self.global_joints_rots[i, j] for i, j in turns]))
+                idx["global_joints_rots"].append(at(turns))
+            if roots:
+                data["smooth_root_2d"].append(self.smooth_root_2d[roots])
+                idx["smooth_root_2d"].append(self.frame_indices[roots])
+                data["root_y_pos"].append(self.root_y_pos[roots])
+                idx["root_y_pos"].append(self.frame_indices[roots])
+            if heads:
+                data["global_root_heading"].append(self.global_root_heading[heads])
+                idx["global_root_heading"].append(self.frame_indices[heads])
+
+    return Asked(sk, frames, pos, world)
 
 
 def fill(model, job):
-
     sk = model.skeleton
     index = sk.bone_index
     parents = [int(p) for p in sk.joint_parents]
@@ -94,21 +114,35 @@ def fill(model, job):
     for j in range(sk.nbjoints):
         p = parents[j]
         pos[:, j] = np.array([k["root"] for k in keys]) if p < 0 else pos[:, p] + world[:, p] @ (rest[j] - rest[p])
-    frames = torch.tensor([k["frame"] for k in keys])
-    open_joints = {(i, index[n]) for i, k in enumerate(keys) for r in k.get("free", []) for n in ENDS.get(r, ())}
-    lock = constraint(sk, frames, torch.tensor(pos, dtype=torch.float32), torch.tensor(world, dtype=torch.float32), open_joints)
+    # Points that were asked for are where they were asked for, not where this skeleton happens to reach.
+    for i, k in enumerate(keys):
+        for r, p in k.get("at", {}).items():
+            j = index[NAMES[r]]
+            for e in ([index[ENDS[r]]] if r in ENDS else []):
+                pos[i, e] += np.array(p) - pos[i, j]
+            pos[i, j] = p
+    lock = constraint(sk, keys, torch.tensor(pos, dtype=torch.float32), torch.tensor(world, dtype=torch.float32))
     face = world[0, index["Hips"]] @ np.array([0.0, 0.0, 1.0])
     torch.manual_seed(int(job.get("seed", 1)))
-    out = model([""], [int(job["frames"])], int(job.get("steps", 12)), constraint_lst=[[lock]],
-                cfg_weight=[1.0, float(job.get("follow", 4.0))], return_numpy=True, progress_bar=lambda x: x,
-                first_heading_angle=torch.tensor([float(np.arctan2(face[0], face[2]))]))
+    takes, follow = int(job.get("takes", 1)), float(job.get("follow", 1.0))
+    # Plain sampling follows the keys softly and stays human; guidance above 1 costs three times as much and starts to snap.
+    guide = {"cfg_type": "nocfg"} if follow <= 1.0 else {"cfg_weight": [1.0, follow]}
+    with torch.inference_mode():
+        out = model([""] * takes, [int(job["frames"])] * takes, int(job.get("steps", 12)), constraint_lst=[[lock]] * takes, return_numpy=True,
+                    progress_bar=lambda x: x, first_heading_angle=torch.tensor([float(np.arctan2(face[0], face[2]))] * takes), **guide)
     part = sk.get_skel_slice(sk.somaskel77) if hasattr(sk, "somaskel77") else slice(None)
-    g = out["global_rot_mats"][0][:, part]
-    contact = out["foot_contacts"][0]
-    half = contact.shape[-1] // 2
-    return {"root": out["root_positions"][0].tolist(),
-            "rotations": quaternions(np.stack([g[:, index[NAMES[r]]] for r in roles], 1)).round(6).tolist(),
-            "contacts": [[bool(c[:half].any()), bool(c[half:].any())] for c in contact]}
+    result = []
+    for i in range(takes):
+        g = out["global_rot_mats"][i][:, part]
+        p = out["posed_joints"][i][:, part]
+        contact = out["foot_contacts"][i]
+        half = contact.shape[-1] // 2
+        miss = [float(np.linalg.norm(p[k["frame"], index[NAMES[r]]] - pos[n, index[NAMES[r]]])) for n, k in enumerate(keys) for r in k["points"]]
+        result.append({"root": out["root_positions"][i].tolist(),
+                       "rotations": quaternions(np.stack([g[:, index[NAMES[r]]] for r in roles], 1)).round(6).tolist(),
+                       "contacts": [[bool(c[:half].any()), bool(c[half:].any())] for c in contact],
+                       "miss": [round(float(np.mean(miss)), 3), round(max(miss), 3)] if miss else [0, 0]})
+    return {"takes": result}
 
 
 def main():
