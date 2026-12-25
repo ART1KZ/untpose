@@ -10,13 +10,16 @@ fn checksum(d: &[u8]) -> u64 { d.chunks(8).fold(0xcbf2_9ce4_8422_2325, |h: u64, 
 
 struct Grid { bone: usize, part: usize, min: Vec3, step: f32, dim: UVec3, v: Vec<f32>, mid: Vec3, rad: f32 }
 
-pub struct Fields { grids: Vec<Grid>, balls: Vec<(usize, usize, f32)>, rest: Vec<Mat4>,     /// Parts that only arms and held things have to respect as if they were solid: hair near the skull, a skirt, a bag.
+pub struct Fields { grids: Vec<Grid>, balls: Vec<(usize, usize, f32)>,
+    /// The way back to where the bone of every grid is at rest.
+    home: Vec<Mat4>,
+    /// Parts that only arms and held things have to respect as if they were solid: hair near the skull, a skirt, a bag.
     pub shells: u128,
     /// The bone each of them is fixed to.
     pub holders: Vec<(usize, usize)> }
 
 /// The fields standing in one pose.
-pub struct Placed<'a> { of: &'a Fields, to: Vec<Mat4>, mid: Vec<Vec3>, balls: Vec<Vec3> }
+pub struct Placed<'a> { of: &'a Fields, to: Vec<Mat4>, /** A ball around every grid: its middle and the square of its size. */ mid: Vec<(Vec3, f32)>, balls: Vec<Vec3> }
 
 impl Fields {
     /// Measuring takes most of a second, so the result is kept until the shape of the model changes.
@@ -95,7 +98,7 @@ impl Fields {
             grids.push(Grid { bone, part, dim, min: Vec3::new(f[0], f[1], f[2]), step: f[3], mid: Vec3::new(f[4], f[5], f[6]), rad: f[7], v });
         }
         // A file from another model or a broken one is measured again.
-        (at == d.len() && grids.iter().all(|g| g.bone < nodes && g.part < parts) && balls.iter().all(|b| b.0 < nodes && b.1 < parts) && holders.iter().all(|h| h.0 < parts && h.1 < nodes) && grids.iter().all(|g| g.dim.min_element() >= 2)).then(|| Fields { grids, balls, rest: rest.to_vec(), shells, holders })
+        (at == d.len() && grids.iter().all(|g| g.bone < nodes && g.part < parts) && balls.iter().all(|b| b.0 < nodes && b.1 < parts) && holders.iter().all(|h| h.0 < parts && h.1 < nodes) && grids.iter().all(|g| g.dim.min_element() >= 2)).then(|| Fields { home: grids.iter().map(|g| rest[g.bone].inverse()).collect(), grids, balls, shells, holders })
     }
 
     fn measure(m: &Model, r: &Rig, b: &Body) -> Fields {
@@ -163,7 +166,7 @@ impl Fields {
             let p = w.at(*bone);
             if s.0.holds(p) { balls.push((*bone, *part, s.1.nearest(p).0)); }
         }
-        Fields { grids, balls, rest: w.m, shells, holders }
+        Fields { home: grids.iter().map(|g| w.m[g.bone].inverse()).collect(), grids, balls, shells, holders }
     }
 
     /// The bones that carry something of a body.
@@ -173,8 +176,8 @@ impl Fields {
 
     /// For a moment between two frames only the bones that carry a grid are asked for.
     pub fn place_by(&self, at: &dyn Fn(usize) -> Mat4) -> Placed<'_> {
-        let from: Vec<Mat4> = self.grids.iter().map(|g| at(g.bone) * self.rest[g.bone].inverse()).collect();
-        let mid = from.iter().zip(&self.grids).map(|(x, g)| x.transform_point3(g.mid)).collect();
+        let from: Vec<Mat4> = self.grids.iter().zip(&self.home).map(|(g, home)| at(g.bone) * *home).collect();
+        let mid = from.iter().zip(&self.grids).map(|(x, g)| (x.transform_point3(g.mid), g.rad * g.rad)).collect();
         Placed { of: self, to: from.iter().map(|x| x.inverse()).collect(), mid, balls: self.balls.iter().map(|b| at(b.0).w_axis.truncate()).collect() }
     }
 
@@ -215,7 +218,7 @@ impl Placed<'_> {
     /// Only what can be reached within `far` of `c`. Whoever asks about many points of one place asks this first.
     pub fn near(&self, c: Vec3, far: f32, skip: u128) -> Near<'_> {
         let close = |x: Vec3, r: f32| x.distance_squared(c) <= (r + far) * (r + far);
-        Near { all: self, grids: self.of.grids.iter().enumerate().filter(|(k, g)| skip & bit(g.part) == 0 && close(self.mid[*k], g.rad)).map(|x| x.0 as u32).collect(),
+        Near { all: self, grids: self.of.grids.iter().enumerate().filter(|(k, g)| skip & bit(g.part) == 0 && close(self.mid[*k].0, g.rad)).map(|x| x.0 as u32).collect(),
             balls: self.of.balls.iter().enumerate().filter(|(k, b)| skip & bit(b.1) == 0 && close(self.balls[*k], b.2)).map(|x| x.0 as u32).collect() }
     }
 
@@ -223,7 +226,7 @@ impl Placed<'_> {
     pub fn beside(&self, x: Vec3, most: f32) -> Vec<(usize, f32)> {
         let mut out: Vec<(usize, f32)> = Vec::new();
         for (k, g) in self.of.grids.iter().enumerate() {
-            if self.mid[k].distance_squared(x) > g.rad * g.rad { continue; }
+            if self.beyond(k, x) { continue; }
             let Some((d, _)) = g.at(self.to[k].transform_point3(x)) else { continue };
             if d < 0.0 || d >= most { continue; }
             match out.iter_mut().find(|p| p.0 == g.part) { Some(p) => p.1 = p.1.min(d), None => out.push((g.part, d)) }
@@ -231,13 +234,17 @@ impl Placed<'_> {
         out
     }
 
-    /// Skips the parts one by one; the bits of a mask are compared only for grids that are near enough.
+    /// Whether the point is out of reach of a grid.
+    fn beyond(&self, k: usize, x: Vec3) -> bool { let (mid, most) = self.mid[k]; mid.distance_squared(x) > most }
+
+    /// The bits of a mask are compared only for grids that are near enough.
     fn pick(&self, x: Vec3, grids: impl Iterator<Item = usize>, balls: impl Iterator<Item = usize>, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> {
         // Which grid or ball, how much too deep, and the way out in the space of the grid.
         let mut best: Option<(Result<usize, usize>, f32, Vec3)> = None;
         for k in grids {
+            if self.beyond(k, x) { continue; }
             let g = &self.of.grids[k];
-            if self.mid[k].distance_squared(x) > g.rad * g.rad || skip & bit(g.part) != 0 { continue; }
+            if skip & bit(g.part) != 0 { continue; }
             if let Some((d, n)) = g.at(self.to[k].transform_point3(x)) {
                 if d >= 0.0 { continue; }
                 let over = -d - free(g.part);
@@ -278,7 +285,7 @@ impl<'a> Near<'a> {
             let d = b * b - a * c;
             if d >= 0.0 { let d = d.sqrt(); out.0.push((k, (-b - d) / a - 1e-3 * r, (-b + d) / a + 1e-3 * r)); }
         };
-        for k in &self.grids { let k = *k as usize; add(Ok(k), self.all.mid[k], self.all.of.grids[k].rad); }
+        for k in &self.grids { let k = *k as usize; add(Ok(k), self.all.mid[k].0, self.all.of.grids[k].rad); }
         for k in &self.balls { let k = *k as usize; add(Err(k), self.all.balls[k], self.all.of.balls[k].2); }
     }
 
@@ -294,7 +301,7 @@ impl<'a> Near<'a> {
         self.grids.iter().any(|k| {
             let k = *k as usize;
             let g = &self.all.of.grids[k];
-            self.all.mid[k].distance_squared(x) <= g.rad * g.rad && g.at(self.all.to[k].transform_point3(x)).is_some_and(|(d, _)| -d > free(g.part))
+            !self.all.beyond(k, x) && g.at(self.all.to[k].transform_point3(x)).is_some_and(|(d, _)| -d > free(g.part))
         }) || self.balls.iter().any(|k| { let (_, part, r) = self.all.of.balls[*k as usize]; let d = r - self.all.balls[*k as usize].distance(x); d > free(part) })
     }
 
@@ -307,7 +314,7 @@ impl<'a> Near<'a> {
         for k in &self.grids {
             let k = *k as usize;
             let g = &self.all.of.grids[k];
-            let (far, most) = (far(self.all.mid[k]), g.rad * g.rad);
+            let (far, most) = (far(self.all.mid[k].0), self.all.mid[k].1);
             if far.iter().fold(f32::MAX, |a, b| a.min(*b)) > most { continue; }
             let free = free(g.part);
             for j in 0..N { if !held[j] && far[j] <= most { held[j] = g.at(self.all.to[k].transform_point3(at[j])).is_some_and(|(d, _)| -d > free); } }
@@ -331,5 +338,6 @@ impl Way { pub fn is_empty(&self) -> bool { self.0.is_empty() } }
 /// The bit of a part in a mask. Bodies with more parts than bits exist only in theory; the last parts are then not felt.
 pub fn bit(part: usize) -> u128 { 1u128.checked_shl(part as u32).unwrap_or(0) }
 
+#[derive(Clone, Copy)]
 /// How deep, which way is out, in which part and on which of its bones.
 pub struct Deep { pub depth: f32, pub out: Vec3, pub part: usize, pub bone: usize }

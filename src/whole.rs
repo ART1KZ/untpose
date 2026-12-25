@@ -1,6 +1,6 @@
 //! One calculation for the whole motion. Keys, standing feet, the ground, flight, balance, a second hand on a handle
 //! and bodies that must not pass through themselves are weighed together over all frames, so no wish undoes another.
-use crate::{air, band::Band, balance, feet, field::{Fields, Near, Placed, Way, bit}, hand::Hand, joint::{self, Range}, limb::World, model::{Clip, Model, Pose}, prop::Prop, rig::Rig, solve::Key, touch::{self, Body, Kind}};
+use crate::{air, band::Band, balance, feet, field::{Deep, Fields, Near, Placed, Way, bit}, hand::Hand, joint::{self, Range}, limb::World, model::{Clip, Model, Pose}, prop::Prop, rig::Rig, solve::Key, touch::{self, Body, Kind}};
 use glam::{Mat3, Quat, Vec3};
 use std::collections::HashMap;
 use rayon::prelude::*;
@@ -225,7 +225,7 @@ impl Body1 {
         let arm = under(&["arm.l", "arm.r"].iter().filter_map(|x| r.get(x)).collect::<Vec<_>>());
         let collar: Vec<usize> = ["clavicle.l", "clavicle.r"].iter().filter_map(|x| r.get(x)).collect();
         let shoulder = (0..m.nodes.len()).map(|i| arm[i].then(|| chain_up(m, i).find(|k| !arm[*k] && !collar.contains(k) && joints.iter().any(|j| j.node == *k))).flatten()).collect();
-        Body1 { pairs, shoulder, joints, chain, hips, limbs, limits, bends, ranges, sticks: b.sticks(m), roots: b.parts.iter().map(|p| p.bones[0]).collect(), soles: feet::soles(m, r), unit, floor: r.floor }
+        Body1 { pairs, shoulder, joints, chain, hips, limbs, limits, bends, ranges, sticks: b.sticks(m), roots: b.parts.iter().map(|p| p.bones[0]).collect(), soles: feet::soles(m, r).to_vec(), unit, floor: r.floor }
     }
 
     fn size(&self) -> usize { 3 + self.joints.len() * 3 }
@@ -296,30 +296,60 @@ fn between(a: &Pose, b: &Pose, t: f32) -> Pose {
 /// The nearest way out changes sides in the middle of a crossing, so one side is chosen for all of it.
 type Sides = HashMap<(usize, usize), Vec<Option<Vec3>>>;
 
-/// Most of the body is nowhere near one part of a limb: only what is within `more` of it.
+/// Most of the body is nowhere near one part of a limb: only what is within `more` of it is asked.
 fn close<'a>(b: &Body1, l: usize, part: usize, w: &World, p: &'a Placed, more: f32, skip: u128) -> Near<'a> {
     let at: Vec<Vec3> = b.limbs[l].skin.iter().filter(|s| s.part == part).map(|s| w.m[s.bone].transform_point3(s.at)).collect();
+    around(&at, p, more, skip)
+}
+
+fn around<'a>(at: &[Vec3], p: &'a Placed, more: f32, skip: u128) -> Near<'a> {
     let mid = at.iter().sum::<Vec3>() / at.len().max(1) as f32;
     p.near(mid, at.iter().map(|x| x.distance(mid)).fold(0.0, f32::max) + more, skip)
 }
 
 struct Hit { over: f32, n: Vec3, x: Vec3, bone: usize, other: usize }
 
-fn hits(b: &Body1, l: usize, w: &World, p: &Placed, sides: &Sides, moment: usize) -> Vec<Hit> {
-    let margin = 0.003 * b.unit;
+/// How far a point is kept away from what it may just touch.
+const MARGIN: f32 = 0.003;
+
+/// The skin of one limb at one moment: where every point is, and those that are deeper in something than they may be, `MARGIN` included.
+struct Felt { at: Vec<Vec3>, deep: Vec<(usize, Deep)> }
+
+fn feel(b: &Body1, l: usize, w: &World, p: &Placed) -> Felt {
+    let skin = &b.limbs[l].skin;
+    let at: Vec<Vec3> = skin.iter().map(|s| w.m[s.bone].transform_point3(s.at)).collect();
+    let mut deep = Vec::new();
+    // The skin of a part is one piece of the list.
+    let mut from = 0;
+    while from < skin.len() {
+        let to = from + skin[from..].iter().take_while(|s| s.part == skin[from].part).count();
+        let near = around(&at[from..to], p, 0.0, 0);
+        for i in from..to { let limits = &b.limits[skin[i].limits]; if let Some(d) = near.worst(at[i], skin[i].skip, |part| limits[part] - MARGIN * b.unit) { deep.push((i, d)); } }
+        from = to;
+    }
+    Felt { at, deep }
+}
+
+fn hits(b: &Body1, l: usize, p: &Placed, felt: &Felt, sides: &Sides, moment: usize) -> Vec<Hit> {
+    let margin = MARGIN * b.unit;
     // How far through a limb may have come and still be brought back to the side it belongs to.
     let reach = 0.13 * b.unit;
     let mut by: Vec<(usize, Vec<Hit>)> = Vec::new();
     let mut add = |part: usize, h: Hit| match by.iter_mut().find(|y| y.0 == part) { Some(y) => y.1.push(h), None => by.push((part, vec![h])) };
-    let chosen: Vec<(usize, usize, Vec3)> = sides.iter().filter_map(|(k, v)| Some((k.0, k.1, v[moment]?))).collect();
-    let near: HashMap<usize, Near> = b.limbs[l].skin.iter().map(|s| s.part).collect::<std::collections::BTreeSet<_>>().into_iter().map(|q| (q, close(b, l, q, w, p, 0.0, 0))).collect();
+    let skin = &b.limbs[l].skin;
     // Of a part that has to be passed by a certain side only what lies on the way there is asked.
-    let there: Vec<Near> = chosen.iter().map(|c| if near.contains_key(&c.0) { close(b, l, c.0, w, p, reach, !bit(c.1)) } else { Near::none(p) }).collect();
+    let chosen: Vec<(usize, usize, Vec3, Near)> = sides.iter().filter_map(|(k, v)| {
+        let at: Vec<Vec3> = skin.iter().zip(&felt.at).filter(|s| s.0.part == k.0).map(|s| *s.1).collect();
+        Some((k.0, k.1, v[moment]?, around(&at, p, reach, !bit(k.1)))).filter(|_| !at.is_empty())
+    }).collect();
+    let mut deep = felt.deep.iter().peekable();
     let mut way = Way::default();
-    for s in &b.limbs[l].skin {
-        let (x, near) = (w.m[s.bone].transform_point3(s.at), &near[&s.part]);
+    for (i, s) in skin.iter().enumerate() {
+        let d = deep.next_if(|d| d.0 == i).map(|d| d.1);
+        if d.is_none() && chosen.is_empty() { continue; }
+        let x = felt.at[i];
         let mut mask = 0u128;
-        for ((_, q, v), there) in chosen.iter().zip(&there).filter(|c| c.0.0 == s.part) {
+        for (_, q, v, there) in chosen.iter().filter(|c| c.0 == s.part) {
             mask |= bit(*q);
             if s.skip & bit(*q) != 0 { continue; }
             there.along(x, *v, &mut way);
@@ -336,7 +366,9 @@ fn hits(b: &Body1, l: usize, w: &World, p: &Placed, sides: &Sides, moment: usize
             if let Some((far, other)) = left { add(*q, Hit { over: far + margin, n: *v, x, bone: s.bone, other }); }
         }
         let limits = &b.limits[s.limits];
-        if let Some(d) = near.worst(x, s.skip | mask, |part| limits[part] - margin) { add(d.part, Hit { over: d.depth, n: d.out, x, bone: s.bone, other: d.bone }); }
+        // Where the deepest one has a side of its own, the next one counts.
+        let d = if d.is_some_and(|d| mask & bit(d.part) != 0) { p.worst(x, s.skip | mask, |part| limits[part] - margin) } else { d };
+        if let Some(d) = d { add(d.part, Hit { over: d.depth, n: d.out, x, bone: s.bone, other: d.bone }); }
     }
     by.into_iter().flat_map(|(_, mut v)| {
         v.sort_by(|a, b| b.over.total_cmp(&a.over));
@@ -346,7 +378,7 @@ fn hits(b: &Body1, l: usize, w: &World, p: &Placed, sides: &Sides, moment: usize
     }).collect()
 }
 
-fn choose_sides(b: &Body1, worlds: &[World], placed: &[Placed], fps: f32, old: &Sides) -> Sides {
+fn choose_sides(b: &Body1, worlds: &[World], placed: &[Placed], felt: &[Vec<Felt>], fps: f32, old: &Sides) -> Sides {
     let n = worlds.len();
     let mut out = Sides::new();
     let own: Vec<Vec<usize>> = b.limbs.iter().map(|l| { let mut v: Vec<usize> = Vec::new(); for s in &l.skin { if !v.contains(&s.part) { v.push(s.part); } } v }).collect();
@@ -377,13 +409,11 @@ fn choose_sides(b: &Body1, worlds: &[World], placed: &[Placed], fps: f32, old: &
     }
     // The trunk and the head: only when a limb goes so deep that the nearest way out turns around on the way.
     for (l, mine) in own.iter().enumerate() { for &p in mine {
-        let seen: Vec<Vec<(usize, f32, Vec3)>> = (0..n).into_par_iter().map(|i| {
+        let seen: Vec<Vec<(usize, f32, Vec3)>> = (0..n).map(|i| {
             let mut v: Vec<(usize, f32, Vec3)> = Vec::new();
-            let near = close(b, l, p, &worlds[i], &placed[i], 0.0, 0);
-            for s in b.limbs[l].skin.iter().filter(|s| s.part == p) {
-                let limits = &b.limits[s.limits];
-                let Some(d) = near.worst(worlds[i].m[s.bone].transform_point3(s.at), s.skip, |part| limits[part]) else { continue };
-                let over = d.depth;
+            for (_, d) in felt[i][l].deep.iter().filter(|x| b.limbs[l].skin[x.0].part == p) {
+                let over = d.depth - MARGIN * b.unit;
+                if over <= 0.0 { continue; }
                 if b.sticks[d.part].is_some() { continue; }
                 // Seen from the other part, so that the side turns with it.
                 let away = worlds[i].rot(b.roots[d.part]).inverse() * d.out;
@@ -476,7 +506,8 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         let fine = (n - 1) * FINE + 1;
         let worlds: Vec<World> = (0..fine).into_par_iter().map(|i| { let (f, k) = (i / FINE, i % FINE); if k == 0 { World::of(m, &c.frames[f]) } else { World::of(m, &between(&c.frames[f], &c.frames[f + 1], k as f32 / FINE as f32)) } }).collect();
         let placed: Vec<Placed> = worlds.par_iter().map(|w| fields.place(w)).collect();
-        if !plan.apart { sides = choose_sides(&b, &worlds, &placed, c.fps * FINE as f32, &sides); }
+        let felt: Vec<Vec<Felt>> = worlds.par_iter().zip(&placed).map(|(w, p)| (0..b.limbs.len()).map(|l| feel(&b, l, w, p)).collect()).collect();
+        if !plan.apart { sides = choose_sides(&b, &worlds, &placed, &felt, c.fps * FINE as f32, &sides); }
         // A hand on a thing is on the side it was told, and the forearm comes from there too: there is nothing to choose.
         let way_in = (0.3 * c.fps) as usize;
         for (from, to, l) in &plan.lays {
@@ -529,7 +560,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 let u = k as f32 / FINE as f32;
                 let w = &worlds[i];
                 let st = Stance::of(m, &b, w);
-                for l in 0..b.limbs.len() { for h in hits(&b, l, w, &placed[i], &sides, i) {
+                for l in 0..b.limbs.len() { for h in hits(&b, l, &placed[i], &felt[i][l], &sides, i) {
                     let mut row = st.row();
                     // An arm gives way to the trunk and to the legs, whichever of the two noticed the other: they carry the body. Only
                     // what the arm does from its shoulder on counts, for the trunk takes the arm along wherever it goes.
