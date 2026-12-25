@@ -310,7 +310,7 @@ pub fn by_name(name: &str) -> Option<String> {
     }
     // 3ds Max numbers them: the first figure is the finger, counted from the thumb, the second the joint.
     if rest == "finger" {
-        let d: Vec<usize> = words.iter().rfind(|w| w.chars().all(|c| c.is_ascii_digit())).filter(|w| w.len() < 3)?.chars().filter_map(|c| c.to_digit(10).map(|d| d as usize)).collect();
+        let d: Vec<usize> = words.iter().skip_while(|w| *w != "finger").nth(1).filter(|w| w.len() < 3 && w.chars().all(|c| c.is_ascii_digit()))?.chars().filter_map(|c| c.to_digit(10).map(|d| d as usize)).collect();
         let (finger, part) = (["thumb", "index", "middle", "ring", "little"].get(*d.first()?)?, d.get(1).copied().unwrap_or(0) + 1);
         return side.filter(|_| part < 4).map(|s| format!("{finger}{part}.{s}"));
     }
