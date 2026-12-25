@@ -289,8 +289,11 @@ fn hits(b: &Body1, l: usize, w: &World, p: &Placed, sides: &Sides, moment: usize
     let mut by: Vec<(usize, Vec<Hit>)> = Vec::new();
     let mut add = |part: usize, h: Hit| match by.iter_mut().find(|y| y.0 == part) { Some(y) => y.1.push(h), None => by.push((part, vec![h])) };
     let chosen: Vec<(usize, usize, Vec3)> = sides.iter().filter_map(|(k, v)| Some((k.0, k.1, v[moment]?))).collect();
-    for s in &b.limbs[l].skin {
-        let x = w.m[s.bone].transform_point3(s.at);
+    // Most of the body is nowhere near this limb.
+    let at: Vec<Vec3> = b.limbs[l].skin.iter().map(|s| w.m[s.bone].transform_point3(s.at)).collect();
+    let mid = at.iter().sum::<Vec3>() / at.len().max(1) as f32;
+    let near = p.near(mid, at.iter().map(|x| x.distance(mid)).fold(0.0, f32::max), 0);
+    for (s, x) in b.limbs[l].skin.iter().zip(at) {
         let mut mask = 0u128;
         for (_, q, v) in chosen.iter().filter(|c| c.0 == s.part) {
             mask |= bit(*q);
@@ -307,7 +310,7 @@ fn hits(b: &Body1, l: usize, w: &World, p: &Placed, sides: &Sides, moment: usize
             if let Some((far, other)) = left { add(*q, Hit { over: far + margin, n: *v, x, bone: s.bone, other }); }
         }
         let limits = &b.limits[s.limits];
-        if let Some(d) = p.worst(x, s.skip | mask, |part| limits[part] - margin) { add(d.part, Hit { over: d.depth, n: d.out, x, bone: s.bone, other: d.bone }); }
+        if let Some(d) = near.worst(x, s.skip | mask, |part| limits[part] - margin) { add(d.part, Hit { over: d.depth, n: d.out, x, bone: s.bone, other: d.bone }); }
     }
     by.into_iter().flat_map(|(_, mut v)| {
         v.sort_by(|a, b| b.over.total_cmp(&a.over));

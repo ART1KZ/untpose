@@ -208,26 +208,53 @@ impl Placed<'_> {
     pub fn deep(&self, x: Vec3, skip: u128) -> Option<Deep> { self.worst(x, skip, |_| 0.0) }
 
     /// The part that holds the point deepest beyond what is `free` in it. The depth told is what is too much.
-    pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> {
+    pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> { self.pick(x, 0..self.mid.len(), 0..self.balls.len(), skip, free) }
+
+    /// Only what can be reached within `far` of `c`. Whoever asks about many points of one place asks this first.
+    pub fn near(&self, c: Vec3, far: f32, skip: u128) -> Near<'_> {
+        let close = |x: Vec3, r: f32| x.distance_squared(c) <= (r + far) * (r + far);
+        Near { all: self, grids: self.of.grids.iter().enumerate().filter(|(k, g)| skip & bit(g.part) == 0 && close(self.mid[*k], g.rad)).map(|x| x.0 as u32).collect(),
+            balls: self.of.balls.iter().enumerate().filter(|(k, b)| skip & bit(b.1) == 0 && close(self.balls[*k], b.2)).map(|x| x.0 as u32).collect() }
+    }
+
+    fn pick(&self, x: Vec3, grids: impl Iterator<Item = usize>, balls: impl Iterator<Item = usize>, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> {
         // Which grid or ball, how much too deep, and the way out in the space of the grid.
         let mut best: Option<(Result<usize, usize>, f32, Vec3)> = None;
-        for (k, g) in self.of.grids.iter().enumerate() {
+        for k in grids {
+            let g = &self.of.grids[k];
             if skip & bit(g.part) != 0 || self.mid[k].distance_squared(x) > g.rad * g.rad { continue; }
             if let Some((d, n)) = g.at(self.to[k].transform_point3(x)) {
                 let over = -d - free(g.part);
                 if d < 0.0 && over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Ok(k), over, n)); }
             }
         }
-        for (k, (c, (_, part, r))) in self.balls.iter().zip(&self.of.balls).enumerate() {
+        for k in balls {
+            let (c, (_, part, r)) = (self.balls[k], &self.of.balls[k]);
             if skip & bit(*part) != 0 { continue; }
             let d = r - c.distance(x);
             let over = d - free(*part);
-            if d > 0.0 && over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Err(k), over, x - *c)); }
+            if d > 0.0 && over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Err(k), over, x - c)); }
         }
         best.map(|(which, depth, n)| match which {
             Ok(k) => Deep { depth, out: self.to[k].inverse().transform_vector3(n).normalize_or(Vec3::Y), part: self.of.grids[k].part, bone: self.of.grids[k].bone },
             Err(k) => Deep { depth, out: n.normalize_or(Vec3::Y), part: self.of.balls[k].1, bone: self.of.balls[k].0 },
         })
+    }
+}
+
+/// The few parts of a body around one place.
+pub struct Near<'a> { all: &'a Placed<'a>, grids: Vec<u32>, balls: Vec<u32> }
+
+impl Near<'_> {
+    pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> { self.all.pick(x, self.grids.iter().map(|k| *k as usize), self.balls.iter().map(|k| *k as usize), skip, free) }
+
+    /// Is the point deeper in any of them than it may be? The first one is enough.
+    pub fn holds(&self, x: Vec3, free: impl Fn(usize) -> f32) -> bool {
+        self.grids.iter().any(|k| {
+            let k = *k as usize;
+            let g = &self.all.of.grids[k];
+            self.all.mid[k].distance_squared(x) <= g.rad * g.rad && g.at(self.all.to[k].transform_point3(x)).is_some_and(|(d, _)| d < 0.0 && -d > free(g.part))
+        }) || self.balls.iter().any(|k| { let (_, part, r) = self.all.of.balls[*k as usize]; let d = r - self.all.balls[*k as usize].distance(x); d > 0.0 && d > free(part) })
     }
 }
 

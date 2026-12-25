@@ -1,5 +1,5 @@
 //! Hair, skirts, tails and straps: every chain of bones nobody animates follows the body and stays out of it.
-use crate::{field::{Fields, Placed, bit}, limb::World, model::{Clip, Model}, rig::Rig, touch::{self, Body, Kind}};
+use crate::{field::{Fields, Near, Placed, bit}, limb::World, model::{Clip, Model}, rig::Rig, touch::{self, Body, Kind}};
 use glam::{Mat4, Quat, Vec3};
 use rayon::prelude::*;
 
@@ -151,7 +151,7 @@ fn probes(ch: &[Chain], spots: &[Spot], fields: &Fields, rest_w: &World, unit: f
 }
 
 /// One bone of a strand, a strip or a tail at one moment. `aim` is where it would point by itself.
-struct Bone<'a> { most: f32, probes: &'a [Probe], still: Vec<Vec3>, base: Quat, p: Vec3, aim: Vec3, drawn: Vec3, placed: &'a Placed<'a>, shells: u128, unit: f32 }
+struct Bone<'a> { most: f32, probes: &'a [Probe], still: Vec<Vec3>, base: Quat, p: Vec3, aim: Vec3, drawn: Vec3, near: Near<'a>, unit: f32 }
 
 impl Bone<'_> {
     /// The spot that is deepest in the body when the end of the bone is at `y`: which, how deep, how far from the joint, and the way out.
@@ -160,7 +160,7 @@ impl Bone<'_> {
         let turn = Quat::from_rotation_arc(self.aim / l, (y - self.p).normalize_or(self.aim / l)) * self.base;
         self.probes.iter().zip(&self.still).filter_map(|(probe, still)| {
             let arm = turn * probe.at;
-            let d = self.placed.worst(*still + (self.p + arm) * probe.w, self.shells, |part| probe.rest.iter().find(|x| x.0 == part).map_or(-0.002 * self.unit, |x| x.1))?;
+            let d = self.near.worst(*still + (self.p + arm) * probe.w, 0, |part| probe.rest.iter().find(|x| x.0 == part).map_or(-0.002 * self.unit, |x| x.1))?;
             Some((d.depth, arm, d.out, probe.share))
         }).max_by(|a, b| a.0.total_cmp(&b.0))
     }
@@ -211,11 +211,14 @@ impl Strands<'_> {
                         q *= turn_;
                         let tip = (self.tip)(h, k);
                         if tip.length() < self.least { face[a][k] = q; continue; }
-                        let still = self.probes[*i][k].iter().map(|x| {
+                        let still: Vec<Vec3> = self.probes[*i][k].iter().map(|x| {
                             let held: Vec3 = x.other.iter().map(|(o, w, at)| mo.others[*o].transform_point3(*at) * *w).sum();
                             held + x.chain.iter().filter_map(|(c, j, w, at)| slot[*c].map(|n| (begins[n][*j] + was[n][*j] * *at) * *w)).sum::<Vec3>()
                         }).collect();
-                        let bone = Bone { most: if k == 0 { ROOT } else { FOLD }, probes: &self.probes[*i][k], still, base: face[a][k], p, aim: face[a][k] * tip, drawn: q * tip, placed: &mo.placed, shells: self.shells, unit: self.unit };
+                        // However the bone turns, its spots stay this close to where it begins.
+                        let far = still.iter().zip(&self.probes[*i][k]).map(|(s, x)| (*s + p * x.w - p).length() + x.at.length() * x.w).fold(0.0, f32::max);
+                        let near = mo.placed.near(p, far, self.shells);
+                        let bone = Bone { most: if k == 0 { ROOT } else { FOLD }, probes: &self.probes[*i][k], still, base: face[a][k], p, aim: face[a][k] * tip, drawn: q * tip, near, unit: self.unit };
                         let y = bone.clear(p + bone.aim);
                         let by = turn(bone.aim, y - p, self.least);
                         face[a][k] = (by * face[a][k]).normalize();
@@ -312,28 +315,29 @@ impl Ring<'_> {
             }
             // A spot next to the hinge cannot be freed by opening.
             if moves.iter().map(|(_, b, v, w)| (*v - b.axis * v.dot(b.axis)).length() * w).sum::<f32>() < 0.03 * self.unit { continue; }
+            let (mid, far) = (still + moves.iter().map(|(_, b, _, w)| b.p * *w).sum::<Vec3>(), moves.iter().map(|(_, _, v, w)| v.length() * w).sum::<f32>());
+            let legs = mo.placed.near(mid, far, self.shells | !first.inside);
+            // The trunk the cloth is tied to neither opens it nor presses it in.
+            let rest = mo.placed.near(mid, far, self.shells | first.inside | first.trunk);
             // Cloth swings to both sides a little, so the place has to be good for that too.
             for side in [-SWAY * 0.6, 0.0, SWAY * 0.6] {
-                let held = |a: f32, skip: u128| {
+                let held = |a: f32, what: &Near| {
                     let at = still + moves.iter().map(|(_, b, v, w)| {
                         let v = Quat::from_axis_angle(b.axis.cross(*v).normalize_or(Vec3::X), side) * *v;
                         (b.p + Quat::from_axis_angle(b.axis, a) * v) * *w
                     }).sum::<Vec3>();
-                    mo.placed.worst(at, self.shells | skip, |part| s.rest.iter().find(|x| x.0 == part).map_or(-0.002 * self.unit, |x| x.1)).is_some()
+                    what.holds(at, |part| s.rest.iter().find(|x| x.0 == part).map_or(-0.002 * self.unit, |x| x.1))
                 };
-                let edge = |mut wet: f32, mut free: f32, skip: u128| { for _ in 0..4 { let m = (free + wet) * 0.5; if held(m, skip) { wet = m; } else { free = m; } } free };
-                let legs = !first.inside;
+                let edge = |mut wet: f32, mut free: f32, what: &Near| { for _ in 0..4 { let m = (free + wet) * 0.5; if held(m, what) { wet = m; } else { free = m; } } free };
                 let mut a = MOST;
                 // Something may be in the way further out as well, the other knee for example: the cloth lies below that.
-                while a > 0.0 && held(a, legs) { a -= STEP; }
+                while a > 0.0 && held(a, &legs) { a -= STEP; }
                 if a <= 0.0 { continue; }
-                while a > 0.0 && !held(a, legs) { a -= STEP; }
-                let low = if a > 0.0 || held(0.0, legs) { edge(a.max(0.0), a.max(0.0) + STEP, legs) } else { 0.0 };
-                // The trunk the cloth is tied to neither opens it nor presses it in.
-                let rest = first.inside | first.trunk;
+                while a > 0.0 && !held(a, &legs) { a -= STEP; }
+                let low = if a > 0.0 || held(0.0, &legs) { edge(a.max(0.0), a.max(0.0) + STEP, &legs) } else { 0.0 };
                 let mut b = low;
-                while b < MOST && !held(b, rest) { b += STEP; }
-                let high = if b >= MOST { MOST } else if b == low { low } else { edge(b, b - STEP, rest) };
+                while b < MOST && !held(b, &rest) { b += STEP; }
+                let high = if b >= MOST { MOST } else if b == low { low } else { edge(b, b - STEP, &rest) };
                 for (n, _, _, w) in &moves { if *w > 0.08 { out[*n].0 = out[*n].0.max(low); out[*n].1 = out[*n].1.min(high); } }
             }
         }
