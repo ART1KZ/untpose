@@ -1,0 +1,116 @@
+//! Arms make room for a skirt. It opens for the legs, and an arm that hangs where the cloth has to be goes aside a little.
+use crate::{cloth, limb::{self, World}, model::{Clip, Model}, rig::Rig, touch::{Body, closest}};
+use glam::{Quat, Vec3};
+use rayon::prelude::*;
+
+/// So far an arm goes aside, in radians. Where a skirt flies up further than that, it is the skirt that is in the way.
+const MOST: f32 = 0.2;
+
+/// A skirt as a few flat pieces between the bones of its strips. The real cloth lies on them, up to `thick` further out.
+struct Skirt { strips: Vec<(Vec<usize>, Vec3)>, sign: f32, thick: Vec<Vec<f32>>, unit: f32 }
+
+/// One flat piece: its two triangles, the way out, how far out the cloth is, and whether the hem or the waist is at its lower and upper edge.
+struct Piece { tris: [[Vec3; 3]; 2], out: Vec3, thick: f32, hem: Option<[Vec3; 2]>, top: Option<[Vec3; 2]> }
+
+impl Skirt {
+    fn pieces(&self, w: &World) -> Vec<Piece> {
+        let lines: Vec<Vec<Vec3>> = self.strips.iter().map(|(b, tip)| b.iter().map(|i| w.at(*i)).chain([w.m[b[b.len() - 1]].transform_point3(*tip)]).collect()).collect();
+        let mut out = Vec::new();
+        for (n, a) in lines.iter().enumerate() {
+            let b = &lines[(n + 1) % lines.len()];
+            let last = a.len().min(b.len()) - 1;
+            for k in 0..last {
+                let q = [a[k], b[k], b[k + 1], a[k + 1]];
+                out.push(Piece { tris: [[q[0], q[1], q[2]], [q[0], q[2], q[3]]], out: (q[2] - q[0]).cross(q[3] - q[1]).normalize_or_zero() * self.sign, thick: self.thick.get(n).and_then(|t| t.get(k)).copied().unwrap_or(0.0),
+                    hem: (k + 1 == last).then_some([q[3], q[2]]), top: (k == 0).then_some([q[0], q[1]]) });
+            }
+        }
+        out
+    }
+
+    /// How far a point has to go, and where to, so that the cloth fits under it. Nothing for what is beside the skirt or far inside it.
+    fn wants(&self, x: Vec3, pieces: &[Piece]) -> Option<(f32, Vec3)> {
+        let (c, p) = pieces.iter().flat_map(|p| p.tris.iter().map(move |t| (closest(x, *t), p))).min_by(|a, b| a.0.distance_squared(x).total_cmp(&b.0.distance_squared(x)))?;
+        let off = x - c;
+        let high = off.dot(p.out);
+        let at = |e: &Option<[Vec3; 2]>| e.is_some_and(|[a, b]| (c - a).cross(b - a).length() < 1e-4 * (b - a).length().max(1e-6));
+        if (at(&p.hem) || at(&p.top)) && (off - p.out * high).length() > high.abs() * 0.5 { return None; }
+        let need = p.thick + 0.004 * self.unit - high;
+        (need > 0.0 && high > -0.09 * self.unit).then_some((need, p.out))
+    }
+}
+
+fn skirts(m: &Model, r: &Rig, b: &Body) -> Vec<Skirt> {
+    let rest = World::of(m, &m.rest());
+    let shape = b.shape(m, &m.rest());
+    let unit = r.height / 1.65;
+    cloth::skirts(m, r, b).into_iter().map(|strips| {
+        let mut s = Skirt { sign: 1.0, thick: Vec::new(), unit, strips };
+        let mid = s.strips.iter().map(|x| rest.at(x.0[0])).sum::<Vec3>() / s.strips.len() as f32;
+        // The pieces follow each other around the body, so one of them tells the way out for all.
+        let turn: f32 = s.pieces(&rest).iter().map(|p| { let v = p.tris[0][0] - mid; p.out.dot(Vec3::new(v.x, 0.0, v.z)) }).sum();
+        s.sign = if turn < 0.0 { -1.0 } else { 1.0 };
+        let pieces = s.pieces(&rest);
+        let deep = s.strips.iter().map(|x| x.0.len()).max().unwrap_or(1);
+        let mut thick = vec![vec![0.0f32; deep]; s.strips.len()];
+        let of: Vec<(usize, usize)> = { let len: Vec<usize> = s.strips.iter().map(|x| x.0.len()).collect(); (0..len.len()).flat_map(|n| (0..len[n].min(len[(n + 1) % len.len()])).map(move |k| (n, k))).collect() };
+        let bones: Vec<usize> = s.strips.iter().flat_map(|x| x.0.iter().copied()).collect();
+        for (k, mesh) in m.meshes.iter().enumerate() { for (i, w) in mesh.skin.iter().enumerate() {
+            if w.iter().filter(|x| bones.contains(&(x.0 as usize))).map(|x| x.1).sum::<f32>() < 0.6 { continue; }
+            let x = shape[k][i];
+            let Some((_, j, high)) = pieces.iter().enumerate().flat_map(|(j, p)| p.tris.iter().map(move |t| { let c = closest(x, *t); (c.distance(x), j, (x - c).dot(p.out)) })).min_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
+            let t = &mut thick[of[j].0][of[j].1];
+            *t = t.max(high.min(0.03 * unit));
+        } }
+        s.thick = thick;
+        s
+    }).collect()
+}
+
+/// Turns the arms aside at the shoulder as far as the skirt needs, softly over time. Tells whether anything had to move.
+pub fn make_room(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body) -> bool {
+    if c.origin.both_hands || c.frames.is_empty() { return false; }
+    let skirts = skirts(m, r, b);
+    if skirts.is_empty() { return false; }
+    let (unit, n) = (r.height / 1.65, c.frames.len());
+    let rest = World::of(m, &m.rest());
+    let shape = b.shape(m, &m.rest());
+    let worlds: Vec<World> = c.frames.par_iter().map(|p| World::of(m, p)).collect();
+    let pieces: Vec<Vec<Vec<Piece>>> = worlds.par_iter().map(|w| skirts.iter().map(|s| s.pieces(w)).collect()).collect();
+    let mut moved = false;
+    for side in ["l", "r"] {
+        let (Some(arm), Some(fore)) = (r.get(&format!("arm.{side}")), r.get(&format!("forearm.{side}"))) else { continue };
+        let under = |mut i: usize| loop { if i == fore { return true; } match m.nodes[i].parent { Some(p) => i = p, None => return false } };
+        // Some spots of the skin from the elbow to the finger tips, each on the bone that carries it.
+        let mut seen = std::collections::HashSet::new();
+        let mut skin: Vec<(usize, Vec3)> = Vec::new();
+        for p in b.parts.iter().filter(|p| p.bones.iter().any(|b| under(*b))) { for v in &p.verts {
+            let (mesh, x) = (&m.meshes[v.0 as usize], shape[v.0 as usize][v.1 as usize]);
+            let bone = mesh.skin.get(v.1 as usize).and_then(|s| s.iter().max_by(|a, b| a.1.total_cmp(&b.1))).map_or(mesh.node, |x| x.0 as usize);
+            let k = (x / (0.012 * unit)).floor().as_ivec3();
+            if under(bone) && seen.insert((k.x, k.y, k.z)) { skin.push((bone, rest.m[bone].inverse().transform_point3(x))); }
+        } }
+        let mut turn = vec![Vec3::ZERO; n];
+        const ROUNDS: usize = 14;
+        for round in 0..ROUNDS {
+            turn.par_iter_mut().enumerate().for_each(|(f, t)| {
+                let root = worlds[f].at(arm);
+                for _ in 0..4 {
+                    let q = Quat::from_scaled_axis(*t);
+                    let worst = skin.iter().flat_map(|(bone, at)| { let x = root + q * (worlds[f].m[*bone].transform_point3(*at) - root); skirts.iter().zip(&pieces[f]).filter_map(move |(s, p)| s.wants(x, p).map(|(need, out)| (need, out, x - root))) }).max_by(|a, b| a.0.total_cmp(&b.0));
+                    let Some((need, out, lever)) = worst else { break };
+                    let by = lever.cross(out) / (lever.cross(out).length_squared() + (0.05 * unit).powi(2)) * need;
+                    *t = (Quat::from_scaled_axis(by.clamp_length_max(0.2)) * q).to_scaled_axis().clamp_length_max(MOST);
+                }
+            });
+            if round + 1 == ROUNDS || n < 3 { break; }
+            let was = turn.clone();
+            let near = |f: usize, by: isize| if looped { (f as isize + by).rem_euclid(n as isize) as usize } else { (f as isize + by).clamp(0, n as isize - 1) as usize };
+            for (f, t) in turn.iter_mut().enumerate() { *t = was[f] * 0.5 + (was[near(f, -1)] + was[near(f, 1)]) * 0.25; }
+        }
+        if turn.iter().all(|t| t.length() < 0.01) { continue; }
+        moved = true;
+        for (f, t) in turn.iter().enumerate() { let w = &worlds[f]; limb::set_rot(m, &mut c.frames[f], w, arm, Quat::from_scaled_axis(*t) * w.rot(arm)); }
+    }
+    moved
+}

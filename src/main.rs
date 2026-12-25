@@ -3,6 +3,7 @@ macro_rules! say { ($($x:tt)*) => {{ use std::io::Write; let _ = writeln!(std::i
 
 mod air;
 mod arms;
+mod aside;
 mod balance;
 mod band;
 mod brain;
@@ -250,7 +251,7 @@ fn run() -> Res<()> {
             // Hair and cloth settle in every pose for itself.
             for p in &mut clip.frames {
                 let mut still = model::Clip::new("", 30.0, vec![p.clone(); 12]);
-                cloth::follow(&m, &r, &mut still, false, &body, &fields);
+                cloth::dress(&m, &r, &mut still, false, &body, &fields);
                 if let Some(q) = still.frames.pop() { *p = q; }
             }
             export::save(model, Path::new(out), &m, std::slice::from_ref(&clip))?;
@@ -311,7 +312,7 @@ fn run() -> Res<()> {
             let body = touch::Body::of(&m, &r);
             let fields = field::Fields::of(&m, &r, &body);
             for n in whole::solve_long(&m, &r, &mut clip, &body, &fields) { say!("  {n}"); }
-            let chains = cloth::follow(&m, &r, &mut clip, false, &body, &fields);
+            let chains = cloth::dress(&m, &r, &mut clip, false, &body, &fields);
             export::save(model, Path::new(out), &m, std::slice::from_ref(&clip))?;
             say!("{out}: {} on {} legs, {} chains of hair and cloth, {} ms", o.gait, r.legs.len(), chains, t.elapsed().as_millis());
             report(&check::run(&m, &r, &clip, &body), clip.fps);
@@ -359,7 +360,7 @@ fn run() -> Res<()> {
                 else { feet::walk_along(&m, &r, &mut clip, w, -1.0); say!("  this clip runs in place, the ground under it moves {far:.2} m; --travel makes the body move instead"); }
             }
             if looped { limb::close_loop(&mut clip); }
-            cloth::follow(&m, &r, &mut clip, looped, &body, &fields);
+            cloth::dress(&m, &r, &mut clip, looped, &body, &fields);
             if looped { limb::close_loop(&mut clip); }
             trace.step("cloth", &m, &r, Some(&clip));
             let mut found = check::run(&m, &r, &clip, &body);

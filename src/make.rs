@@ -97,7 +97,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         notes.extend(styled.map(|x| x.1));
         let when: Vec<f32> = marks.iter().map(|k| *k as f32 / clip.fps).collect();
         notes.extend({ let mut f = mood.unwrap_or_default(); f.shift(-keys[0].t); face::act(m, r, &mut clip, &f)? });
-        let chains = cloth::follow(m, r, &mut clip, false, body, fields);
+        let chains = cloth::dress(m, r, &mut clip, false, body, fields);
         if clip.frames.iter().any(|p| p.local.iter().any(|x| !(x.t.is_finite() && x.r.is_finite()))) { return Err("these keys lead to no motion at all: something in them contradicts itself".into()); }
         trace.step("face, cloth", m, r, Some(&clip));
         let found = check::run(m, r, &clip, body);

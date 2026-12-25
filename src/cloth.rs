@@ -7,7 +7,9 @@ struct Chain { bones: Vec<usize>, parent: usize, ring: bool, inside: u128, trunk
     /// The bone whose turn the chain follows. For a strip of a skirt that is the pelvis, even if the file ties it to a thigh.
     hold: usize,
     /// The axis a strip of a skirt opens around, in the space of its parent at rest, and where around the body it hangs.
-    hinge: Vec3, around: f32 }
+    hinge: Vec3, around: f32,
+    /// The way straight out from the body and the way up there, in the same space.
+    away: Vec3, up: Vec3 }
 
 fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
     let w = World::of(m, &m.rest());
@@ -32,7 +34,7 @@ fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
         let mut rest: Vec<Vec3> = bones.iter().map(|b| w.at(*b)).collect();
         let n = rest.len();
         rest.push(rest[n - 1] + (rest[n - 1] - rest[n - 2]) * 1.2);
-        out.push(Chain { bones, parent: p, ring: false, inside: 0, trunk: 0, next: None, rest, hold: p, hinge: Vec3::X, around: 0.0 });
+        out.push(Chain { bones, parent: p, ring: false, inside: 0, trunk: 0, next: None, rest, hold: p, hinge: Vec3::X, around: 0.0, away: Vec3::Z, up: Vec3::Y });
     }
     // Chains that hang around one bone at the same height form a skirt.
     for i in 0..out.len() {
@@ -57,7 +59,9 @@ fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
         let (a, z) = (out[i].rest[0], out[i].rest[out[i].rest.len() - 1]);
         let away = Vec3::new(a.x - mid.x, 0.0, a.z - mid.z).normalize_or(Vec3::Z);
         out[i].hold = hold;
-        out[i].hinge = w.rot(out[i].parent).inverse() * (z - a).cross(away).normalize_or(Vec3::X);
+        let back = w.rot(out[i].parent).inverse();
+        out[i].hinge = back * (z - a).cross(away).normalize_or(Vec3::X);
+        (out[i].away, out[i].up) = (back * away, back * Vec3::Y);
         // Legs and the pelvis are inside the ring: below its top and closer to its middle than its hem.
         let wide = group.iter().map(|k| { let d = out[*k].rest[out[*k].rest.len() - 1] - mid; d.x.hypot(d.z) }).fold(0.0, f32::max);
         out[i].inside = b.parts.iter().enumerate().filter(|(_, p)| p.kind == Kind::Solid && { let x = w.at(p.bones[0]) - mid; x.x.hypot(x.z) < wide } && !p.bones.contains(&hold) && p.bones.iter().any(|b| w.at(*b).y < mid.y + r.height * 0.02)).fold(0, |s, (k, _)| s | bit(k));
@@ -74,7 +78,17 @@ struct Moment<'a> { placed: Placed<'a>, root: Vec<(Vec3, Quat)>, real: Vec<Quat>
 
 /// A spot of the real surface: the chain bones that carry it (chain, bone, share, place in the space of the bone), the
 /// other bones that hold it back, and how deep in which part it is drawn.
-struct Spot { x: Vec3, chain: Vec<(usize, usize, f32, Vec3)>, other: Vec<(usize, f32, Vec3)>, rest: Vec<(usize, f32)> }
+struct Spot { x: Vec3, chain: Vec<(usize, usize, f32, Vec3)>, other: Vec<(usize, f32, Vec3)>, rest: Vec<(usize, f32)>,
+    /// Cloth that is drawn close to the skin may stay as close.
+    beside: Vec<(usize, f32)> }
+
+impl Spot {
+    /// How deep the spot may be in a part; less than nothing is the distance it has to keep.
+    fn free(&self, part: usize, unit: f32) -> f32 {
+        if let Some(x) = self.rest.iter().find(|x| x.0 == part) { return x.1; }
+        -self.beside.iter().find(|x| x.0 == part).map_or(AIR * unit, |x| x.1 * 0.9)
+    }
+}
 
 /// Large triangles are pierced in the middle, where no corner is, so their insides count too. The second list names the
 /// other bones.
@@ -94,7 +108,7 @@ fn surface(m: &Model, b: &Body, ch: &[Chain], fields: &Fields, rest_w: &World, u
             let main = mix.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |x| x.0);
             let c = (x / (0.014 * unit)).floor().as_ivec3();
             if !seen.insert((main, c.x, c.y, c.z)) { return; }
-            let mut s = Spot { x, chain: Vec::new(), other: Vec::new(), rest: Vec::new() };
+            let mut s = Spot { x, chain: Vec::new(), other: Vec::new(), rest: Vec::new(), beside: Vec::new() };
             for (bone, w) in mix {
                 let at = rest_w.rot(bone).inverse() * (x - rest_w.at(bone));
                 match place[bone] {
@@ -103,6 +117,7 @@ fn surface(m: &Model, b: &Body, ch: &[Chain], fields: &Fields, rest_w: &World, u
                 }
             }
             s.rest = drawn(&placed, x, fields.shells, unit);
+            s.beside = placed.beside(x, AIR * unit);
             out.push(s);
         };
         for i in 0..mesh.skin.len() { spot(&[(i, 1.0)]); }
@@ -277,14 +292,14 @@ impl Ring<'_> {
         k
     }
 
-    /// Bone `k` of strip `n`, when the bones above it are open by the given angles.
-    fn hang(&self, mo: &Moment, n: usize, k: usize, above: &dyn Fn(usize) -> f32) -> Hang {
+    /// Bone `k` of strip `n`, when the bones above it are open by the given angles and its beginning is pushed away by `push`.
+    fn hang(&self, mo: &Moment, n: usize, k: usize, above: &dyn Fn(usize) -> f32, push: Vec3) -> Hang {
         let h = &self.ch[self.g[n]];
         let (mut p, mut q) = mo.root[self.g[n]];
         let axis = q * h.hinge;
         for j in 0..=k {
             let (t, turn) = self.local[h.bones[j]];
-            p += if j == 0 { q * t } else { Quat::from_axis_angle(axis, above(j - 1)) * (q * t) };
+            p += if j == 0 { q * t + push } else { Quat::from_axis_angle(axis, above(j - 1)) * (q * t) };
             q *= turn;
         }
         Hang { p, q, axis }
@@ -292,13 +307,15 @@ impl Ring<'_> {
 
     /// How far every strip has to be open at one moment so that its bones of one level lie on the legs, and how far it may be
     /// open before it runs into a hand. The place is looked for from outside inwards, so cloth never ends up between the legs
-    /// or in them, whatever they do. A spot between two strips opens both alike.
-    fn needs(&self, mo: &Moment, k: usize, above: &dyn Fn(usize, usize) -> f32) -> Vec<(f32, f32)> {
+    /// or in them, whatever they do. A spot between two strips opens both alike. What the legs ask of every spot is told as
+    /// well: as long as they stay as they are, it need not be looked for again.
+    fn needs(&self, mo: &Moment, k: usize, above: &dyn Fn(usize, usize) -> f32, push: &[Vec3], known: Option<&Vec<f32>>) -> (Vec<(f32, f32)>, Vec<f32>) {
         const STEP: f32 = 0.13;
         let first = &self.ch[self.g[0]];
         let slot = |c: usize| self.g.iter().position(|x| *x == c);
-        let hang: Vec<Option<Hang>> = (0..self.g.len()).map(|n| (k < self.ch[self.g[n]].bones.len()).then(|| self.hang(mo, n, k, &|j| above(n, j)))).collect();
+        let hang: Vec<Option<Hang>> = (0..self.g.len()).map(|n| (k < self.ch[self.g[n]].bones.len()).then(|| self.hang(mo, n, k, &|j| above(n, j), push[n]))).collect();
         let mut out = vec![(0.0f32, MOST); self.g.len()];
+        let mut lows: Vec<f32> = Vec::new();
         for (s, level) in &self.spots {
             if *level != k { continue; }
             let mut still: Vec3 = s.other.iter().map(|(o, w, at)| mo.others[*o].transform_point3(*at) * *w).sum();
@@ -306,7 +323,7 @@ impl Ring<'_> {
             for (c, j, w, at) in &s.chain {
                 let Some(n) = slot(*c) else { continue };
                 if *j < k {
-                    let b = self.hang(mo, n, *j, &|x| above(n, x));
+                    let b = self.hang(mo, n, *j, &|x| above(n, x), push[n]);
                     still += (b.p + Quat::from_axis_angle(b.axis, above(n, *j)) * (b.q * *at)) * *w;
                 } else if let Some(b) = hang[n] {
                     let bone = self.ch[*c].bones[k];
@@ -315,60 +332,138 @@ impl Ring<'_> {
             }
             // A spot next to the hinge cannot be freed by opening.
             if moves.iter().map(|(_, b, v, w)| (*v - b.axis * v.dot(b.axis)).length() * w).sum::<f32>() < 0.03 * self.unit { continue; }
+            let spot = lows.len() / 3;
             let (mid, far) = (still + moves.iter().map(|(_, b, _, w)| b.p * *w).sum::<Vec3>(), moves.iter().map(|(_, _, v, w)| v.length() * w).sum::<f32>());
             let legs = mo.placed.near(mid, far, self.shells | !first.inside);
             // The trunk the cloth is tied to neither opens it nor presses it in.
             let rest = mo.placed.near(mid, far, self.shells | first.inside | first.trunk);
             // Cloth swings to both sides a little, so the place has to be good for that too.
-            for side in [-SWAY * 0.6, 0.0, SWAY * 0.6] {
-                let held = |a: f32, what: &Near| {
-                    let at = still + moves.iter().map(|(_, b, v, w)| {
-                        let v = Quat::from_axis_angle(b.axis.cross(*v).normalize_or(Vec3::X), side) * *v;
-                        (b.p + Quat::from_axis_angle(b.axis, a) * v) * *w
-                    }).sum::<Vec3>();
-                    what.holds(at, |part| s.rest.iter().find(|x| x.0 == part).map_or(-0.002 * self.unit, |x| x.1))
-                };
+            for (i, side) in [-SWAY * 0.6, 0.0, SWAY * 0.6].into_iter().enumerate() {
+                // Every point of it goes around in a circle when the strips open: `k0 + k1 cos + k2 sin`.
+                let (mut k0, mut k1, mut k2) = (still, Vec3::ZERO, Vec3::ZERO);
+                for (_, b, v, w) in &moves {
+                    let v = Quat::from_axis_angle(b.axis.cross(*v).normalize_or(Vec3::X), side) * *v;
+                    let along = b.axis * v.dot(b.axis);
+                    k0 += (b.p + along) * *w;
+                    k1 += (v - along) * *w;
+                    k2 += b.axis.cross(v) * *w;
+                }
+                let held = |a: f32, what: &Near| { let (sin, cos) = a.sin_cos(); what.holds(k0 + k1 * cos + k2 * sin, |part| s.free(part, self.unit)) };
                 let edge = |mut wet: f32, mut free: f32, what: &Near| { for _ in 0..4 { let m = (free + wet) * 0.5; if held(m, what) { wet = m; } else { free = m; } } free };
-                let mut a = MOST;
-                // Something may be in the way further out as well, the other knee for example: the cloth lies below that.
-                while a > 0.0 && held(a, &legs) { a -= STEP; }
-                if a <= 0.0 { continue; }
-                while a > 0.0 && !held(a, &legs) { a -= STEP; }
-                let low = if a > 0.0 || held(0.0, &legs) { edge(a.max(0.0), a.max(0.0) + STEP, &legs) } else { 0.0 };
+                let low = match known { Some(l) => l[spot * 3 + i], None => {
+                    let mut a = MOST;
+                    // Something may be in the way further out as well, the other knee for example: the cloth lies below that.
+                    while a > 0.0 && held(a, &legs) { a -= STEP; }
+                    if a <= 0.0 { -1.0 } else {
+                        while a > 0.0 && !held(a, &legs) { a -= STEP; }
+                        if a > 0.0 || held(0.0, &legs) { edge(a.max(0.0), a.max(0.0) + STEP, &legs) } else { 0.0 }
+                    }
+                } };
+                lows.push(low);
+                if low < 0.0 { continue; }
                 let mut b = low;
                 while b < MOST && !held(b, &rest) { b += STEP; }
                 let high = if b >= MOST { MOST } else if b == low { low } else { edge(b, b - STEP, &rest) };
                 for (n, _, _, w) in &moves { if *w > 0.08 { out[*n].0 = out[*n].0.max(low); out[*n].1 = out[*n].1.min(high); } }
             }
         }
+        (out, lows)
+    }
+
+    /// Where the beginning of a strip goes that is open by `open`: away from what it lies on.
+    fn off(&self, mo: &Moment, n: usize, open: f32) -> Vec3 {
+        let (h, q) = (&self.ch[self.g[n]], mo.root[self.g[n]].1);
+        Quat::from_axis_angle(q * h.hinge, open) * (q * h.away)
+    }
+
+    /// How far the beginning of every strip has to go away at one moment, when the strips are open by the given angles. A raised
+    /// thigh comes out of the hip right where the cloth is tied; turning does not free the cloth there. What disappears in
+    /// the belly on the way is free as well: nobody sees it.
+    fn lifts(&self, mo: &Moment, open: &dyn Fn(usize) -> f32) -> Vec<f32> {
+        const STEPS: usize = 16;
+        let (first, most) = (&self.ch[self.g[0]], LIFT * self.unit);
+        let strips: Vec<(Hang, Vec3)> = (0..self.g.len()).map(|n| (self.hang(mo, n, 0, &|_| 0.0, Vec3::ZERO), self.off(mo, n, open(n)))).collect();
+        let mut out = vec![0.0f32; self.g.len()];
+        for (s, level) in &self.spots {
+            if *level != 0 { continue; }
+            let mut at: Vec3 = s.other.iter().map(|(o, w, at)| mo.others[*o].transform_point3(*at) * *w).sum();
+            let mut way = Vec3::ZERO;
+            let mut on: Vec<(usize, f32)> = Vec::new();
+            for (c, _, w, _) in &s.chain {
+                let Some(n) = self.g.iter().position(|x| x == c) else { continue };
+                let (b, to) = strips[n];
+                let bone = self.ch[*c].bones[0];
+                at += (b.p + Quat::from_axis_angle(b.axis, open(n)) * (b.q * (self.rest_w.rot(bone).inverse() * (s.x - self.rest_w.at(bone))))) * *w;
+                way += to * *w;
+                on.push((n, *w));
+            }
+            // What is sewn to the waist stays with it.
+            if way.length() < 0.3 { continue; }
+            let (mid, far) = (at + way * most * 0.5, way.length() * most * 0.5);
+            let free = |part: usize| s.free(part, self.unit);
+            let legs = mo.placed.near(mid, far, self.shells | !first.inside);
+            if !legs.holds(at, free) { continue; }
+            let rest = mo.placed.near(mid, far, self.shells | first.inside);
+            let k = (1..STEPS).find(|k| { let x = at + way * (most * *k as f32 / STEPS as f32); !legs.holds(x, free) || rest.holds(x, |_| 0.0) }).unwrap_or(STEPS);
+            for (n, w) in on { if w > 0.08 { out[n] = out[n].max(most * k as f32 / STEPS as f32); } }
+        }
         out
     }
 
     /// The same for the whole clip, made smooth: cloth begins to open a little before the leg comes, and next to a strip that
-    /// is open its neighbours are open too. Nothing under it can throw it about any more.
-    fn bounds(&self, sub: usize, fps: f32) -> Vec<Vec<Vec<(f32, f32)>>> {
+    /// is open its neighbours are open too. Nothing under it can throw it about any more. The second list tells how far the
+    /// beginning of every strip is pushed away and at which opening that was found.
+    fn bounds(&self, sub: usize, fps: f32, legs: &mut Legs) -> (Vec<Open>, Vec<Vec<(f32, f32)>>) {
         let (strips, times) = (self.g.len(), self.moments.len() / sub * HALVES);
         let moment = |t: usize| &self.moments[(t + 1) * sub / HALVES - 1];
         let far = |a: usize, b: usize| { let d = (self.ch[self.g[a]].around - self.ch[self.g[b]].around).rem_euclid(std::f32::consts::TAU); d.min(std::f32::consts::TAU - d) };
-        let steep = 11.0 / (fps * HALVES as f32);
-        let mut done: Vec<Vec<Vec<(f32, f32)>>> = Vec::new();
-        for k in 0..self.levels() {
-            let raw: Vec<Vec<(f32, f32)>> = (0..times).into_par_iter().map(|t| self.needs(moment(t), k, &|n, j| done[j][t][n].0)).collect();
-            let reach = (MOST / steep).ceil() as usize;
-            let level = (0..times).into_par_iter().map(|t| (0..strips).map(|n| {
+        // Round at the top: cloth that rises and falls at full speed around one moment would twitch there.
+        let round = 0.05 * fps * HALVES as f32;
+        let gap = |t: usize, u: usize| { let d = t.abs_diff(u) as f32; d.hypot(round) - round };
+        let near = |t: usize, most: f32, steep: f32| { let reach = (most / steep + round).ceil() as usize; t.saturating_sub(reach)..(t + reach + 1).min(times) };
+        let smooth = |raw: Vec<Vec<(f32, f32)>>| -> Open {
+            let steep = 11.0 / (fps * HALVES as f32);
+            (0..times).into_par_iter().map(|t| (0..strips).map(|n| {
                 let (mut low, mut high) = (0.0f32, MOST);
-                for (u, row) in raw.iter().enumerate().take((t + reach + 1).min(times)).skip(t.saturating_sub(reach)) {
-                    let wait = steep * t.abs_diff(u) as f32;
-                    for (o, x) in row.iter().enumerate() { low = low.max(x.0 - wait - 0.9 * far(n, o)); }
-                    high = high.min(row[n].1 + wait);
+                for u in near(t, MOST, steep) {
+                    let wait = steep * gap(t, u);
+                    for (o, x) in raw[u].iter().enumerate() { low = low.max(x.0 - wait - 0.9 * far(n, o)); }
+                    high = high.min(raw[u][n].1 + wait);
                 }
                 (low, high.max(low))
+            }).collect()).collect()
+        };
+        if legs.lifted.is_empty() {
+            let still = vec![Vec3::ZERO; strips];
+            let open = smooth((0..times).into_par_iter().map(|t| self.needs(moment(t), 0, &|_, _| 0.0, &still, None).0).collect());
+            let raw: Vec<Vec<f32>> = (0..times).into_par_iter().map(|t| self.lifts(moment(t), &|n| open[t][n].0)).collect();
+            let steep = self.unit / (fps * HALVES as f32);
+            legs.lifted = (0..times).into_par_iter().map(|t| (0..strips).map(|n| {
+                let mut by = 0.0f32;
+                for u in near(t, LIFT * self.unit, steep) { for (o, x) in raw[u].iter().enumerate() { if *x > 0.0 { by = by.max(x - steep * gap(t, u) - 0.09 * self.unit * far(n, o)); } } }
+                (by, open[t][n].0)
             }).collect()).collect();
-            done.push(level);
         }
-        done
+        let lifted = legs.lifted.clone();
+        let push: Vec<Vec<Vec3>> = (0..times).map(|t| (0..strips).map(|n| { let (by, open) = lifted[t][n]; if by > 0.0 { self.off(moment(t), n, open) * by } else { Vec3::ZERO } }).collect()).collect();
+        // Cloth that went out of the way at the waist need not stand up to pass the leg: the opening is looked for again.
+        let mut done: Vec<Open> = Vec::new();
+        for k in 0..self.levels() {
+            let known = legs.lows.get(k);
+            let (raw, lows): (Vec<_>, Vec<_>) = (0..times).into_par_iter().map(|t| self.needs(moment(t), k, &|n, j| done[j][t][n].0, &push[t], known.map(|l| &l[t]))).unzip();
+            if known.is_none() { legs.lows.push(lows); }
+            done.push(smooth(raw));
+        }
+        (done, lifted)
     }
 }
+
+/// What the legs ask of a skirt: how far its strips are pushed away, and for every level, moment and spot how far it opens.
+#[derive(Default)]
+struct Legs { lifted: Vec<Vec<(f32, f32)>>, lows: Vec<Vec<Vec<f32>>> }
+
+/// How far every strip has to be open and may be open, for every moment.
+type Open = Vec<Vec<(f32, f32)>>;
 
 /// How far a strand may turn at its root and fold between two bones, in radians.
 const ROOT: f32 = 1.3;
@@ -378,11 +473,48 @@ const HALVES: usize = 2;
 /// How far to the side a strip may swing, in radians.
 const SWAY: f32 = 0.22;
 
+/// How far cloth around the legs stays off the skin: between two of its spots it is flat, and skin is not.
+const AIR: f32 = 0.007;
+
+/// How far the beginning of a strip may go away from what it lies on.
+const LIFT: f32 = 0.10;
+
 /// How far cloth around the legs may open, in radians: a knee at the chest takes it all the way up.
-const MOST: f32 = 2.3;
+const MOST: f32 = 2.7;
+
+/// The bones of one group in one frame: how they are turned and, at the beginning of a strip, how far it was pushed away.
+type Turned = Vec<(usize, Quat, Option<Vec3>)>;
+
+/// The strips of every skirt in their order around the body: their bones, and where the last one ends in its own space.
+pub fn skirts(m: &Model, r: &Rig, b: &Body) -> Vec<Vec<(Vec<usize>, Vec3)>> {
+    let ch = chains(m, r, b);
+    let w = World::of(m, &m.rest());
+    let mut left: Vec<usize> = (0..ch.len()).filter(|i| ch[*i].ring).collect();
+    let mut out = Vec::new();
+    while let Some(&first) = left.first() {
+        let (mut one, mut at) = (Vec::new(), first);
+        while let Some(k) = left.iter().position(|x| *x == at) {
+            left.remove(k);
+            let h = &ch[at];
+            let last = h.bones[h.bones.len() - 1];
+            one.push((h.bones.clone(), w.m[last].inverse().transform_point3(h.rest[h.rest.len() - 1])));
+            match h.next { Some(n) => at = n, None => break }
+        }
+        if one.len() > 4 { out.push(one); }
+    }
+    out
+}
+
+/// Lays hair and cloth on the body. A hand that is where a skirt has to be for the legs goes aside, and the cloth falls again.
+pub fn dress(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &Fields) -> usize {
+    let mut legs = Vec::new();
+    let n = follow(m, r, c, looped, b, fields, &mut legs);
+    for _ in 0..2 { if !crate::aside::make_room(m, r, c, looped, b) { break; } follow(m, r, c, looped, b, fields, &mut legs); }
+    n
+}
 
 /// With `looped` the cloth first plays the whole clip once, so its end flows into its start.
-pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &Fields) -> usize {
+fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &Fields, legs: &mut Vec<Legs>) -> usize {
     let ch = chains(m, r, b);
     if ch.is_empty() { return 0; }
     let rest_w = World::of(m, &m.rest());
@@ -437,7 +569,9 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
     for s in &spots { if let Some(first) = s.chain.first() { for x in &s.chain { if x.2 > 0.1 && first.2 > 0.1 && ch[x.0].ring == ch[first.0].ring { tie(first.0, x.0); } } } }
     let mut groups: Vec<Vec<usize>> = Vec::new();
     for i in 0..ch.len() { if of[i] == i { groups.push((0..ch.len()).filter(|k| of[*k] == i).collect()); } }
-    let done: Vec<Vec<Vec<(usize, Quat)>>> = groups.par_iter().map(|g| {
+    if legs.is_empty() { legs.resize_with(groups.len(), Default::default); }
+    let done: Vec<Vec<Turned>> = groups.par_iter().zip(legs.par_iter_mut()).map(|(g, mind)| {
+
         let mut now: Vec<Vec<Vec3>> = g.iter().map(|i| {
             let h = &ch[*i];
             let (mut p, mut q) = moments[0].root[*i];
@@ -445,13 +579,15 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
         }).collect();
         let mut old = now.clone();
         let ring = ch[g[0]].ring.then(|| Ring { g, ch: &ch, spots: spots.iter().filter(|s| s.chain.iter().any(|x| g.contains(&x.0))).map(|s| (s, Ring::level(&ch, s))).collect(), moments: &moments, local: &local, rest_w: &rest_w, shells: fields.shells, unit });
-        let bounds = ring.as_ref().map(|r| r.bounds(SUB, c.fps));
+        let bounds = ring.as_ref().map(|r| r.bounds(SUB, c.fps, mind));
         // How every bone is turned in the world, and for cloth around the legs how far it is open and swung aside.
         let mut face: Vec<Vec<Quat>> = g.iter().map(|i| vec![Quat::IDENTITY; ch[*i].bones.len()]).collect();
         let mut begin: Vec<Vec<Vec3>> = g.iter().map(|i| vec![Vec3::ZERO; ch[*i].bones.len()]).collect();
         let mut swing: Vec<Vec<(f32, f32)>> = g.iter().map(|i| vec![(0.0, 0.0); ch[*i].bones.len()]).collect();
         let beside: Vec<Vec<usize>> = g.iter().enumerate().map(|(a, i)| g.iter().enumerate().filter(|(b, j)| *b != a && (ch[*i].next == Some(**j) || ch[**j].next == Some(*i))).map(|x| x.0).collect()).collect();
         let mut swung: Vec<Vec<Vec<Quat>>> = Vec::with_capacity(seq.len() - warm);
+        let mut away: Vec<Vec3> = vec![Vec3::ZERO; g.len()];
+        let mut gone: Vec<Vec<Vec3>> = Vec::new();
         for (a, i) in g.iter().enumerate() {
             let (mut p, mut q) = moments[0].root[*i];
             for (k, b) in ch[*i].bones.iter().enumerate() { p += q * local[*b].0; q *= local[*b].1; (begin[a][k], face[a][k]) = (p, q); }
@@ -468,6 +604,15 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
                         // A strand continues the bone above it; a strip of a skirt hangs straight down from wherever that ends.
                         p += if h.ring && k > 0 { face[a][k - 1] } else { q } * local[b].0;
                         q *= local[b].1;
+                        let t = ((n * SUB + s + 1) as f32 * HALVES as f32 / SUB as f32 - 1.0).max(0.0);
+                        let (t0, u) = (t as usize, t.fract());
+                        if let (0, Some(ring), Some((_, lift))) = (k, &ring, &bounds) {
+                            let t1 = (t0 + 1).min(lift.len() - 1);
+                            let (x, y) = (lift[t0][a], lift[t1][a]);
+                            let by = x.0 + (y.0 - x.0) * u;
+                            away[a] = if by > 0.0 { ring.off(mo, a, x.1 + (y.1 - x.1) * u) * by } else { Vec3::ZERO };
+                            p += away[a];
+                        }
                         begin[a][k] = p;
                         let aim = q * tip(h, k);
                         let l = aim.length();
@@ -481,7 +626,7 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
                         let loose = y;
                         y = p + (y - p).normalize_or(aim / l) * l;
                         let free = y;
-                        if let Some(bounds) = &bounds {
+                        if let Some((bounds, _)) = &bounds {
                             let flat = |v: Vec3| (v - axis * v.dot(axis)).normalize_or(Vec3::NEG_Y);
                             let (from, to, lean) = (flat(aim), flat(y - p), axis.cross(aim).normalize_or(Vec3::X));
                             let mut open = from.cross(to).dot(axis).atan2(from.dot(to));
@@ -493,8 +638,6 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
                                 open += (near.iter().map(|x| x.0).sum::<f32>() / many - open) * 0.12;
                                 side += (near.iter().map(|x| x.1).sum::<f32>() / many - side) * 0.12;
                             }
-                            let t = ((n * SUB + s + 1) as f32 * HALVES as f32 / SUB as f32 - 1.0).max(0.0);
-                            let (t0, u) = (t as usize, t.fract());
                             let t1 = (t0 + 1).min(bounds[k].len() - 1);
                             let (lo, hi) = (bounds[k][t0][a], bounds[k][t1][a]);
                             let least = lo.0 + (hi.0 - lo.0) * u;
@@ -525,15 +668,58 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
             }
             if n < warm { continue; }
             swung.push(face.clone());
+            if ring.is_some() { gone.push(away.clone()); }
         }
         let ends: Vec<&Moment> = (warm..seq.len()).map(|n| &moments[n * SUB + SUB - 1]).collect();
         if ring.is_none() { Strands { g, ch: &ch, probes: &probes, local: &local, tip: &tip, shells: fields.shells, unit, least }.drape(&ends, &mut swung, looped); }
-        let frames = ends.iter().zip(&swung).map(|(mo, face)| g.iter().enumerate().flat_map(|(a, i)| ch[*i].bones.iter().enumerate().map(move |(k, b)| {
+        let gone = &gone;
+        let frames = ends.iter().zip(&swung).enumerate().map(|(f, (mo, face))| g.iter().enumerate().flat_map(|(a, i)| ch[*i].bones.iter().enumerate().map(move |(k, b)| {
             let up = if k == 0 { mo.real[*i] } else { face[a][k - 1] };
-            (*b, (up.inverse() * face[a][k]).normalize())
-        })).collect()).collect::<Vec<Vec<(usize, Quat)>>>();
+            // A strip of a skirt is tied where the file ties it, give or take what the leg pushed it away.
+            let by = gone.get(f).filter(|_| k == 0).map(|x| up.inverse() * x[a]);
+            (*b, (up.inverse() * face[a][k]).normalize(), by)
+        })).collect()).collect::<Vec<Turned>>();
         frames
     }).collect();
-    for g in done { for (f, pose) in g.into_iter().enumerate() { for (b, q) in pose { c.frames[f].local[b].r = q; } } }
+    for g in done { for (f, pose) in g.into_iter().enumerate() { for (b, q, by) in pose {
+        c.frames[f].local[b].r = q;
+        if let Some(by) = by { let n = &m.nodes[b]; c.frames[f].local[b].t = n.rest.t + by / n.parent.map_or(Vec3::ONE, |p| rest_w.m[p].to_scale_rotation_translation().0); }
+    } } }
     ch.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{check, demo};
+
+    /// Lifts the right thigh, holds it and puts it down again; tells how deep it goes into the skirt, in centimetres, and
+    /// whether the skirt twitches.
+    fn lifted(angle: f32) -> (f32, bool) {
+        let path = std::env::temp_dir().join(format!("livebone-skirt-{angle}.glb"));
+        demo::write("person", &path).unwrap();
+        let m = Model::load(&path).unwrap();
+        let r = Rig::detect(&m).unwrap();
+        let thigh = r.get("thigh.r").unwrap();
+        let mut c = Clip::new("lift", 30.0, (0..40).map(|f| {
+            let t = (f as f32 / 12.0).min((39 - f) as f32 / 12.0).min(1.0);
+            let mut p = m.rest();
+            let w = World::of(&m, &p);
+            crate::limb::set_rot(&m, &mut p, &w, thigh, Quat::from_rotation_x(-(t * t * (3.0 - 2.0 * t)) * angle.to_radians()) * w.rot(thigh));
+            p
+        }).collect());
+        let body = Body::of(&m, &r);
+        dress(&m, &r, &mut c, false, &body, &Fields::of(&m, &r, &body));
+        let found = check::run(&m, &r, &c, &body);
+        let deep = found.iter().filter(|p| p.part.contains("hangs from Hips") && p.into.as_ref().is_some_and(|x| x.contains("right thigh"))).map(|p| p.amount).fold(0.0, f32::max);
+        (deep, found.iter().any(|p| p.what.contains("twitches")))
+    }
+
+    #[test]
+    fn a_raised_thigh_stays_under_the_skirt() {
+        for angle in [60.0, 95.0, 125.0] {
+            let (deep, twitches) = lifted(angle);
+            assert!(deep < 1.0 && !twitches, "thigh at {angle}: {deep:.1} cm through the skirt, twitches: {twitches}");
+        }
+    }
 }

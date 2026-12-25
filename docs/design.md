@@ -24,7 +24,11 @@ Seven separate repairs used to run one after another here. Each undid part of th
 
 ## Hair and cloth
 
-`cloth.rs` moves chains of bones and feels the body at real points of the surface, corners and the middle of large triangles alike. A point close to its hinge has no lever and may not ask for a large turn. Strips around the waist are one skirt whatever bone the file ties them to; legs open it like an umbrella and never push strips against each other, arms press it from outside.
+`cloth.rs` moves chains of bones and feels the body at real points of the surface, corners and the middle of large triangles alike. A point close to its hinge has no lever and may not ask for a large turn. Strips around the waist are one skirt whatever bone the file ties them to; legs open it like an umbrella and never push strips against each other, arms press it from outside. A raised thigh comes out of the hip right where the strips are tied, and no turning frees the cloth there: the beginning of a strip is pushed off along the strip's own normal, then the opening is looked for again. Between two of its spots cloth is flat and skin is not, so it keeps 7 mm of air. Arms are moved last (`aside.rs`): legs lead, the skirt follows them, and an arm that hangs where the cloth has to be goes aside by up to 11 degrees; what the legs asked of the cloth is remembered, so laying it again is cheap.
+
+`check` does not trust points alone: it cuts the skin of the legs with every triangle of the cloth and reports a slit somebody can see from outside (`shows through`).
+
+Who gives way matters as much as how far. An arm in a leg moves the arm: once both moved alike, the leg was pushed into the other one, and a walk fell apart. Two legs that begin side by side stay in that order down to the knees; there is nothing to choose.
 
 ## The check
 

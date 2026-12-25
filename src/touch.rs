@@ -5,6 +5,7 @@
 use crate::{limb::World, model::{Clip, Mesh, Model, Pose}, rig::Rig};
 use glam::Vec3;
 use rayon::prelude::*;
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[repr(u8)]
@@ -211,9 +212,65 @@ impl Body {
         }).collect()
     }
 
+    /// The triangles of a part in balls. Neighbours in the list are neighbours in space, so eight of them fit into one ball
+    /// and eight such balls into a bigger one.
+    fn balls(&self, p: usize, s: &[Vec<Vec3>]) -> Balls {
+        let tris: Vec<[Vec3; 3]> = self.parts[p].tris.iter().map(|(k, t)| t.map(|i| s[*k as usize][i as usize])).collect();
+        let around = |l: &[[Vec3; 3]]| { let mid = l.iter().flatten().sum::<Vec3>() / (3 * l.len()) as f32; (mid, l.iter().flatten().map(|x| x.distance_squared(mid)).fold(0.0, f32::max).sqrt()) };
+        Balls { small: tris.chunks(8).map(around).collect(), big: tris.chunks(64).map(around).collect(), tris }
+    }
+
+    /// Where the skin goes through the cloth: the places, the way out of the skin and which triangles of the cloth.
+    fn cuts(skin: &Balls, cloth: &Balls, but: Option<&HashSet<usize>>) -> Vec<(Vec3, Vec3, usize)> {
+        let meet = |a: &(Vec3, f32), b: &(Vec3, f32)| a.0.distance_squared(b.0) <= (a.1 + b.1) * (a.1 + b.1);
+        let mut out = Vec::new();
+        for (i, x) in cloth.big.iter().enumerate() { for (j, y) in skin.big.iter().enumerate() {
+            if !meet(x, y) { continue; }
+            for (i, x) in cloth.small.iter().enumerate().skip(i * 8).take(8) { for (j, y) in skin.small.iter().enumerate().skip(j * 8).take(8) {
+                if !meet(x, y) { continue; }
+                for (i, t) in cloth.tris.iter().enumerate().skip(i * 8).take(8) {
+                    if but.is_some_and(|x| x.contains(&i)) { continue; }
+                    for o in skin.tris.iter().skip(j * 8).take(8) {
+                        let edges = |x: &[Vec3; 3], y: &[Vec3; 3]| [(0, 1), (1, 2), (2, 0)].iter().find_map(|(j, k)| pierce(x[*j], x[*k], *y));
+                        if let Some(at) = edges(o, t).or_else(|| edges(t, o)) { out.push((at, (o[1] - o[0]).cross(o[2] - o[0]).normalize_or_zero(), i)); }
+                    }
+                }
+            } }
+        } }
+        out
+    }
+
+    /// Skin that shows through cloth: how long the slit is that somebody can see, its middle, and the bone of the cloth there.
+    fn shows(&self, b: usize, m: &Model, cuts: Vec<(Vec3, Vec3, usize)>, all: &[Balls], unit: f32) -> Option<(f32, Vec3, usize)> {
+        let near = 0.02 * unit;
+        let mut spots: Vec<(Vec3, usize)> = Vec::new();
+        let mut looked: Vec<Vec3> = Vec::new();
+        for (at, out, tri) in cuts {
+            if looked.iter().any(|x| x.distance(at) < near * 0.4) { continue; }
+            looked.push(at);
+            if seen_from_outside(at + out * 0.004 * unit, out, all, unit) { spots.push((at, tri)); }
+        }
+        let mut best: Option<(f32, Vec3, usize)> = None;
+        while let Some(first) = spots.pop() {
+            let mut one = vec![first];
+            let mut i = 0;
+            while i < one.len() { let x = one[i].0; spots.retain(|y| { let with = y.0.distance(x) < near; if with { one.push(*y); } !with }); i += 1; }
+            let long = one.iter().flat_map(|x| one.iter().map(move |y| x.0.distance(y.0))).fold(0.0, f32::max);
+            if best.is_none_or(|b| long > b.0) {
+                let (k, t) = &self.parts[b].tris[one[one.len() / 2].1];
+                best = Some((long, one.iter().map(|x| x.0).sum::<Vec3>() / one.len() as f32, main_bone(&m.meshes[*k as usize].skin[t[0] as usize])));
+            }
+        }
+        best.filter(|x| x.0 > 0.01 * unit)
+    }
+
     pub fn hits(&self, m: &Model, r: &Rig, c: &Clip) -> Vec<Hit> {
         let unit = r.height / 1.65;
         let n = self.parts.len();
+        // Cloth is often sewn through the skin at the waist: what is so at rest stays so.
+        let rest = self.shape(m, &m.rest());
+        let legs: Vec<usize> = (0..n).filter(|i| self.parts[*i].kind == Kind::Solid && self.parts[*i].bones.iter().any(|b| r.legs.iter().any(|l| l.bones.contains(b)))).collect();
+        let sewn: Vec<(usize, usize, HashSet<usize>)> = legs.iter().flat_map(|a| (0..n).filter(|b| self.parts[*b].kind == Kind::Cloth).map(|b| (*a, b))).map(|(a, b)| (a, b, Body::cuts(&self.balls(a, &rest), &self.balls(b, &rest), None).into_iter().map(|x| x.2).collect())).collect();
         let per: Vec<Vec<Hit>> = c.frames.par_iter().enumerate().map(|(f, p)| {
             let s = self.shape(m, p);
             let w = World::of(m, p);
@@ -246,13 +303,18 @@ impl Body {
                     break;
                 }
             } }
+            let round: Vec<Balls> = if sewn.is_empty() { Vec::new() } else { (0..n).map(|p| self.balls(p, &s)).collect() };
+            for (a, b, but) in &sewn {
+                let cuts = Body::cuts(&round[*a], &round[*b], Some(but));
+                if let Some((long, at, bone)) = self.shows(*b, m, cuts, &round, unit) { found.push(Hit { a: *a, b: *b, frame: f, depth: long, frames: 1, seen: vec![f], at, how: "shows through", bone }); }
+            }
             found
         }).collect();
         // What nobody can see is not a flaw: strands that meet the skin deep under other strands, for example.
         let open: Vec<Vec<Hit>> = per.into_par_iter().map(|l| {
             if l.is_empty() { return l; }
             let s = self.shape(m, &c.frames[l[0].frame]);
-            let all: Vec<[Vec3; 3]> = self.parts.iter().flat_map(|p| p.tris.iter().map(|(k, t)| t.map(|i| s[*k as usize][i as usize]))).collect();
+            let all: Vec<Balls> = (0..n).map(|p| self.balls(p, &s)).collect();
             l.into_iter().filter(|h| {
                 let Some(solid) = (self.parts[h.b].kind == Kind::Solid).then(|| Solid::of(&self.parts[h.b], &s)) else { return true };
                 let (_, skin) = solid.nearest(h.at);
@@ -314,13 +376,12 @@ fn islands(mesh: &Mesh) -> Vec<u32> {
 }
 
 /// Whether enough of the sky in front of a spot on the skin is free for a camera to see it.
-fn seen_from_outside(from: Vec3, out: Vec3, all: &[[Vec3; 3]], unit: f32) -> bool {
+fn seen_from_outside(from: Vec3, out: Vec3, all: &[Balls], unit: f32) -> bool {
     let far = 0.35 * unit;
-    let near: Vec<&[Vec3; 3]> = all.iter().filter(|t| t[0].distance_squared(from) < (far * 1.2).powi(2)).collect();
     let (u, v) = out.any_orthonormal_pair();
-    let ways: Vec<Vec3> = (0..24).map(|i| { let h = 0.12 + 0.88 * (i as f32 + 0.5) / 24.0; let a = i as f32 * 2.399_963; let r = (1.0 - h * h).sqrt(); out * h + (u * a.cos() + v * a.sin()) * r }).collect();
-    let free = ways.iter().filter(|w| !near.iter().any(|t| pierce(from, from + **w * far, **t).is_some())).count();
-    free * 6 >= ways.len()
+    let ways = (0..24).map(|i| { let h = 0.12 + 0.88 * (i as f32 + 0.5) / 24.0; let a = i as f32 * 2.399_963; let r = (1.0 - h * h).sqrt(); out * h + (u * a.cos() + v * a.sin()) * r });
+    let free = ways.filter(|w| !all.iter().any(|b| b.stops(from, *w, far))).count();
+    free * 6 >= 24
 }
 
 /// On which side of each other two lines pass, how far apart, and whether they really cross each other's length.
@@ -347,6 +408,18 @@ fn pierce(a: Vec3, b: Vec3, [p, q, r]: [Vec3; 3]) -> Option<Vec3> {
     let v = d.dot(x);
     let t = f.dot(x);
     (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&t)).then(|| a + d * t)
+}
+
+/// Triangles, and balls around every eight and every sixty-four of them.
+struct Balls { tris: Vec<[Vec3; 3]>, small: Vec<(Vec3, f32)>, big: Vec<(Vec3, f32)> }
+
+impl Balls {
+    /// Whether a look from `from` along `way` meets a triangle within `far`.
+    fn stops(&self, from: Vec3, way: Vec3, far: f32) -> bool {
+        let meets = |b: &(Vec3, f32)| { let d = b.0 - from; (d - way * d.dot(way).clamp(0.0, far)).length_squared() <= b.1 * b.1 };
+        let to = from + way * far;
+        self.big.iter().enumerate().filter(|x| meets(x.1)).any(|(i, _)| self.small.iter().enumerate().skip(i * 8).take(8).filter(|x| meets(x.1)).any(|(j, _)| self.tris.iter().skip(j * 8).take(8).any(|t| pierce(from, to, *t).is_some())))
+    }
 }
 
 /// A closed or nearly closed surface that can say whether a point is inside it.
@@ -478,7 +551,7 @@ impl Solid {
     pub fn depth(&self, p: Vec3) -> f32 { self.nearest(p).0 }
 }
 
-fn closest(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
+pub fn closest(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
     let (ab, ac, ap) = (b - a, c - a, p - a);
     let (d1, d2) = (ab.dot(ap), ac.dot(ap));
     if d1 <= 0.0 && d2 <= 0.0 { return a; }

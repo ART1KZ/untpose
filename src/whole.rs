@@ -113,7 +113,7 @@ struct Joint { node: usize, stay: Mat3 }
 struct Limb { skin: Vec<Skin> }
 struct Skin { bone: usize, at: Vec3, skip: u128, limits: usize, part: usize }
 
-struct Body1 { joints: Vec<Joint>, chain: Vec<Vec<usize>>, hips: usize, limbs: Vec<Limb>, limits: Vec<Vec<f32>>, bends: Vec<([usize; 3], Vec3)>, ranges: Vec<Range>, sticks: Vec<Option<(usize, Vec3)>>, roots: Vec<usize>, soles: Vec<feet::Sole>, unit: f32, floor: f32 }
+struct Body1 { joints: Vec<Joint>, chain: Vec<Vec<usize>>, hips: usize, limbs: Vec<Limb>, limits: Vec<Vec<f32>>, bends: Vec<([usize; 3], Vec3)>, ranges: Vec<Range>, sticks: Vec<Option<(usize, Vec3)>>, roots: Vec<usize>, pairs: Vec<(usize, usize)>, arms: usize, bears: Vec<bool>, soles: Vec<feet::Sole>, unit: f32, floor: f32 }
 
 fn stiff(role: &str) -> Option<[f32; 3]> {
     let base = role.split('.').next().unwrap_or(role);
@@ -211,7 +211,12 @@ impl Body1 {
             let dir = end.normalize_or(Vec3::Y);
             ranges.push(Range { name: String::new(), bone: low, base: up, axis: w.rot(low).inverse() * dir, from: w.rot(up).inverse() * along, most: most.to_radians() });
         }
-        Body1 { joints, chain, hips, limbs, limits, bends, ranges, sticks: b.sticks(m), roots: b.parts.iter().map(|p| p.bones[0]).collect(), soles: feet::soles(m, r), unit, floor: r.floor }
+        let across = Vec3::Y.cross(r.forward).normalize_or(Vec3::X);
+        let pairs = r.legs.iter().flat_map(|x| r.legs.iter().map(move |y| (x.bones[0], y.bones[0]))).filter(|(x, y)| (w.at(*x) - w.at(*y)).normalize_or_zero().dot(across).abs() > 0.8)
+            .filter_map(|(x, y)| Some((part_of(x)?, part_of(y)?))).filter(|(p, q)| p != q && !b.sewn[*p][*q]).collect();
+        // Legs carry the body: with everything that hangs from them.
+        let bears = (0..m.nodes.len()).map(|i| { let mut k = Some(i); while let Some(j) = k { if r.legs.iter().any(|l| l.bones[0] == j) { return true; } k = m.nodes[j].parent; } false }).collect();
+        Body1 { pairs, arms, bears, joints, chain, hips, limbs, limits, bends, ranges, sticks: b.sticks(m), roots: b.parts.iter().map(|p| p.bones[0]).collect(), soles: feet::soles(m, r), unit, floor: r.floor }
     }
 
     fn size(&self) -> usize { 3 + self.joints.len() * 3 }
@@ -351,6 +356,11 @@ fn choose_sides(b: &Body1, worlds: &[World], placed: &[Placed], fps: f32, old: &
             for i in a..=z { if let Some(x) = seen[i] { e[i] = Some(x.1 * s); } }
         }
     } } }
+    // Two legs that begin side by side stay side by side as far as the knees: there is nothing to choose.
+    for &(p, q) in &b.pairs {
+        let v = (0..n).map(|i| Some((worlds[i].at(b.roots[p]) - worlds[i].at(b.roots[q])).normalize_or(Vec3::X))).collect();
+        out.insert((p, q), v);
+    }
     // The trunk and the head: only when a limb goes so deep that the nearest way out turns around on the way.
     for (l, mine) in own.iter().enumerate() { for &p in mine {
         let seen: Vec<Vec<(usize, f32, Vec3)>> = (0..n).into_par_iter().map(|i| {
@@ -485,7 +495,8 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 for l in 0..b.limbs.len() { for h in hits(&b, l, w, &placed[i], &sides, i) {
                     let mut row = st.row();
                     st.point(&mut row, h.bone, h.x, h.n);
-                    st.point(&mut row, h.other, h.x, -h.n);
+                    // An arm gives way to a leg, not the leg that carries the body to the arm.
+                    st.point(&mut row, h.other, h.x, -h.n * if l < b.arms && b.bears[h.other] { 0.1 } else { 1.0 });
                     sum.add(&row, h.over, 22.0 / unit, u);
                 } }
                 if k > 0 { continue; }
@@ -884,6 +895,27 @@ mod tests {
         let h = r.get("hand.r").unwrap();
         let at: Vec<Vec3> = c.frames[..=24].iter().map(|p| World::of(&m, p).at(h)).collect();
         assert!(at.iter().all(|x| x.distance(at[0]) < 0.03), "{:?}", at.iter().map(|x| x.distance(at[0])).fold(0.0, f32::max));
+    }
+
+    #[test]
+    fn an_arm_gives_way_to_a_leg() {
+        let (m, r) = person("yield");
+        // The right arm hangs so far inwards that the hand is in the thigh.
+        let mut p = m.rest();
+        let w = World::of(&m, &p);
+        let arm = r.get("arm.r").unwrap();
+        let hand = r.get("hand.r").unwrap();
+        let down = w.at(r.get("knee.r").or(r.get("shin.r")).unwrap()) - w.at(arm);
+        crate::limb::set_rot(&m, &mut p, &w, arm, Quat::from_rotation_arc((w.at(hand) - w.at(arm)).normalize(), down.normalize()) * w.rot(arm));
+        let mut c = Clip::new("hang", 30.0, vec![p; 30]);
+        let body = Body::of(&m, &r);
+        let deep = |c: &Clip| check::run(&m, &r, c, &body).iter().filter(|p| p.part.contains("right") && p.into.as_ref().is_some_and(|x| x.contains("thigh"))).map(|p| p.amount).fold(0.0, f32::max);
+        assert!(deep(&c) > 3.0, "the hand has to begin in the thigh: {}", deep(&c));
+        let thigh = r.get("thigh.r").unwrap();
+        let was = c.frames[15].local[thigh].r;
+        solve_long(&m, &r, &mut c, &body, &Fields::of(&m, &r, &body));
+        let turned = was.angle_between(c.frames[15].local[thigh].r).to_degrees();
+        assert!(deep(&c) < 1.5 && turned < 10.0, "the hand is still {:.1} cm deep, the thigh turned {turned:.1} degrees", deep(&c));
     }
 
     #[test]

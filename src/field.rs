@@ -217,6 +217,18 @@ impl Placed<'_> {
             balls: self.of.balls.iter().enumerate().filter(|(k, b)| skip & bit(b.1) == 0 && close(self.balls[*k], b.2)).map(|x| x.0 as u32).collect() }
     }
 
+    /// How close outside of which part a point is, up to `most`.
+    pub fn beside(&self, x: Vec3, most: f32) -> Vec<(usize, f32)> {
+        let mut out: Vec<(usize, f32)> = Vec::new();
+        for (k, g) in self.of.grids.iter().enumerate() {
+            if self.mid[k].distance_squared(x) > g.rad * g.rad { continue; }
+            let Some((d, _)) = g.at(self.to[k].transform_point3(x)) else { continue };
+            if d < 0.0 || d >= most { continue; }
+            match out.iter_mut().find(|p| p.0 == g.part) { Some(p) => p.1 = p.1.min(d), None => out.push((g.part, d)) }
+        }
+        out
+    }
+
     fn pick(&self, x: Vec3, grids: impl Iterator<Item = usize>, balls: impl Iterator<Item = usize>, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> {
         // Which grid or ball, how much too deep, and the way out in the space of the grid.
         let mut best: Option<(Result<usize, usize>, f32, Vec3)> = None;
@@ -248,13 +260,14 @@ pub struct Near<'a> { all: &'a Placed<'a>, grids: Vec<u32>, balls: Vec<u32> }
 impl Near<'_> {
     pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> { self.all.pick(x, self.grids.iter().map(|k| *k as usize), self.balls.iter().map(|k| *k as usize), skip, free) }
 
-    /// Is the point deeper in any of them than it may be? The first one is enough.
+    /// Is the point deeper in any of them than it may be, or, where that is less than nothing, closer to its skin? The first
+    /// one is enough. How far away the skin is, is known for the first centimetre.
     pub fn holds(&self, x: Vec3, free: impl Fn(usize) -> f32) -> bool {
         self.grids.iter().any(|k| {
             let k = *k as usize;
             let g = &self.all.of.grids[k];
-            self.all.mid[k].distance_squared(x) <= g.rad * g.rad && g.at(self.all.to[k].transform_point3(x)).is_some_and(|(d, _)| d < 0.0 && -d > free(g.part))
-        }) || self.balls.iter().any(|k| { let (_, part, r) = self.all.of.balls[*k as usize]; let d = r - self.all.balls[*k as usize].distance(x); d > 0.0 && d > free(part) })
+            self.all.mid[k].distance_squared(x) <= g.rad * g.rad && g.at(self.all.to[k].transform_point3(x)).is_some_and(|(d, _)| -d > free(g.part))
+        }) || self.balls.iter().any(|k| { let (_, part, r) = self.all.of.balls[*k as usize]; let d = r - self.all.balls[*k as usize].distance(x); d > free(part) })
     }
 }
 
