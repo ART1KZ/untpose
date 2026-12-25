@@ -637,9 +637,16 @@ pub fn skirts(m: &Model, r: &Rig, b: &Body) -> Vec<Vec<(Vec<usize>, Vec3)>> {
     out
 }
 
+/// The chains that stay; whoever knows a neighbour by its number learns the new one.
+fn without(ch: Vec<Chain>, off: impl Fn(&Chain) -> bool) -> Vec<Chain> {
+    let stay: Vec<bool> = ch.iter().map(|h| !off(h)).collect();
+    let new = |i: usize| stay[i].then(|| stay[..i].iter().filter(|x| **x).count());
+    ch.into_iter().enumerate().filter(|(i, _)| stay[*i]).map(|(_, mut h)| { h.next = h.next.and_then(new); h }).collect()
+}
+
 /// Lays hair and cloth on the body. A hand that is where a skirt has to be for the legs goes aside, and the cloth falls again.
-pub fn dress(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &Fields) -> usize {
-    let ch = chains(m, r, b);
+pub fn dress(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &Fields, off: crate::make::Off) -> usize {
+    let ch = without(chains(m, r, b), |h| { let hair = b.parts.iter().any(|p| p.kind == Kind::Hair && p.bones.contains(&h.bones[0])); if hair { off.hair } else { off.cloth } });
     if ch.is_empty() { return 0; }
     let wear = Wear::of(m, r, b, fields, ch);
     let mut last = Last::default();
@@ -887,6 +894,28 @@ mod tests {
     use super::*;
     use crate::{check, demo};
 
+    #[test]
+    fn what_is_switched_off_is_not_touched() {
+        let path = std::env::temp_dir().join(format!("livebone-off-{}.glb", std::process::id()));
+        crate::demo::write("person", &path).unwrap();
+        let m = Model::load(&path).unwrap();
+        let r = Rig::detect(&m).unwrap();
+        let body = Body::of(&m, &r);
+        let fields = Fields::of(&m, &r, &body);
+        let rest = m.rest();
+        let moved = |off: crate::make::Off| -> (usize, usize) {
+            let mut c = Clip::new("off", 30.0, (0..20).map(|f| { let mut p = m.rest(); p.local[r.roles["hips"]].r = Quat::from_rotation_y(f as f32 * 0.1) * p.local[r.roles["hips"]].r; p }).collect());
+            dress(&m, &r, &mut c, false, &body, &fields, off);
+            let of = |kind: Kind| body.parts.iter().filter(|p| p.kind == kind).flat_map(|p| &p.bones).filter(|b| c.frames[19].local[**b].r.angle_between(rest.local[**b].r) > 0.01).count();
+            (of(Kind::Hair), of(Kind::Cloth))
+        };
+        let (hair, cloth) = moved(Default::default());
+        assert!(hair > 0 && cloth > 0, "{hair} {cloth}");
+        assert_eq!(moved(crate::make::Off { hair: true, ..Default::default() }).0, 0);
+        assert!(moved(crate::make::Off { hair: true, ..Default::default() }).1 > 0);
+        assert_eq!(moved(crate::make::Off { cloth: true, hair: true, ..Default::default() }), (0, 0));
+    }
+
     /// Lifts the right thigh, holds it and puts it down again; tells how deep it goes into the skirt, in centimetres, and
     /// whether the skirt twitches.
     fn lifted(angle: f32) -> (f32, bool) {
@@ -903,7 +932,7 @@ mod tests {
             p
         }).collect());
         let body = Body::of(&m, &r);
-        dress(&m, &r, &mut c, false, &body, &Fields::of(&m, &r, &body));
+        dress(&m, &r, &mut c, false, &body, &Fields::of(&m, &r, &body), Default::default());
         let found = check::run(&m, &r, &c, &body);
         let deep = found.iter().filter(|p| p.part.contains("hangs from Hips") && p.into.as_ref().is_some_and(|x| x.contains("right thigh"))).map(|p| p.amount).fold(0.0, f32::max);
         (deep, found.iter().any(|p| p.what.contains("twitches")))
@@ -928,7 +957,7 @@ mod tests {
             if thing { demo::hang(&mut m, &r, &[(-0.35, 0.12), (0.35, 0.12)], 60.0, Vec3::new(0.0, -0.05, 0.17)); }
             let mut c = Clip::new("still", 30.0, vec![m.rest(); 20]);
             let body = Body::of(&m, &r);
-            dress(&m, &r, &mut c, false, &body, &Fields::of(&m, &r, &body));
+            dress(&m, &r, &mut c, false, &body, &Fields::of(&m, &r, &body), Default::default());
             let w = World::of(&m, &c.frames[10]);
             let ends: Vec<f32> = chains(&m, &r, &body).iter().filter(|c| c.ring).map(|c| w.at(*c.bones.last().unwrap()).y).collect();
             assert!(ends.len() > 3);

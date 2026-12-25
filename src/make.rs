@@ -8,10 +8,27 @@ pub struct Script { pub keys: Vec<Key>, pub thing: Option<prop::Prop>, pub mood:
     /// Without a word about it the body breathes quietly, and out with every accent.
     pub breath: Option<Vec<life::Breath>>,
     /// A person who was recorded moves the body; the keys only say what is different.
-    pub recording: Option<crate::record::Recording> }
+    pub recording: Option<crate::record::Recording>,
+    /// How much soft parts of the body swing after it, from 0 to 1.
+    pub soft: f32, pub off: Off }
 
 /// What a script may hold beside its keys.
-pub const FIELDS: [&str; 7] = ["keys", "prop", "face", "style", "breath", "recording", "about"];
+pub const FIELDS: [&str; 9] = ["keys", "prop", "face", "style", "breath", "recording", "soft", "off", "about"];
+
+/// What comes by itself and can be left out: somebody has another program for the hair, or wants a statue that does not breathe.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Off { pub breath: bool, pub blink: bool, pub hair: bool, pub cloth: bool, pub soft: bool, pub wrists: bool }
+
+impl Off {
+    const WORDS: [&str; 6] = ["breath", "blink", "hair", "cloth", "soft", "wrists"];
+    pub fn add<'a>(&mut self, words: impl Iterator<Item = &'a str>) -> Result<(), String> {
+        for w in words.map(str::trim).filter(|w| !w.is_empty()) {
+            *match w { "breath" => &mut self.breath, "blink" => &mut self.blink, "hair" => &mut self.hair, "cloth" => &mut self.cloth, "soft" => &mut self.soft, "wrists" => &mut self.wrists,
+                _ => return Err(format!("'{w}' is nothing that can be off; there are: {}", Off::WORDS.join(", "))) } = true;
+        }
+        Ok(())
+    }
+}
 
 impl Script {
     pub fn read(path: &str) -> Res<Script> { Script::parse(&std::fs::read(path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}; see `livebone guide`").into()) }
@@ -20,6 +37,8 @@ impl Script {
         let raw: serde_json::Value = serde_json::from_slice(text)?;
         if let Some(x) = raw.as_object().into_iter().flatten().map(|x| x.0).find(|x| !FIELDS.contains(&x.as_str())) { return Err(format!("nobody knows '{x}' here{}; there are: {}", crate::cli::near(x, FIELDS.into_iter()).map_or(String::new(), |n| format!(", did you mean '{n}'?")), FIELDS.join(", ")).into()); }
         let breath = raw.get("breath").cloned();
+        let silent: Vec<String> = raw.get("off").cloned().map(serde_json::from_value).transpose().map_err(|_| "off is a list of words, like [\"hair\", \"blink\"]")?.unwrap_or_default();
+        let soft = raw.get("soft").map_or(Some(1.0), |x| x.as_f64()).filter(|x| (0.0..=1.0).contains(x)).ok_or("soft goes from 0, nothing swings, to 1, as in life")? as f32;
         let recording: Option<crate::record::Recording> = raw.get("recording").cloned().map(serde_json::from_value).transpose().map_err(|e| format!("recording: {e}"))?;
         // Parsed piece by piece so that a typo is named instead of "did not match any variant".
         let (keys, thing, mood, style) = if raw.is_array() { (raw, None, None, None) } else { (raw.get("keys").cloned().unwrap_or_else(|| serde_json::json!([])), raw.get("prop").cloned(), raw.get("face").cloned(), raw.get("style").cloned()) };
@@ -56,7 +75,9 @@ impl Script {
             // A hand on a body lies flat, and is at ease again when it leaves.
             match (touch.is_some(), grip.is_some()) { (true, false) => { let hangs = touch.as_deref() == Some(places::REST); *grip = Some(if hangs { "relaxed" } else { "soft" }.into()); auto[i] = !hangs; } (false, false) if auto[i] => { *grip = Some("relaxed".into()); auto[i] = false; } (_, true) => auto[i] = false, _ => {} }
         } }
-        Ok(Script { breath, recording, keys, thing, mood: mood.map(serde_json::from_value).transpose()?, style: style.as_ref().map(Style::of).transpose()? })
+        let mut off = Off::default();
+        off.add(silent.iter().map(String::as_str))?;
+        Ok(Script { off, soft, breath, recording, keys, thing, mood: mood.map(serde_json::from_value).transpose()?, style: style.as_ref().map(Style::of).transpose()? })
     }
 
     /// Takes the recording in. It lies in the folder of the keys or below it: a file of keys opens nothing else on this computer.
@@ -111,7 +132,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         let mut contacts = mo.contacts.clone();
         let styled = style::act(m, r, &mut clip, &mut contacts, &marks, &keys.iter().map(|k| k.accent).collect::<Vec<_>>(), &w.style);
         // The keys between the accents have moved, and everything that is told by them goes along.
-        let (mut moved, mut mood, mut breath) = (keys.clone(), s.mood.clone(), s.breath.clone().unwrap_or_else(|| life::with_accents(keys)));
+        let (mut moved, mut mood, mut breath) = (keys.clone(), s.mood.clone(), if s.off.breath { life::none() } else { s.breath.clone().unwrap_or_else(|| life::with_accents(keys)) });
         if let Some((now, _)) = &styled {
             let start = keys[0].t;
             for (k, f) in moved.iter_mut().zip(now) { k.t = start + *f as f32 / fill::FPS; }
@@ -145,7 +166,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         let mut notes = whole::solve(m, r, &mut clip, body, fields, &plan);
         let holds = |side: char, _f: usize| s.thing.as_ref().is_some_and(|p| p.second.is_some() || p.hand == side);
         let hangs = |side: char, f: usize| keys.iter().zip(&marks).any(|(k, at)| at.abs_diff(f) < 3 && if side == 'l' { &k.touch_l } else { &k.touch_r }.as_deref() == Some(places::REST));
-        life::supple(m, r, &mut clip, keys, &marks, &|side, f| holds(side, f) || !hangs(side, f) && plan.lays.iter().any(|l| f + 2 >= l.0 && f <= l.1 + 2 && Some(l.2.hand) == r.get(&format!("hand.{side}"))));
+        if !s.off.wrists { life::supple(m, r, &mut clip, keys, &marks, &|side, f| holds(side, f) || !hangs(side, f) && plan.lays.iter().any(|l| f + 2 >= l.0 && f <= l.1 + 2 && Some(l.2.hand) == r.get(&format!("hand.{side}")))); }
         crate::fingers::give_way(m, r, &mut clip, body, fields, &plan.lays);
         trace.step("whole", m, r, Some(&clip));
         notes.extend(whole::unturned(m, r, &clip, &plan));
@@ -157,8 +178,9 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         notes.extend(odd);
         notes.extend(styled.map(|x| x.1));
         let when: Vec<f32> = marks.iter().map(|k| *k as f32 / clip.fps).collect();
-        notes.extend({ let mut f = mood.unwrap_or_default(); f.shift(-keys[0].t); face::act(m, r, &mut clip, &f, &lips)? });
-        let chains = cloth::dress(m, r, &mut clip, false, body, fields);
+        notes.extend({ let mut f = mood.unwrap_or_default(); f.still |= s.off.blink; f.shift(-keys[0].t); face::act(m, r, &mut clip, &f, &lips)? });
+        crate::soft::settle(m, r, &mut clip, false, if s.off.soft { 0.0 } else { s.soft });
+        let chains = cloth::dress(m, r, &mut clip, false, body, fields, s.off);
         if clip.frames.iter().any(|p| p.local.iter().any(|x| !(x.t.is_finite() && x.r.is_finite()))) { return Err("these keys lead to no motion at all: something in them contradicts itself".into()); }
         trace.step("face, cloth", m, r, Some(&clip));
         let found = check::run(m, r, &clip, body);

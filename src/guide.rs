@@ -9,7 +9,7 @@ pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
   Read the report, look at the picture, change the keys, run again. Keys seen before need no new thinking.
   Unsure about a pose? livebone pose hero.glb my.json p.glb --show p.jpg draws every key by itself in two seconds.
 
-KEYS   {"keys": [...], "prop": {...}, "face": {...}, "style": "anime"}
+KEYS   {"keys": [...], "prop": {...}, "face": {...}, "breath": [...], "style": "anime"}
   Space: metres of an average person whose pelvis stands at 1.0. +x to the left of the body, +y up, +z forward.
   The same numbers fit every model, whatever its size: where an arm is shorter, the hand goes that way as far as it can.
   Only t is needed. WHAT YOU LEAVE OUT IS INVENTED, not kept from the key before, and that is what makes it alive.
@@ -52,6 +52,10 @@ BREATH "breath": [{"t":0,"breath":"calm|deep|fast|pant|gasp|hold|out|sigh|sob|la
 FACE   {"moods":[{"t":0,"mood":"smile|laugh|smirk|serious|angry|tired|sad|surprised","strength":1}],
         or a mixture: flinch scared brave shy relief pain effort shout disgust
         "gaze":[{"t":1,"to":[left,up] degrees}], "say":[{"t":0.5,"text":"..."}], "anime":0..1}
+
+OFF    "off": ["breath", "blink", "hair", "cloth", "soft", "wrists"]   all of these come by themselves; what is named here is left alone, for example
+       when the game moves the hair by its own physics. The same for a finished clip: fix ... --off hair,cloth
+SOFT   "soft": 0..1    chest, belly and seat swing a little after the body and settle, where the model has bones for them; 1 by default, 0 keeps them still
 
 STYLE  "anime" | "heavy" | "gentle" | your own numbers, here or in a file for --style:
        {"burst": {"snap":0.7, "windup":0.5, "overshoot":0.5, "hold":0.2}, "rest": {"drag":0.4}}

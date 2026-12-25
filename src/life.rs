@@ -19,6 +19,9 @@ pub fn known(all: &[Breath]) -> Result<(), String> {
     match all.iter().find(|b| !KINDS.contains(&b.breath.as_str())) { Some(b) => Err(format!("no breath '{}', there are: {}", b.breath, KINDS.join(", "))), None => Ok(()) }
 }
 
+/// A chest that does not move.
+pub fn none() -> Vec<Breath> { vec![Breath { t: f32::MIN, breath: "none".into(), strength: 0.0 }] }
+
 /// Who strikes breathes in before and out with it.
 pub fn with_accents(keys: &[Key]) -> Vec<Breath> {
     keys.iter().filter_map(|k| k.accent.filter(|a| *a >= 0.5).map(|a| (k.t, a))).flat_map(|(t, a)| [Breath { t: t - 0.45, breath: "gasp".into(), strength: 0.6 * a }, Breath { t: t - 0.06, breath: "out".into(), strength: a }]).collect()
@@ -52,6 +55,7 @@ fn lungs(all: &[Breath], n: usize, fps: f32) -> Vec<f32> {
             // Sharp: most of the air is in after a tenth of a second.
             "gasp" => { let x = (t / 0.2).min(1.0); from + (s - from) * (1.0 - (1.0 - x).powi(3)) }
             "hold" => from,
+            "none" => 0.0,
             "out" => on(-0.35 * s, 0.16),
             "sigh" => if t < 0.7 { on(0.8 * s, 0.7) } else { let u = ease((t - 0.7) / 1.6); 0.8 * s + (-0.3 * s - 0.8 * s) * u },
             // Air goes out in quick pushes, weaker and weaker, then comes back in one gulp.

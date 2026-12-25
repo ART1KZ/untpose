@@ -30,6 +30,8 @@ pub struct Face {
     /// 0 is a calm realistic face, 1 is anime: faster changes, clearer holds, bigger shapes.
     #[serde(default)] pub anime: f32,
     #[serde(default)] pub seed: u64,
+    /// The lids move only when a mood moves them.
+    #[serde(default)] pub still: bool,
 }
 fn one() -> f32 { 1.0 }
 
@@ -240,6 +242,8 @@ pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face, lips: &[[f32; 2]]) -> Res
     }
     blinks.sort_by(f32::total_cmp);
     blinks.dedup_by(|a, b| *a - *b < 0.25);
+
+    if f.still { blinks.clear(); }
 
     let mut speech: Vec<(f32, f32, Sound)> = Vec::new();
     for l in &f.say {

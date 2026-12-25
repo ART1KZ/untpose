@@ -29,6 +29,8 @@ fn field(name: &str) -> Value {
         "prop" => json!({"type": "object", "description": "a thing in the hand: kind blade|stick, length, radius, handle, second (cm), hand l|r; or bone and hand for one the model holds"}),
         "face" => json!({"type": "object", "description": "moods [{t, mood, strength}], gaze [{t, to: [left, up] degrees}], say [{t, text}], anime 0..1"}),
         "breath" => json!({"type": "array", "items": {"type": "object"}, "description": "[{t, breath: calm|deep|fast|pant|gasp|hold|out|sigh|sob|laugh, strength}]"}),
+        "soft" => json!({"type": "number", "description": "how much chest and belly swing after the body, 0..1; 1 by default"}),
+        "off" => json!({"type": "array", "items": {"enum": ["breath", "blink", "hair", "cloth", "soft", "wrists"]}, "description": "what is left alone although it comes by itself"}),
         "about" => json!({"type": "string", "description": "a note for people"}),
         "recording" => json!({"type": "object", "description": "a recorded person moves the body: file (BVH, GLB or VRM in the folder), clip, from, to, mirror, head"}),
         _ => json!({"type": ["string", "object"], "description": "anime, heavy, gentle or your own numbers, see the guide"}),
@@ -107,7 +109,7 @@ fn call(root: &Path, name: &str, a: &Value) -> Result<Vec<Value>, String> {
         told.push(slot);
     }
     for (k, v) in given.iter().filter(|x| !told.contains(x.0) && !x.1.is_null()) {
-        let v = match v { Value::Bool(false) => continue, Value::Bool(true) => None, Value::String(s) => Some(s.clone()), Value::Array(l) => Some(l.iter().map(Value::to_string).collect::<Vec<_>>().join(",")), v => Some(v.to_string()) };
+        let v = match v { Value::Bool(false) => continue, Value::Bool(true) => None, Value::String(s) => Some(s.clone()), Value::Array(l) => Some(l.iter().map(|x| x.as_str().map_or_else(|| x.to_string(), str::to_owned)).collect::<Vec<_>>().join(",")), v => Some(v.to_string()) };
         args.push(format!("--{k}"));
         args.extend(v);
     }

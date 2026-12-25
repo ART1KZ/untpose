@@ -38,6 +38,7 @@ mod record;
 mod render;
 mod rig;
 mod shape;
+mod soft;
 mod solve;
 mod style;
 mod touch;
@@ -183,6 +184,8 @@ fn run() -> Res<()> {
         "demo" => { demo::write(file(0), Path::new(file(1)))?; say!("{}: {} ms", file(1), t.elapsed().as_millis()); return Ok(()); }
         _ => {}
     }
+    let mut off = make::Off::default();
+    if let Some(w) = a.maybe("off") { off.add(w.split(','))?; }
     let trace = Trace { on: a.maybe("trace").is_some(), at: std::sync::Mutex::new(t) };
     let model = Path::new(file(0));
     let mut m = model::Model::load(model).map_err(|e| format!("{}: {e}", file(0)))?;
@@ -270,7 +273,7 @@ fn run() -> Res<()> {
             // Hair and cloth settle in every pose for itself.
             for p in &mut clip.frames {
                 let mut still = model::Clip::new("", 30.0, vec![p.clone(); 12]);
-                cloth::dress(&m, &r, &mut still, false, &body, &fields);
+                cloth::dress(&m, &r, &mut still, false, &body, &fields, off);
                 if let Some(q) = still.frames.pop() { *p = q; }
             }
             export::save(model, Path::new(out), &m, std::slice::from_ref(&clip))?;
@@ -294,6 +297,7 @@ fn run() -> Res<()> {
         "move" => {
             let out = file(2);
             let mut script = make::Script::read(file(1))?;
+            if let Some(w) = a.maybe("off") { script.off.add(w.split(','))?; }
             let held = match &script.thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
             let recorded = script.record(file(1))?;
             let who = if let Some(b) = recorded { b } else { match a.text("brain").map(String::as_str) { Some("none") => fill::Brain::Nobody, Some(b) => fill::Brain::At(b.to_owned()), None => fill::Brain::Here } };
@@ -337,7 +341,8 @@ fn run() -> Res<()> {
             let body = touch::Body::of(&m, &r);
             let fields = field::Fields::of(&m, &r, &body);
             for n in whole::solve_long(&m, &r, &mut clip, &body, &fields) { say!("  {n}"); }
-            let chains = cloth::dress(&m, &r, &mut clip, false, &body, &fields);
+            soft::settle(&m, &r, &mut clip, false, if off.soft { 0.0 } else { 1.0 });
+            let chains = cloth::dress(&m, &r, &mut clip, false, &body, &fields, off);
             export::save(model, Path::new(out), &m, std::slice::from_ref(&clip))?;
             say!("{out}: {} on {} legs, {} chains of hair and cloth, {} ms", o.gait, r.legs.len(), chains, t.elapsed().as_millis());
             report(&check::run(&m, &r, &clip, &body), clip.fps);
@@ -387,7 +392,8 @@ fn run() -> Res<()> {
                 else { feet::walk_along(&m, &r, &mut clip, w, -1.0); say!("  this clip runs in place, the ground under it moves {far:.2} m; --travel makes the body move instead"); }
             }
             if looped { limb::close_loop(&mut clip); }
-            cloth::dress(&m, &r, &mut clip, looped, &body, &fields);
+            soft::settle(&m, &r, &mut clip, looped, if off.soft { 0.0 } else { 1.0 });
+            cloth::dress(&m, &r, &mut clip, looped, &body, &fields, off);
             if looped { limb::close_loop(&mut clip); }
             trace.step("cloth", &m, &r, Some(&clip));
             let mut found = check::run(&m, &r, &clip, &body);

@@ -24,6 +24,7 @@ const VIEW: &[Opt] = &[
 ];
 const SNAP: Opt = opt("snap", Number(0.0, 1.0), "rhythm of the whole clip: fast parts faster, slow parts slower; 0.4-0.7");
 const SEED: Opt = opt("seed", Number(0.0, ANY), "another number, another variant");
+const OFF: Opt = opt("off", Text("hair,cloth,soft"), "what is left alone although it comes by itself: breath, blink, hair, cloth, soft (chest and belly), wrists");
 const TRACE: Opt = opt("trace", Flag, "how long every step takes");
 
 pub const COMMANDS: &[Command] = &[
@@ -45,6 +46,7 @@ pub const COMMANDS: &[Command] = &[
         opt("takes", Number(1.0, 12.0), "variants to choose from; 3 by default"),
         opt("take", Number(1.0, 12.0), "this one of them, not the cleanest: to compare styles or faces on the same motion"),
         opt("natural", Flag, "give every stretch the time a body needs for it"),
+        OFF,
         SNAP,
         opt("style", Text("name|file.json"), "how it feels: anime, heavy, gentle or your own numbers; see the guide"),
         opt("brain", Text("none|host:port"), "plain curves, or another motion brain that listens there; by default the one of this program"),
@@ -57,6 +59,7 @@ pub const COMMANDS: &[Command] = &[
         opt("hands", Text("shape"), "one hand shape for the whole clip, such as fist"),
         SNAP,
         opt("travel", Flag, "a clip that runs in place moves through the world instead"),
+        OFF,
         TRACE]] },
     Command { name: "check", files: &["model.glb"], about: "what a viewer would find wrong: sliding, floating, falling, jumps, anything passing through anything", opts: &[CLIP, &[
         opt("show", Text("out.png"), "the worst places close up, each from two sides"),
@@ -70,6 +73,7 @@ pub const COMMANDS: &[Command] = &[
         opt("gait", Text("walk|trot|gallop"), "walk by default"),
         opt("speed", Number(0.05, 10.0), "1 by default"),
         opt("time", Number(0.2, 120.0), "seconds; 3 by default"),
+        OFF,
         SEED]] },
     Command { name: "apply", files: &["model.glb", "motion.json", "out.glb"], about: "put a motion file on this model", opts: &[] },
     Command { name: "demo", files: &["person|dog|spider", "out.glb"], about: "a simple rigged body to try things on", opts: &[] },
