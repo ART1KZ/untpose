@@ -20,7 +20,11 @@ pub struct Recording {
     #[serde(default)] pub to: Option<f32>,
     /// The left becomes the right: a right-handed player turns into a left-handed one.
     #[serde(default)] pub mirror: bool,
+    /// The head is not taken along: it sits straight on this body and looks where the keys say. A violinist holds the violin with the chin.
+    #[serde(default = "yes")] pub head: bool,
 }
+
+fn yes() -> bool { true }
 
 pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
     let path = Path::new(&w.file);
@@ -39,6 +43,7 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
     crate::memory::frames(to - w.from, fps, m.nodes.len())?;
     let mut mo = of(&m, &r, c, w.from, to, fps);
     if w.mirror { mirror(&mut mo); }
+    if !w.head { own_head(&mut mo); }
     Ok(mo)
 }
 
@@ -96,6 +101,21 @@ fn at(c: &Clip, t: f32) -> Pose {
         *x = Trs { t: x.t.lerp(y.t, u), r: x.r.slerp(q, u).normalize(), s: x.s.lerp(y.s, u) };
     }
     p
+}
+
+/// The head goes along with the chest as far as it has to and stays upright otherwise.
+fn own_head(mo: &mut Motion) {
+    let find = |x: &str| mo.roles.iter().position(|r| r == x);
+    let (Some(chest), Some(head)) = (find("upperchest").or(find("chest")), find("head")) else { return };
+    let neck = find("neck");
+    for f in &mut mo.rotations {
+        let c = Quat::from_array(f[chest]);
+        let ahead = c * Vec3::Z;
+        let upright = Quat::from_rotation_y(ahead.x.atan2(ahead.z));
+        let own = upright.slerp(c, 0.3);
+        f[head] = own.to_array();
+        if let Some(n) = neck { f[n] = c.slerp(own, 0.5).to_array(); }
+    }
 }
 
 fn mirror(mo: &mut Motion) {

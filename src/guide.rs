@@ -3,7 +3,7 @@
 pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
   livebone demo person hero.glb              no character at hand? here is one
   livebone look hero.glb look.png            see the model
-  livebone example punch > my.json           start from a motion that works: punch, kick, cut, jump, wave, laugh, bow, walk
+  livebone example punch > my.json           start from a motion that works: punch, kick, cut, jump, wave, laugh, startle, bow, walk
   livebone move hero.glb my.json out.glb --show out.jpg
                                              three takes, the best one saved, one picture that shows it all
   Read the report, look at the picture, change the keys, run again. Keys seen before need no new thinking.
@@ -11,25 +11,27 @@ pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
 
 KEYS   {"keys": [...], "prop": {...}, "face": {...}, "style": "anime"}
   Space: metres of an average person whose pelvis stands at 1.0. +x to the left of the body, +y up, +z forward.
-  The same numbers fit every model: where an arm is shorter, the hand goes that way as far as it can.
+  The same numbers fit every model, whatever its size: where an arm is shorter, the hand goes that way as far as it can.
   Only t is needed. WHAT YOU LEAVE OUT IS INVENTED, not kept from the key before, and that is what makes it alive.
   Say what matters (where the fist lands, where a foot steps, how the trunk leans) and nothing else.
   t                      seconds; keys at least 0.04 apart, at most 10 s in all
   hips [x,y,z]           standing straight 1.0-1.02, at ease 0.98, fighting stance 0.85-0.9, lunge 0.7-0.75, squat 0.5
   hips_yaw hips_lean chest_yaw chest_lean chest_side      degrees; + turns or leans to the left / forward
                          without hips_yaw the pelvis faces the way the feet point
-  hand.l hand.r          the wrist. Shoulders are at y 1.4, x +-0.17, a straight arm is 0.55: hanging down it ends at y 0.88.
+  hand.l hand.r          the wrist; the open hand goes on for another 0.18, so a raised hand ends that much higher. Shoulders are at y 1.4, x +-0.17, a straight arm is 0.55: hanging down it ends at y 0.88.
                          The same spot in two keys in a row holds the hand there
   touch.l touch.r        a place on the own body the hand lies on: chest belly side hip thigh knee mouth chin cheek forehead ear nape throat,
-                         and shoulder arm forearm hand of the other arm. The palm stays there however the body moves. People touch
+                         and shoulder arm forearm hand of the other arm. The palm stays there however the body moves; a hand.l in
+                         the same key means nothing then. People touch
                          themselves all the time; a hand that stops in the air in front of the belly looks like a puppet.
+                         "~cheek" slides there from the place of the key before without leaving the skin: forehead, then "~ear", wipes sweat.
                          "rest" lets the arm hang down. The trunk does not help a hand: lean yourself when it has far to go.
                          Or a thing the body carries, a guitar or a bag: "Name:0.7:under". `livebone rig` tells the names. The number is
                          how far along its longest way, from the thick end; from the right or the bottom if both ends are alike.
-                         On "front" the hand lies flat, "back", "over" and "under" close around it: say how thick with grip:<cm>.
+                         On "front" the hand lies flat, "back", "over" and "under" close around it: say its radius, "grip:2.2" in cm.
                          "Name:0.7:front:0.5" is half way to its upper edge, -0.5 to the lower one.
                          Another number in the next key slides the hand along. Leave the elbows out, they find their own place
-  shoulders [up,fwd]     -1 to 1: up in fear or cold, down in relief, forward to hide
+  shoulders [up,fwd]     -1 to 1: [0.8,0] up in fear or cold, [-0.6,0] down when tired or relieved, [0,0.6] forward to hide
   look [x,y,z]           the point the eyes are on; the head follows
   foot.l foot.r          {"at":[x,z], "yaw":deg, "heel":deg, "up":height}. "at" is the middle of the sole. heel + lifts the heel,
                          - lifts the toes; up lifts the whole foot. The same spot in two keys keeps the foot planted, two spots
@@ -40,7 +42,7 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "style": "anime"}
                          it bend more or less, -1 to 1: "claw index+0.6 ring-0.3" plucks a string, "relaxed thumb+0.8" types
   blade                  direction of the held thing
 RECORDING "recording": {"file":"guitar.bvh", "from":2.0, "to":6.0, "clip":"name", "mirror":false}   a person who was recorded moves the body: BVH, GLB or
-       VRM in the folder of the keys. The keys then say only what is different, above all what the hands touch; even no keys at all are fine
+       VRM in the folder of the keys. "head":false leaves the head to the keys (a violinist holds the violin with the chin). The keys then say only what is different, above all what the hands touch; even no keys at all are fine
 PROP   {"kind":"blade"|"stick", "length":70, "radius":1.6, "handle":26, "hand":"r", "second":13}   centimetres; second = other hand down the handle
        {"bone":"Staff", "hand":"l"} is something the model holds already; `livebone rig` names it. "blade" in a key says where it points.
 BREATH "breath": [{"t":0,"breath":"calm|deep|fast|pant|gasp|hold|out|sigh|sob|laugh","strength":1}]   without it she breathes quietly, and out with every accent
@@ -75,6 +77,7 @@ NEXT          --seed 2 another idea   --takes 6 more to choose from   --take 2 t
 
 LOOK CLOSER
   livebone check out.glb --show bad.png                 every flaw a viewer would see, close up from two sides
+  livebone sheet out.glb face.jpg --at head --yaw 0     the face from the front; without --yaw you look from the side
   livebone move ... --why hand.l@0.8                    a hand or a foot is not where you asked: what turns it and what pushes it away, round by round
   livebone sheet out.glb s.jpg --at hand.r --span 0.15 --from 0.5 --to 0.9
   livebone sheet out.glb burst.jpg --from 0.5 --to 1.0 --count 15      almost every frame of a burst: what happens between two pictures

@@ -40,6 +40,13 @@ impl Script {
         if let Some(b) = &breath { life::known(b)?; }
         if let Some((i, _)) = keys.iter().enumerate().find(|(_, k)| k.shoulders.is_some_and(|s| s.iter().any(|x| x.abs() > 1.0))) { return Err(format!("key {i}: shoulders go from -1 to 1, up and forward").into()); }
         let mut auto = [false; 2];
+        for i in 1..keys.len() { for s in 0..2 {
+            let of = |k: &Key| if s == 0 { k.touch_l.clone() } else { k.touch_r.clone() };
+            let Some(to) = of(&keys[i]).and_then(|t| t.strip_prefix('~').map(str::to_owned)) else { continue };
+            if of(&keys[i - 1]).is_none_or(|t| t == places::REST) { return Err(format!("key {i}: '~{to}' slides along the skin, so the key before has to touch something too").into()); }
+            keys[i].slid[s] = true;
+            *(if s == 0 { &mut keys[i].touch_l } else { &mut keys[i].touch_r }) = Some(to);
+        } }
         for k in &mut keys { for (i, (touch, grip)) in [(&k.touch_l, &mut k.grip_l), (&k.touch_r, &mut k.grip_r)].into_iter().enumerate() {
             if let Some(t) = touch { places::known(t)?; }
             // A hand on a body lies flat, and is at ease again when it leaves.
@@ -134,6 +141,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         let holds = |side: char, _f: usize| s.thing.as_ref().is_some_and(|p| p.second.is_some() || p.hand == side);
         let hangs = |side: char, f: usize| keys.iter().zip(&marks).any(|(k, at)| at.abs_diff(f) < 3 && if side == 'l' { &k.touch_l } else { &k.touch_r }.as_deref() == Some(places::REST));
         life::supple(m, r, &mut clip, keys, &marks, &|side, f| holds(side, f) || !hangs(side, f) && plan.lays.iter().any(|l| f + 2 >= l.0 && f <= l.1 + 2 && Some(l.2.hand) == r.get(&format!("hand.{side}"))));
+        crate::fingers::give_way(m, r, &mut clip, body, fields, &plan.lays);
         trace.step("whole", m, r, Some(&clip));
         notes.extend(whole::unturned(m, r, &clip, &plan));
         if w.style.plain() && keys.iter().any(|k| k.accent.is_some()) { notes.push("an accent does nothing without a style: say \"style\": \"anime\" or your own".into()); }
@@ -170,10 +178,11 @@ pub fn hands(m: &Model, r: &Rig, c: &mut Clip, keys: &[Key]) -> Res<()> {
         let Some(h) = Hand::of(m, r, s) else { continue };
         let mut last = if r.things.iter().any(|t| t.side == s) { "as drawn" } else { "relaxed" }.to_owned();
         let mut shapes = Vec::new();
+        let mut thumb = None;
         for k in keys {
             if let Some(g) = if s == 'l' { &k.grip_l } else { &k.grip_r } { last = g.clone(); }
             let mut p = m.rest();
-            if last != "as drawn" { h.take(m, &mut p, &last, r.metre)?; }
+            if last != "as drawn" { h.take_after(m, &mut p, &last, r.metre, &mut thumb)?; }
             shapes.push(p);
         }
         let bones: Vec<usize> = r.roles.iter().filter(|(n, _)| n.ends_with(&format!(".{s}")) && ["thumb", "index", "middle", "ring", "little"].iter().any(|f| n.starts_with(f))).map(|x| *x.1).collect();

@@ -12,11 +12,13 @@ mod check;
 mod cli;
 mod cloth;
 mod demo;
+mod elbow;
 mod export;
 mod face;
 mod feet;
 mod field;
 mod fill;
+mod fingers;
 mod gait;
 mod guide;
 mod hand;
@@ -227,9 +229,9 @@ fn run() -> Res<()> {
             let name = a.text("name").cloned().unwrap_or_else(|| thing.file_stem().map_or("Thing".into(), |s| s.to_string_lossy().replace([':', '/', ' '], "_")));
             let on = part(&m, &r, a.text("on").map_or("hips", String::as_str))?;
             let done = carry::carry(model, thing, Path::new(file(2)), &m, &r, &carry::Wish { on, at: three("at")?, along: three("along")?, face: three("face")?, flip: a.on("flip"), long: a.text("long").map(|_| a.num("long", 1.0)), name: name.clone() })?;
-            say!("{}: {name}, {:.2} m long, hangs on {}; it moved {:.0} cm out of the body", file(2), done.long, m.nodes[on].name, done.moved * 100.0);
+            say!("{}: {name}, {:.2} m long, hangs on {}{}", file(2), done.long, m.nodes[on].name, if done.moved > 0.004 { format!("; it was moved {:.0} cm away so that it does not go into the body", done.moved * 100.0) } else { ", exactly where you said: nothing of the body is in the way there while it stands still".into() });
             if done.deep > 0.0 { say!("  it is still {:.0} cm inside: say another --at", done.deep * 100.0); }
-            say!("  in the keys: \"touch.l\": \"{name}:0.5:front\", back, over or under; look at it with `livebone look {}`", file(2));
+            say!("  in the keys, for either hand: \"touch.l\": \"{name}:0.7:under\" closes around it, \"touch.r\": \"{name}:0.3:front\" lies on it; look at it with `livebone look {}`", file(2));
         }
         "apply" => {
             let (mo, out) = (file(1), file(2));
@@ -320,7 +322,7 @@ fn run() -> Res<()> {
             for n in &made.notes { say!("  {n}"); }
             export::save(model, Path::new(out), &m, std::slice::from_ref(&made.clip))?;
             say!("{out}: {:.2} s, {} frames; {}; {} chains of hair and cloth; {} ms in all", made.clip.frames.len() as f32 / made.clip.fps, made.clip.frames.len(), made.source, made.chains, t.elapsed().as_millis());
-            if made.takes.len() > 1 { say!("  take {} of {} kept; flaws in each, less is better: {}", made.take, made.takes.len(), made.takes.iter().map(|s| format!("{s:.1}")).collect::<Vec<_>>().join(", ")); }
+            if made.takes.len() > 1 { say!("  take {} of {} kept; flaws in each, less is better: {}{}", made.take, made.takes.len(), made.takes.iter().map(|s| format!("{s:.1}")).collect::<Vec<_>>().join(", "), if made.notes.iter().any(|n| n.contains("by itself, perhaps")) { "; a hand that went up by itself counts 12" } else { "" }); }
             report(&made.found, made.clip.fps);
             if let Some(p) = a.text("show") {
                 overview(&m, &r, &made.clip, &made.keys, &made.found, Path::new(p))?;

@@ -17,6 +17,8 @@ livebone move hero.glb my.json out.glb --show out.jpg
 | Command | Result |
 |---|---|
 | `move` | a full motion through a few keys: three takes, the best one kept |
+| `move` with a `recording` | a recorded person (BVH, GLB, VRM) moves the body; the keys only say what is different, above all what the hands hold |
+| `carry` | puts a thing from another file on a body, a guitar, a bag or a shield; hands can then hold on to it by its name |
 | `pose` | single poses from a few hints, with real contacts and settled cloth; `--show` draws them in two seconds |
 | `fix` | cleans a clip you already have, such as a recording: feet, hair, cloth, nothing through anything. Loops stay loops, clips that run in place stay in place (`--travel` lets them go) |
 | `check` | what a viewer would notice: sliding and floating feet, broken joints, glitches, lost balance, a body that speeds up harder than legs can push, and any part passing through any other, measured on the real skin |
@@ -77,3 +79,5 @@ livebone demo dog dog.glb && livebone walk dog.glb out.glb --gait gallop && live
 ## License
 
 MIT. Models and motions you load keep their own licenses.
+
+`src/elbow.bin` is a net of 3108 numbers that knows where people have their elbow when the hand is somewhere. It was taught by us with recordings of [RoboMoCap](https://huggingface.co/datasets/BitRobot/robomocap) by Deshmukh, Li, Tung, Bhardwaj, Adeniji, Liu, Cho and Duan ([arXiv:2611.10994](https://arxiv.org/abs/2611.10994)), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). On three people it had never seen its elbow is 11 degrees off on average, half of the time less than 7.

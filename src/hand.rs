@@ -56,6 +56,8 @@ impl Hand {
     /// The bones of every finger from the index to the little one, without the thumb.
     pub fn fingers(&self) -> impl Iterator<Item = [usize; 3]> + '_ { self.chains.iter().copied() }
 
+    pub fn thumb(&self) -> Option<[usize; 3]> { self.thumb }
+
     fn point(&self, v: [f32; 3]) -> Vec3 { (self.along * v[0] + self.palm * v[1] + self.side * v[2]).normalize() }
 
     fn write(&self, m: &Model, p: &mut Pose, bones: [usize; 3], turns: [Quat; 3]) {
@@ -79,7 +81,7 @@ impl Hand {
         }
     }
 
-    fn thumb(&self, m: &Model, p: &mut Pose, dirs: [[f32; 3]; 3]) {
+    fn lay(&self, m: &Model, p: &mut Pose, dirs: [[f32; 3]; 3]) {
         let Some(t) = self.thumb else { return };
         let (a, b, c) = (self.rest.at(t[0]), self.rest.at(t[1]), self.rest.at(t[2]));
         let now = [(b - a).normalize(), (c - b).normalize(), (c - b).normalize()];
@@ -88,12 +90,17 @@ impl Hand {
 
     /// A whole wish: a shape or a grip, and after it single fingers that bend more or less: `claw index+0.6 ring-0.3`.
     /// `metre` is how many units of the model make one.
-    pub fn take(&self, m: &Model, p: &mut Pose, wish: &str, metre: f32) -> Result<(), String> {
+    #[cfg(test)]
+    pub fn take(&self, m: &Model, p: &mut Pose, wish: &str, metre: f32) -> Result<(), String> { self.take_after(m, p, wish, metre, &mut None) }
+
+    /// The same when the hand already held something: `thumb` remembers how the thumb lay. There are often two places for it that
+    /// are nearly as good, and a thumb that changes between them from key to key goes right through the thing.
+    pub fn take_after(&self, m: &Model, p: &mut Pose, wish: &str, metre: f32, thumb: &mut Option<[f32; 5]>) -> Result<(), String> {
         let mut words = wish.split_whitespace();
         let first = words.next().unwrap_or_default();
         match first.strip_prefix("grip:") {
-            Some(cm) => self.grip(m, p, metre * cm.parse::<f32>().ok().filter(|r| (0.1..=15.0).contains(r)).ok_or_else(|| format!("grip radius '{cm}' must be a number of cm from 0.1 to 15"))? / 100.0),
-            None => self.shape(m, p, first)?,
+            Some(cm) => self.grip(m, p, thumb, metre * cm.parse::<f32>().ok().filter(|r| (0.1..=15.0).contains(r)).ok_or_else(|| format!("grip radius '{cm}' must be a number of cm from 0.1 to 15"))? / 100.0),
+            None => { *thumb = None; self.shape(m, p, first)? }
         }
         for w in words {
             let cut = w.find(['+', '-']).ok_or_else(|| format!("'{w}' in a grip: a finger needs how far it bends, like index+0.6 or ring-0.3"))?;
@@ -127,17 +134,17 @@ impl Hand {
 
     pub fn shape(&self, m: &Model, p: &mut Pose, name: &str) -> Result<(), String> {
         match name {
-            "fist" => { self.curl(m, p, [82.0, 96.0, 62.0], 0.0, 0.0); self.thumb(m, p, [[0.4, 0.6, 0.7], [0.45, 0.35, -0.85], [0.05, 0.0, -1.0]]); }
-            "flat" => { self.curl(m, p, [3.0, 5.0, 4.0], 1.0, 0.15); self.thumb(m, p, [[0.8, 0.25, 0.4], [0.95, 0.1, 0.05], [1.0, 0.0, -0.1]]); }
-            "soft" => { self.curl(m, p, [10.0, 12.0, 8.0], 2.0, 0.35); self.thumb(m, p, [[0.7, 0.3, 0.6], [0.85, 0.2, 0.35], [0.95, 0.1, 0.15]]); }
-            "relaxed" => { self.curl(m, p, [16.0, 26.0, 20.0], 5.0, 0.5); self.thumb(m, p, [[0.65, 0.45, 0.6], [0.8, 0.45, 0.25], [0.88, 0.4, -0.05]]); }
-            "spread" => { self.curl(m, p, [-4.0, 6.0, 6.0], 0.0, 1.6); self.thumb(m, p, [[0.5, 0.1, 0.85], [0.65, 0.05, 0.75], [0.75, 0.05, 0.65]]); }
-            "claw" => { self.curl(m, p, [10.0, 52.0, 40.0], 2.0, 1.2); self.thumb(m, p, [[0.5, 0.5, 0.7], [0.75, 0.6, 0.2], [0.75, 0.65, -0.1]]); }
+            "fist" => { self.curl(m, p, [82.0, 96.0, 62.0], 0.0, 0.0); self.lay(m, p, [[0.4, 0.6, 0.7], [0.45, 0.35, -0.85], [0.05, 0.0, -1.0]]); }
+            "flat" => { self.curl(m, p, [3.0, 5.0, 4.0], 1.0, 0.15); self.lay(m, p, [[0.8, 0.25, 0.4], [0.95, 0.1, 0.05], [1.0, 0.0, -0.1]]); }
+            "soft" => { self.curl(m, p, [10.0, 12.0, 8.0], 2.0, 0.35); self.lay(m, p, [[0.7, 0.3, 0.6], [0.85, 0.2, 0.35], [0.95, 0.1, 0.15]]); }
+            "relaxed" => { self.curl(m, p, [16.0, 26.0, 20.0], 5.0, 0.5); self.lay(m, p, [[0.65, 0.45, 0.6], [0.8, 0.45, 0.25], [0.88, 0.4, -0.05]]); }
+            "spread" => { self.curl(m, p, [-4.0, 6.0, 6.0], 0.0, 1.6); self.lay(m, p, [[0.5, 0.1, 0.85], [0.65, 0.05, 0.75], [0.75, 0.05, 0.65]]); }
+            "claw" => { self.curl(m, p, [10.0, 52.0, 40.0], 2.0, 1.2); self.lay(m, p, [[0.5, 0.5, 0.7], [0.75, 0.6, 0.2], [0.75, 0.65, -0.1]]); }
             "point" => {
                 self.curl(m, p, [82.0, 96.0, 62.0], 0.0, 0.0);
                 let i = self.chains[0];
                 self.write(m, p, i, [Quat::IDENTITY; 3]);
-                self.thumb(m, p, [[0.4, 0.6, 0.7], [0.45, 0.35, -0.85], [0.05, 0.0, -1.0]]);
+                self.lay(m, p, [[0.4, 0.6, 0.7], [0.45, 0.35, -0.85], [0.05, 0.0, -1.0]]);
             }
             _ => return Err(format!("unknown hand shape '{name}', known: fist, flat, soft, relaxed, spread, claw, point, or a grip like grip:1.6 with the handle radius in cm")),
         }
@@ -164,6 +171,17 @@ impl Hand {
         mid + self.palm * top
     }
 
+    /// How far the fingers of a shape reach out of the palm beyond its skin. A soft hand lies on its palm all the same.
+    pub fn stands_off(&self, m: &Model, wish: &str, metre: f32) -> f32 {
+        let mut p = m.rest();
+        if self.take_after(m, &mut p, wish, metre, &mut None).is_err() { return 0.0; }
+        let w = World::of(m, &p);
+        let from = self.rest.at(self.bone) + self.face();
+        let thick = self.size * 0.09;
+        let far = self.chains.iter().map(|c| { let (a, b) = (w.at(c[1]), w.at(c[2])); ((b + (b - a) * 0.75 - from).dot(self.palm)).max((b - from).dot(self.palm)) + thick }).fold(0.0, f32::max);
+        (far - self.size * 0.15).clamp(0.0, self.size)
+    }
+
     /// How deep a point sits in the handle; `d` is counted from its middle.
     fn into(&self, d: Vec3, radius: f32) -> f32 {
         let (x, z) = (d.dot(self.along) / OVAL, d.dot(self.palm));
@@ -171,7 +189,7 @@ impl Hand {
     }
 
     /// Closes every joint until the skin of the finger lies on the handle, then lays the thumb over it.
-    pub fn grip(&self, m: &Model, p: &mut Pose, radius: f32) {
+    fn grip(&self, m: &Model, p: &mut Pose, thumb: &mut Option<[f32; 5]>, radius: f32) {
         let centre = self.rest.at(self.bone) + self.handle(radius);
         let axis = self.along.cross(self.palm).normalize();
         let press = 0.001 * self.size / 0.08;
@@ -201,11 +219,11 @@ impl Hand {
             closed.extend(skin.iter().filter(|s| f < 2 && s.0 > 0).map(|s| place(&angle, s)));
             self.write(m, p, *c, std::array::from_fn(|k| Quat::from_axis_angle(axis, angle[..=k].iter().sum()) * straight));
         }
-        if let Some(t) = self.thumb { self.write(m, p, t, self.lay_thumb(t, centre, radius, &closed)); }
+        if let Some(t) = self.thumb { self.write(m, p, t, self.lay_thumb(t, centre, radius, &closed, thumb)); }
     }
 
     /// The thumb goes around the other side of the handle and rests on it, on top of the first fingers if they are there.
-    fn lay_thumb(&self, t: [usize; 3], centre: Vec3, radius: f32, fingers: &[Vec3]) -> [Quat; 3] {
+    fn lay_thumb(&self, t: [usize; 3], centre: Vec3, radius: f32, fingers: &[Vec3], was: &mut Option<[f32; 5]>) -> [Quat; 3] {
         let joints: [Vec3; 3] = t.map(|b| self.rest.at(b));
         let d = (joints[2] - joints[1]).normalize_or(self.along);
         // A thumb closes towards the little finger and a little out of the palm.
@@ -240,7 +258,8 @@ impl Hand {
         };
         let limit = [0.9f32, 0.8, 0.8, 0.0, 0.0];
         let mut best = ([0.0, 0.0, 0.0, 0.3, 0.3], f32::MAX);
-        for start in [[0.0, 0.0, 0.0, 0.3, 0.3], [0.5, 0.0, 0.0, 0.3, 0.3], [-0.5, 0.0, 0.0, 0.3, 0.3], [0.0, 0.5, 0.3, 0.5, 0.5], [0.0, -0.5, -0.3, 0.5, 0.5]] {
+        let starts = match was { Some(v) => vec![*v], None => vec![[0.0, 0.0, 0.0, 0.3, 0.3], [0.5, 0.0, 0.0, 0.3, 0.3], [-0.5, 0.0, 0.0, 0.3, 0.3], [0.0, 0.5, 0.3, 0.5, 0.5], [0.0, -0.5, -0.3, 0.5, 0.5]] };
+        for start in starts {
             let mut v: [f32; 5] = start;
             let mut now = price(&v);
             let mut step = 0.3f32;
@@ -256,6 +275,7 @@ impl Hand {
             }
             if now < best.1 { best = (v, now); }
         }
+        *was = Some(best.0);
         turns(&best.0)
     }
 }

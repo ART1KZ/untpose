@@ -150,7 +150,7 @@ impl Lay {
     }
 
     /// On the way from here to another place of the same thing.
-    pub fn toward(&self, to: &Lay, u: f32) -> Lay { Lay { spot: self.spot.lerp(to.spot, u), out: self.out.lerp(to.out, u).normalize_or(self.out), fingers: self.fingers.lerp(to.fingers, u).normalize_or(self.fingers), ..self.clone() } }
+    pub fn toward(&self, to: &Lay, u: f32) -> Lay { Lay { at: self.at.lerp(to.at, u), spot: self.spot.lerp(to.spot, u), out: self.out.lerp(to.out, u).normalize_or(self.out), fingers: self.fingers.lerp(to.fingers, u).normalize_or(self.fingers), ..self.clone() } }
 
     /// Where the palm goes now. An arm that is too short goes as far as it can: pulled straight with force it would only thrash about.
     pub fn goal(&self, w: &World) -> Vec3 {

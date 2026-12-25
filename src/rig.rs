@@ -214,7 +214,7 @@ impl Rig {
             (true, 0..=2) => "biped", (_, 4) => "quadruped", (_, 2) => "biped", (_, 0) => "legless", _ => "other",
         };
         let hips = roles.get("hips").copied().or_else(|| legs.first().and_then(|l| m.nodes[l.bones[0]].parent))
-            .ok_or("no pelvis found: this model has no skeleton livebone understands; name the pelvis bone 'hips'")?;
+            .ok_or("no pelvis found: this model has no skeleton livebone understands; name the pelvis bone 'hips'. If it is a thing and not a body, put it on one: livebone carry body.glb thing.glb out.glb")?;
         // Some files hold the body by a bone of its own right at the pelvis, with the pelvis, a part of the skin or a tail on it.
         // Whoever moves only the pelvis leaves those behind, so what moves the body is the highest bone there that carries any of it.
         let skinned = |i: usize| m.meshes.iter().any(|x| x.skin.iter().any(|v| v.iter().any(|(b, w)| *b as usize == i && *w > 0.1)));

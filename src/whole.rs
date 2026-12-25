@@ -730,10 +730,14 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let last = notes_why.len().saturating_sub(1);
     let told: Vec<String> = (0..notes_why.len()).filter(|i| *i == 0 || *i == last || place(&notes_why[*i]) != place(&notes_why[i - 1])).map(|i| notes_why[i].clone()).collect();
     notes.extend(told);
-    if let Some(far) = plan.short.iter().max_by(|a, b| a.2.total_cmp(&b.2)) {
-        let mut when: Vec<String> = plan.short.iter().map(|x| if plan.apart { format!("pose {}", x.1) } else { format!("{:.2} s", x.1 as f32 / c.fps) }).collect();
-        when.dedup();
-        notes.push(format!("the arms of this body are too short for {} by up to {:.0} cm ({}): they reach that way as far as they can", if plan.short.iter().all(|x| x.0 == far.0) { &far.0 } else { "the hands" }, far.2 / r.metre * 100.0, when.join(", ")));
+    // The numbers of the keys are those of an average person: a hand that stops a little earlier goes where it was meant to go.
+    let mut names: Vec<&String> = plan.short.iter().filter(|x| x.2 / r.metre > 0.12).map(|x| &x.0).collect();
+    names.sort();
+    names.dedup();
+    for name in names {
+        let Some(far) = plan.short.iter().filter(|x| x.0 == *name).max_by(|a, b| a.2.total_cmp(&b.2)) else { continue };
+        let when = if plan.apart { format!("in pose {}", far.1) } else { format!("at {:.2} s", far.1 as f32 / c.fps) };
+        notes.push(format!("this body is too short for {name} {when} by {:.0} cm: it goes that way as far as it can; bring the place nearer or lean there", far.2 / r.metre * 100.0));
     }
     let mut told: Vec<usize> = Vec::new();
     for (from, _, l) in &plan.lays {
@@ -801,13 +805,13 @@ fn choose_elbows(b: &Body1, body: &Body, shells: u128, plan: &Plan, ribs: (usize
             let a = Around::of(w, ribs, arm)?;
             let (palm, fingers) = (w.rot(l.bone) * -l.out, w.rot(l.bone) * l.fingers);
             let h = w.at(hand);
-            let told = joint::elbow(a.shoulder, h, a.out, a.up, a.front, a.long);
-            let told = told.dot(a.side).atan2(told.dot(a.top)).to_degrees();
+            let seen = |v: Vec3| Vec3::new(v.dot(a.front), v.dot(a.out), v.dot(a.up));
+            let told = crate::elbow::guess(&crate::elbow::Arm { wrist: seen(h - a.shoulder) / a.long, palm: seen(palm), fingers: seen(fingers), upper: a.shoulder.distance(w.at(arm[1])) / a.long, down: seen(Vec3::NEG_Y) });
             let near = &placed[f * FINE];
             Some((a.round, (0..STEPS).map(|i| {
                 let deg = i as f32 * wide;
                 let e = a.elbow(deg);
-                let off = (deg - told + 180.0).rem_euclid(360.0) - 180.0;
+                let off = (deg - told.turn + 180.0).rem_euclid(360.0) - 180.0;
                 let fore = (h - e).normalize_or(a.axis);
                 let bend = fingers.angle_between(fore).to_degrees();
                 // The palm of a hand held out to be shaken looks to the middle of the body, along the hinge of the elbow.
@@ -816,7 +820,8 @@ fn choose_elbows(b: &Body1, body: &Body, shells: u128, plan: &Plan, ribs: (usize
                 let wrung = if hinge == Vec3::ZERO || flat == Vec3::ZERO { 0.0 } else { hinge.angle_between(flat).to_degrees() };
                 let deep = [(a.shoulder, e, [0.55, 0.75, 0.95]), (e, h, [0.2, 0.45, 0.7])].iter().flat_map(|(p, q, u)| u.iter().map(move |u| p.lerp(*q, *u)))
                     .filter_map(|x| near.worst(x, own | shells, |_| -3.0 * cm)).map(|d| (d.depth / cm).powi(2)).sum::<f32>();
-                a.firm * (off / 25.0).powi(2) + ((wrung - 45.0).max(0.0) / 20.0).powi(2) + ((bend - 35.0).max(0.0) / 15.0).powi(2) + deep
+                // The net knows how the palm is held; the two prices for a wrist only speak where nobody ever was.
+                2.0 * a.firm * told.sure.powi(2) * (off / 25.0).powi(2) + 0.25 * (((wrung - 45.0).max(0.0) / 20.0).powi(2) + ((bend - 35.0).max(0.0) / 15.0).powi(2)) + deep
             }).collect()))
         }).collect();
         // The cheapest way through the clip.
@@ -907,7 +912,7 @@ pub fn unasked(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], c: &Clip, busy
         let up: Vec<bool> = w.iter().map(|w| w.at(hand).y > w.at(arm).y).collect();
         for (a, z) in feet::runs(&up, 2) {
             let long = (z - a) as f32 / c.fps;
-            if long > 0.4 && !spoken.iter().any(|f| (a..=z).contains(f)) { out.push(format!("from {:.2} to {:.2} s the {name} hand is up although no key asks for it: say hand.{side} there", keys[0].t + a as f32 / c.fps, keys[0].t + z as f32 / c.fps)); }
+            if long > 0.4 && !spoken.iter().any(|f| (a..=z).contains(f)) { out.push(format!("from {:.2} to {:.2} s nobody said where the {name} hand is, and it went up by itself, perhaps to the face or the chest: say hand.{side} there, or \"touch.{side}\": \"rest\" to let it hang", keys[0].t + a as f32 / c.fps, keys[0].t + z as f32 / c.fps)); }
         }
     }
     out
@@ -959,18 +964,22 @@ const HEAD: f32 = 0.6;
 
 /// Where keys lay a hand on the body. The same place in two keys in a row keeps it there all the time between.
 pub fn lays(m: &Model, r: &Rig, body: &Body, keys: &[Key], marks: &[usize]) -> Vec<(usize, usize, crate::places::Lay)> {
+    let rest = World::of(m, &m.rest());
     let mut out: Vec<(usize, usize, crate::places::Lay)> = Vec::new();
     for s in ['l', 'r'] {
         let mut last: Option<&str> = None;
+        let hand = Hand::of(m, r, s);
         for (k, f) in keys.iter().zip(marks) {
             let now = if s == 'l' { k.touch_l.as_deref() } else { k.touch_r.as_deref() };
             match now {
                 Some(n) if last == now => if let Some(l) = out.last_mut() { let _ = n; l.1 = *f; },
                 Some(n) => {
                     let l = match if s == 'l' { &k.spot_l } else { &k.spot_r } { Some(spot) => crate::places::Lay::on(m, r, spot, s), None => crate::places::Lay::of(m, r, body, n, s) };
-                    if let Some(l) = l {
+                    if let Some(mut l) = l {
+                        // Curled fingers touch first: then the palm stands off, as over the strings of a guitar.
+                        if let (false, Some(g), Some(h)) = (l.around || l.hangs, if s == 'l' { &k.grip_l } else { &k.grip_r }, &hand) { l.at += rest.m[h.bone].inverse().transform_vector3(h.palm * h.stands_off(m, g, r.metre)); }
                         // From one place of a thing to the next the hand slides along it.
-                        if let Some((_, end, was)) = out.last().filter(|o| o.2.hand == l.hand && last.is_some_and(|x| x.split(':').next() == n.split(':').next() && n.contains(':'))).cloned() {
+                        if let Some((_, end, was)) = out.last().filter(|o| o.2.hand == l.hand && last.is_some_and(|x| x.split(':').next() == n.split(':').next() && n.contains(':') || k.slid[usize::from(s == 'r')] && o.2.bone == l.bone)).cloned() {
                             for g in end + 1..*f { let u = (g - end) as f32 / (*f - end) as f32; out.push((g, g, was.toward(&l, u * u * (3.0 - 2.0 * u)))); }
                         }
                         out.push((*f, *f, l));
@@ -1114,7 +1123,7 @@ mod tests {
     #[test]
     fn nobody_bends_double_because_an_arm_is_short() {
         let (mut m, r) = person("short");
-        for x in ["forearm.l", "hand.l", "forearm.r", "hand.r"] { m.nodes[r.get(x).unwrap()].rest.t *= 0.75; }
+        for x in ["forearm.l", "hand.l", "forearm.r", "hand.r"] { m.nodes[r.get(x).unwrap()].rest.t *= 0.6; }
         let r = Rig::detect(&m).unwrap();
         let (c, notes, _) = act(&m, &r, r#"[{"t":0,"hips":[0,0.98,0],"hand.l":[0.2,0.89,0.04],"hand.r":[-0.2,0.89,0.04]},{"t":0.6,"hips":[0,0.98,0]}]"#);
         assert!(notes.iter().any(|n| n.contains("too short")), "{notes:?}");

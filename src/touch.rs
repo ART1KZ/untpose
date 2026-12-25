@@ -388,6 +388,19 @@ impl Body {
                     }
                 }
             } }
+            // A palm may press on a thing it holds, but no finger goes through it: its bones stay outside.
+            for (b, thing) in solids.iter().enumerate().filter(|x| self.parts[x.0].carried).filter_map(|(b, s)| Some((b, s.as_ref()?))) {
+                for side in ["l", "r"] {
+                    let Some(a) = r.get(&format!("hand.{side}")).and_then(|h| self.parts.iter().position(|p| p.bones.contains(&h))) else { continue };
+                    let worst = ["thumb", "index", "middle", "ring", "little"].iter().filter_map(|x| {
+                        let j: Vec<(usize, Vec3)> = (1..4).filter_map(|k| r.get(&format!("{x}{k}.{side}"))).map(|b| (b, w.at(b))).collect();
+                        if j.len() < 3 { return None; }
+                        let tip = j[2].1 + (j[2].1 - j[1].1) * 0.7;
+                        [(j[0], j[1].1), (j[1], j[2].1), (j[2], tip)].iter().flat_map(|(p, q)| (1..5).map(move |i| (p.0, p.1.lerp(*q, i as f32 / 4.0)))).filter(|x| thing.near(x.1) && thing.holds(x.1)).map(|(bone, x)| (thing.depth(x), x, bone)).max_by(|a, b| a.0.total_cmp(&b.0))
+                    }).max_by(|a, b| a.0.total_cmp(&b.0));
+                    if let Some((d, at, bone)) = worst.filter(|x| x.0 > 0.002 * unit) { found.push(Hit { a, b, frame: f, depth: d + 0.008 * unit, frames: 1, seen: vec![f], at, how: "goes into", bone }); }
+                }
+            }
             // A limb whose middle line pierces hair or cloth is on the wrong side of it, however few points are inside.
             for a in 0..n { for b in 0..n {
                 if self.parts[a].kind != Kind::Solid || !matches!(self.parts[b].kind, Kind::Hair | Kind::Cloth) || self.joined[a][b] { continue; }

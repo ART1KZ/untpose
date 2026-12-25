@@ -12,24 +12,6 @@ impl Range {
     pub fn over(&self, w: &World) -> f32 { let (v, home) = self.now(w); (v.angle_between(home) - self.most).max(0.0) }
 }
 
-/// Where people have the elbow when the wrist is there: the direction from the line between shoulder and wrist, square to it.
-/// Shoulder and wrist in the world, `out` away from the trunk and `front` ahead of the chest, `long` the length of the arm.
-/// The numbers were fitted to recorded people for VRArmIK (Mathias Parger, MIT licence, in its Unreal form by Getnamo).
-pub fn elbow(shoulder: Vec3, wrist: Vec3, out: Vec3, up: Vec3, front: Vec3, long: f32) -> Vec3 {
-    let h = (wrist - shoulder) / long;
-    let (x, y, z) = (h.dot(front), h.dot(out), h.dot(up));
-    let a = h.normalize_or(-up);
-    // Zero is up, ninety outwards, a hundred and eighty down.
-    let deg = (63.0 + (34.0 - 50.0 * x).max(0.0) + (74.0 - 22.0 * z).max(0.0)).clamp(13.0, 175.0).to_radians();
-    let top = (up - a * a.dot(up)).normalize_or(front);
-    let side = { let s = top.cross(a); if s.dot(out) < 0.0 { -s } else { s } };
-    let told = top * deg.cos() + side * deg.sin();
-    // Near the line straight down from the shoulder and behind it that angle means nothing: there the elbow goes back and aside.
-    let near = (1.0 - x.hypot(y) / 0.59).max(1.0 - x / 0.78).clamp(0.0, 1.0);
-    let v = told * (1.0 - near) + (front * -0.64 + out * 0.68 - up * 0.35) * near;
-    (v - a * a.dot(v)).normalize_or(-top)
-}
-
 /// Wrists, neck, waist, ankles and shoulders turn only so far, whatever the source or a wish says.
 pub fn ranges(m: &Model, r: &Rig) -> Vec<Range> {
     let w = World::of(m, &m.rest());
