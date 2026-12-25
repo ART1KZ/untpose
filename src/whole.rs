@@ -13,6 +13,7 @@ pub struct Axis { pub frame: usize, pub bone: usize, pub at: Vec3, pub to: Vec3,
 /// A foot that stands: the ball stays on its spot, the heel is down unless it was raised on purpose.
 pub struct Stand { pub foot: usize, pub from: usize, pub to: usize, pub spot: Vec3 }
 /// The other hand on a handle: a point and an axis of the hand lie on a point and the axis of the thing.
+#[derive(Clone)]
 pub struct Second { hand: usize, at: Vec3, axis: Vec3, thing: usize, down: Vec3 }
 
 /// A place in the room, or one that hangs on a bone.
@@ -520,6 +521,34 @@ pub fn solve_loop(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields
     (p.before, p.shown) = (extra as f32 / c.fps, Some(n as f32 / c.fps));
     let notes = solve(m, r, &mut long, body, fields, &p);
     c.frames.clone_from_slice(&long.frames[extra..extra + n]);
+    notes
+}
+
+/// A clip made of keys whose end is its beginning: solved with a piece of itself on both sides, and the plan goes on there too.
+pub fn solve_round(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, plan: &Plan) -> Vec<String> {
+    let n = c.frames.len();
+    let extra = ((c.fps * 0.5) as usize).min(n - 1);
+    let mut long = c.with(Vec::new());
+    long.frames.extend_from_slice(&c.frames[n - 1 - extra..n - 1]);
+    long.frames.extend_from_slice(&c.frames);
+    long.frames.extend_from_slice(&c.frames[1..=extra]);
+    let last = long.frames.len() - 1;
+    // Where a moment of the clip is in the long one: once in the middle, and again at an end if that piece is there.
+    let places = |f: usize| -> Vec<usize> { let mut v = vec![f + extra]; if f + extra >= n { v.push(f + extra + 1 - n); } if f + extra + n - 1 <= last && f > 0 { v.push(f + extra + n - 1); } v };
+    // A stretch that goes over an end is cut there.
+    let spans = |a: usize, z: usize| -> Vec<(usize, usize)> { [-(n as i64 - 1), 0, n as i64 - 1].iter().filter_map(|by| { let (x, y) = (a as i64 + extra as i64 + by, z as i64 + extra as i64 + by); (y >= 0 && x <= last as i64).then(|| (x.max(0) as usize, y.min(last as i64) as usize)) }).collect() };
+    let wrap = |v: &[Vec3]| -> Vec<Vec3> { (0..=last).map(|i| { let k = (i as i64 - extra as i64).rem_euclid(n as i64 - 1) as usize; v.get(k).copied().unwrap_or_default() }).collect() };
+    let mut p = Plan { before: extra as f32 / c.fps, shown: Some(n as f32 / c.fps), second: plan.second.clone(), short: plan.short.clone(), why: plan.why.map(|(b, f)| (b, f + extra)), ..Default::default() };
+    for x in &plan.points { for (i, f) in places(x.frame).into_iter().enumerate() { p.points.push(Point { frame: f, bone: x.bone, at: x.at, to: x.to, weight: x.weight, slack: x.slack, name: if i == 0 || x.name.starts_with("elbow") || x.name.starts_with("knee") { x.name.clone() } else { String::new() } }); } }
+    for x in &plan.axes { for f in places(x.frame) { p.axes.push(Axis { frame: f, bone: x.bone, at: x.at, to: x.to, weight: x.weight }); } }
+    for x in &plan.looks { for f in places(x.0) { p.looks.push((f, x.1, x.2, x.3)); } }
+    for x in &plan.lays { for (a, z) in spans(x.0, x.1) { p.lays.push((a, z, x.2.clone())); } }
+    for x in &plan.stands { for (a, z) in spans(x.from, x.to) { p.stands.push(Stand { foot: x.foot, from: a, to: z, spot: x.spot }); } }
+    for (to, from) in p.heels.iter_mut().zip(&plan.heels) { for x in from { for f in places(x.0) { to.push((f, x.1)); } } to.sort_by_key(|x| x.0); }
+    p.sway = plan.sway.iter().map(|(b, v)| (*b, wrap(v))).collect();
+    let notes = solve(m, r, &mut long, body, fields, &p);
+    c.frames.clone_from_slice(&long.frames[extra..extra + n]);
+    crate::limb::close_loop(c);
     notes
 }
 
@@ -1245,7 +1274,7 @@ mod tests {
     fn act(m: &Model, r: &Rig, keys: &str) -> (Clip, Vec<String>, Body) {
         let s = make::Script::parse(keys.as_bytes()).unwrap();
         let poses = crate::fill::solve_keys(&s.keys);
-        let (mo, _) = crate::fill::fill(&s.keys, &poses, &crate::fill::Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain: crate::fill::Brain::Nobody }).unwrap();
+        let (mo, _) = crate::fill::fill(&s.keys, &poses, &crate::fill::Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain: crate::fill::Brain::Nobody, round: false }).unwrap();
         let mut c = crate::motion::apply(m, r, &mo[0], "move").unwrap();
         let body = Body::of(m, r);
         let fields = Fields::of(m, r, &body);
@@ -1314,7 +1343,7 @@ mod tests {
         let (m, r) = person("seat");
         let key = r#""hips":[0,0.55,0],"hips_lean":0,"foot.l":{"at":[0.1,0.35]},"foot.r":{"at":[-0.1,0.35]}"#;
         let k: Vec<Key> = serde_json::from_str(&format!("[{{\"t\":0,{key}}},{{\"t\":1,{key}}}]")).unwrap();
-        let (mo, _) = crate::fill::fill(&k, &crate::fill::solve_keys(&k), &crate::fill::Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain: crate::fill::Brain::Nobody }).unwrap();
+        let (mo, _) = crate::fill::fill(&k, &crate::fill::solve_keys(&k), &crate::fill::Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain: crate::fill::Brain::Nobody, round: false }).unwrap();
         let mut c = crate::motion::apply(&m, &r, &mo[0], "seat").unwrap();
         let hips = r.roles["hips"];
         // As the brain does it: a quarter of a metre forward and back again.
@@ -1336,6 +1365,28 @@ mod tests {
         assert_eq!((raised(&k, 40, 6), raised(&k, 2, 6), raised(&[], 5, 6)), (0.0, 0.0, 0.0));
     }
 
+    /// The last frame is the first one, and the body goes over the seam as fast as it came to it.
+    #[test]
+    fn a_loop_has_no_seam() {
+        let (m, r) = person("round");
+        let text = r#"{"loop":2.0,"keys":[{"t":0,"hips":[0.03,0.98,0],"hand.r":[-0.2,1.2,0.3],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}},{"t":1.0,"hips":[-0.04,0.95,0],"hand.r":[-0.25,1.0,0.25],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}}]}"#;
+        let s = make::Script::parse(text.as_bytes()).unwrap();
+        assert!(s.round && s.keys.len() == 3 && s.keys[2].t == 2.0 && s.keys[2].hand_r == s.keys[0].hand_r);
+        let (mo, _) = crate::fill::fill(&s.keys, &crate::fill::solve_keys(&s.keys), &crate::fill::Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain: crate::fill::Brain::Nobody, round: true }).unwrap();
+        let mut c = crate::motion::apply(&m, &r, &mo[0], "round").unwrap();
+        let body = Body::of(&m, &r);
+        let fields = Fields::of(&m, &r, &body);
+        let mut p = plan(&m, &r, &s.keys, &[0, 30, 60], Vec3::from(mo[0].root[0]), None, false);
+        p.stand(feet::stands(&m, &r, &c, &[], &crate::fill::told(&s.keys, c.frames.len())), &Ground::of(&m, &r), r.height / 1.65);
+        solve_round(&m, &r, &mut c, &body, &fields, &p);
+        assert!(crate::limb::is_loop(&c));
+        let hand = r.get("hand.r").unwrap();
+        let at = |f: usize| World::of(&m, &c.frames[f]).at(hand);
+        assert!(at(0).distance(at(60)) < 1e-3, "{} m apart", at(0).distance(at(60)));
+        let (last, first) = (at(60) - at(59), at(1) - at(0));
+        assert!((last - first).length() < 0.012, "over the seam the hand changes its speed by {} m in a frame", (last - first).length());
+    }
+
     #[test]
     fn the_same_place_in_two_keys_keeps_a_hand_there() {
         let (m, r) = person("hold");
@@ -1350,7 +1401,7 @@ mod tests {
         let mut k = make::Script::parse(keys.as_bytes()).unwrap().keys;
         crate::places::find(m, r, &mut k).unwrap();
         let poses = crate::fill::solve_keys(&k);
-        let (mo, _) = crate::fill::fill(&k, &poses, &crate::fill::Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain: crate::fill::Brain::Nobody }).unwrap();
+        let (mo, _) = crate::fill::fill(&k, &poses, &crate::fill::Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain: crate::fill::Brain::Nobody, round: false }).unwrap();
         let mut c = crate::motion::apply(m, r, &mo[0], "move").unwrap();
         let body = Body::of(m, r);
         let fields = Fields::of(m, r, &body);

@@ -12,10 +12,12 @@ pub struct Script { pub keys: Vec<Key>, pub thing: Option<prop::Prop>, pub mood:
     /// How much soft parts of the body swing after it, from 0 to 1.
     pub soft: f32, pub off: Off,
     /// What stands around the body.
-    pub room: Vec<crate::room::Wish> }
+    pub room: Vec<crate::room::Wish>,
+    /// The clip ends as it begins.
+    pub round: bool }
 
 /// What a script may hold beside its keys.
-pub const FIELDS: [&str; 10] = ["keys", "prop", "face", "style", "breath", "recording", "room", "soft", "off", "about"];
+pub const FIELDS: [&str; 11] = ["keys", "prop", "face", "style", "breath", "recording", "room", "soft", "off", "loop", "about"];
 
 /// What comes by itself and can be left out: somebody has another program for the hair, or wants a statue that does not breathe.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -39,6 +41,7 @@ impl Script {
         let raw: serde_json::Value = serde_json::from_slice(text)?;
         if let Some(x) = raw.as_object().into_iter().flatten().map(|x| x.0).find(|x| !FIELDS.contains(&x.as_str())) { return Err(format!("nobody knows '{x}' here{}; there are: {}", crate::cli::near(x, FIELDS.into_iter()).map_or(String::new(), |n| format!(", did you mean '{n}'?")), FIELDS.join(", ")).into()); }
         let breath = raw.get("breath").cloned();
+        let raw_round = raw.get("loop").cloned();
         let silent: Vec<String> = raw.get("off").cloned().map(serde_json::from_value).transpose().map_err(|_| "off is a list of words, like [\"hair\", \"blink\"]")?.unwrap_or_default();
         let soft = raw.get("soft").map_or(Some(1.0), |x| x.as_f64()).filter(|x| (0.0..=1.0).contains(x)).ok_or("soft goes from 0, nothing swings, to 1, as in life")? as f32;
         let room: Vec<crate::room::Wish> = raw.get("room").cloned().map(serde_json::from_value).transpose().map_err(|e| format!("room: {e}; it is a list like [{{\"name\": \"Bench\", \"size\": [1.2, 0.45, 0.4], \"at\": [0, -0.3]}}]"))?.unwrap_or_default();
@@ -86,7 +89,20 @@ impl Script {
         } }
         let mut off = Off::default();
         off.add(silent.iter().map(String::as_str))?;
-        Ok(Script { off, room, soft, breath, recording, keys, thing, mood: mood.map(serde_json::from_value).transpose()?, style: style.as_ref().map(Style::of).transpose()? })
+        // A loop says its length by its last key, and that key is the first one again.
+        let round = match raw_round { None | Some(serde_json::Value::Bool(false)) => false, Some(serde_json::Value::Bool(true)) => true, Some(v) => {
+            let long = v.as_f64().filter(|x| (0.3..=10.0).contains(x)).ok_or("loop is true, or the seconds one round takes")? as f32;
+            let start = keys.first().map_or(0.0, |k| k.t);
+            if let Some(k) = keys.last().filter(|k| k.t > start + long - 0.034) { return Err(format!("the loop is {long} s long, but there is a key at {} s", k.t).into()); }
+            if let Some(mut k) = keys.first().cloned() { k.t = start + long; keys.push(k); }
+            true
+        } };
+        if round {
+            if keys.len() < 3 { return Err("a loop needs something in the middle: at least two keys and its length, \"loop\": 4.0".into()); }
+            let (n, t) = (keys.len(), keys[keys.len() - 1].t);
+            keys[n - 1] = Key { t, ..keys[0].clone() };
+        }
+        Ok(Script { round, off, room, soft, breath, recording, keys, thing, mood: mood.map(serde_json::from_value).transpose()?, style: style.as_ref().map(Style::of).transpose()? })
     }
 
     /// Takes the recording in. It lies in the folder of the keys or below it: a file of keys opens nothing else on this computer.
@@ -188,14 +204,14 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
             if !plan.lays.iter().any(|l| l.2.hand == hand && l.2.hangs.is_some()) { continue; }
             let path: Vec<Vec3> = clip.frames.iter().map(|p| crate::limb::World::of(m, p).at(arm)).collect();
             let unit = r.height / 1.65;
-            let off = crate::soft::swing(&path, clip.fps, 0.95 / unit.max(0.1).sqrt() * r.metre.sqrt(), 0.3, false);
+            let off = crate::soft::swing(&path, clip.fps, 0.95 / unit.max(0.1).sqrt() * r.metre.sqrt(), 0.3, s.round);
             plan.sway.push((hand, off.into_iter().map(|v| (v.with_y(0.0) * 0.6).clamp_length_max(0.06 * unit)).collect()));
         }
         plan.why = w.why.map(|(bone, t)| (bone, ((t * clip.fps).round() as usize).min(clip.frames.len() - 1)));
         plan.within_reach(m, r, &clip, body, fields);
         plan.stand(feet::stands(m, r, &clip, &contacts, &told), &crate::room::Ground::of(m, r), r.height / 1.65);
         trace.step("plan", m, r, Some(&clip));
-        let mut notes = whole::solve(m, r, &mut clip, body, fields, &plan);
+        let mut notes = if s.round { whole::solve_round(m, r, &mut clip, body, fields, &plan) } else { whole::solve(m, r, &mut clip, body, fields, &plan) };
         let holds = |side: char, _f: usize| s.thing.as_ref().is_some_and(|p| p.second.is_some() || p.hand == side);
         let hangs = |side: char, f: usize| keys.iter().zip(&marks).any(|(k, at)| at.abs_diff(f) < 3 && if side == 'l' { &k.touch_l } else { &k.touch_r }.as_deref() == Some(places::REST));
         if !s.off.wrists { life::supple(m, r, &mut clip, keys, &marks, &|side, f| holds(side, f) || !hangs(side, f) && plan.lays.iter().any(|l| f + 2 >= l.0 && f <= l.1 + 2 && Some(l.2.hand) == r.get(&format!("hand.{side}")))); }
@@ -215,8 +231,10 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
             f.seed = f.seed.wrapping_add(w.fill.seed.wrapping_mul(7919)).wrapping_add(take as u64 * 104_729).wrapping_add((r.height / r.metre * 1000.0) as u64 * 31 + m.nodes.len() as u64);
             f.quiet = keys.iter().filter(|k| k.accent.is_some_and(|a| a >= 0.3)).map(|k| (k.t - 0.3, k.t + 0.35)).collect();
             f.shift(-keys[0].t); face::act(m, r, &mut clip, &f, &lips)? });
-        crate::soft::settle(m, r, &mut clip, false, if s.off.soft { 0.0 } else { s.soft });
-        let chains = cloth::dress(m, r, &mut clip, false, body, fields, s.off);
+        if s.round { crate::limb::close_loop(&mut clip); }
+        crate::soft::settle(m, r, &mut clip, s.round, if s.off.soft { 0.0 } else { s.soft });
+        let chains = cloth::dress(m, r, &mut clip, s.round, body, fields, s.off);
+        if s.round { crate::limb::close_loop(&mut clip); }
         if clip.frames.iter().any(|p| p.local.iter().any(|x| !(x.t.is_finite() && x.r.is_finite()))) { return Err("these keys lead to no motion at all: something in them contradicts itself".into()); }
         trace.step("face, cloth", m, r, Some(&clip));
         let found = check::run(m, r, &clip, body);

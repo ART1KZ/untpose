@@ -58,6 +58,8 @@ FACE   {"moods":[{"t":0,"mood":"smile|laugh|smirk|serious|angry|tired|sad|surpri
         or a mixture: flinch scared brave shy relief pain effort shout disgust
         "gaze":[{"t":1,"to":[left,up] degrees}], "say":[{"t":0.5,"text":"..."}], "anime":0..1}
 
+LOOP   "loop": 4.0     one round takes four seconds and ends as it began, with fingers, breath, hair and cloth: waiting, walking, breathing. The first
+       key is the last one too, say it once; no key at the end
 OFF    "off": ["breath", "blink", "hair", "cloth", "soft", "wrists"]   all of these come by themselves; what is named here is left alone, for example
        when the game moves the hair by its own physics. The same for a finished clip: fix ... --off hair,cloth
 SOFT   "soft": 0..1    chest, belly and seat swing a little after the body and settle, where the model has bones for them; 1 by default, 0 keeps them still

@@ -87,6 +87,7 @@ pub fn close_loop(c: &mut Clip) {
             l.r = (l.r * Quat::IDENTITY.slerp(gap, u)).normalize();
             l.t += (first.local[i].t - last.local[i].t) * u;
         }
+        for (x, (a, z)) in c.frames[f].shapes.iter_mut().zip(first.shapes.iter().zip(&last.shapes)) { for (x, (a, z)) in x.iter_mut().zip(a.iter().zip(z)) { *x = (*x + (a - z) * u).clamp(0.0, 1.0); } }
     }
 }
 

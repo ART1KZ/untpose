@@ -7,7 +7,7 @@ use std::{io::{Read, Write}, net::TcpStream, time::Duration};
 
 pub const FPS: f32 = 30.0;
 
-pub struct Options { pub seed: u64, pub takes: usize, pub steps: u32, pub follow: f32, pub brain: Brain }
+pub struct Options { pub seed: u64, pub takes: usize, pub steps: u32, pub follow: f32, pub brain: Brain, /** The last key is the first one again. */ pub round: bool }
 
 /// Who invents what is between the keys: nobody, a server that speaks as `brain/server.py` does, or this program. Or nobody has to,
 /// because somebody was recorded.
@@ -85,6 +85,22 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>,
     let at = hips_of(keys);
     let still = |a: usize, b: usize| match (at[a], at[b]) { (Some(p), Some(q)) => (p[0] - q[0]).hypot(p[2] - q[2]) < 0.4 * (keys[b].t - keys[a].t).abs(), _ => true };
     let long = REST as f32 / FPS;
+    if o.round && n > 2 {
+        // On a circle there is no rest: before the first key comes the last but one, and after the last the second.
+        let (a, z) = (keys[n - 1].t - keys[n - 2].t, keys[1].t - keys[0].t);
+        if (keys[n - 1].t - keys[0].t + a + z) * FPS < 299.0 {
+            let (mut k, mut p) = (keys.to_vec(), poses.to_vec());
+            let (mut before, mut after) = (keys[n - 2].clone(), keys[1].clone());
+            (before.t, after.t) = (keys[0].t - a, keys[n - 1].t + z);
+            k.insert(0, before); p.insert(0, poses[n - 2].clone());
+            k.push(after); p.push(poses[1].clone());
+            let (mut all, said) = through(&k, &p, o)?;
+            let from = (a * FPS).round() as usize;
+            let shown = ((keys[n - 1].t - keys[0].t) * FPS).round() as usize + 1;
+            for mo in &mut all { cut(mo, from, shown); }
+            return Ok((all, said));
+        }
+    }
     let (first, last) = (still(0, 1), still(n - 2, n - 1));
     let (mut k, mut p) = (keys.to_vec(), poses.to_vec());
     if last { let mut x = k[n - 1].clone(); x.t += long; k.push(x); p.push(p[n - 1].clone()); }
@@ -92,13 +108,15 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>,
     let (mut all, said) = through(&k, &p, o)?;
     let shown = ((keys[n - 1].t - keys[0].t) * FPS).round() as usize + 1;
     let from = if first { REST } else { 0 };
-    for mo in &mut all {
-        let to = (from + shown).min(mo.root.len());
-        mo.root = mo.root[from..to].to_vec();
-        mo.rotations = mo.rotations[from..to].to_vec();
-        if mo.contacts.len() >= to { mo.contacts = mo.contacts[from..to].to_vec(); }
-    }
+    for mo in &mut all { cut(mo, from, shown); }
     Ok((all, said))
+}
+
+fn cut(mo: &mut Motion, from: usize, shown: usize) {
+    let to = (from + shown).min(mo.root.len());
+    mo.root = mo.root[from..to].to_vec();
+    mo.rotations = mo.rotations[from..to].to_vec();
+    if mo.contacts.len() >= to { mo.contacts = mo.contacts[from..to].to_vec(); }
 }
 
 fn through(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>, String), Box<dyn std::error::Error>> {
@@ -234,7 +252,7 @@ mod tests {
     fn without_a_brain_the_motion_passes_through_its_keys() {
         let keys: Vec<Key> = serde_json::from_str(r#"[{"t":0,"hand.r":[-0.2,1.2,0.3]},{"t":0.5,"hips":[0,0.8,0.3],"hand.r":[0,1.3,0.8]},{"t":1}]"#).unwrap();
         let poses = solve_keys(&keys);
-        let (mo, _) = fill(&keys, &poses, &Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain: Brain::Nobody }).unwrap();
+        let (mo, _) = fill(&keys, &poses, &Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain: Brain::Nobody, round: false }).unwrap();
         for (f, p) in [(0, 0), (15, 1), (30, 2)] {
             for (a, b) in mo[0].rotations[f].iter().zip(&poses[p].world) { assert!(Quat::from_array(*a).angle_between(*b) < 2e-3); }
         }

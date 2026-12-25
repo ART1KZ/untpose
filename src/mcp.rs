@@ -30,6 +30,7 @@ fn field(name: &str) -> Value {
         "face" => json!({"type": "object", "description": "moods [{t, mood, strength}], gaze [{t, to: [left, up] degrees}], say [{t, text}], anime 0..1"}),
         "breath" => json!({"type": "array", "items": {"type": "object"}, "description": "[{t, breath: calm|deep|fast|pant|gasp|hold|out|sigh|sob|laugh, strength}]"}),
         "soft" => json!({"type": "number", "description": "how much chest and belly swing after the body, 0..1; 1 by default"}),
+        "loop" => json!({"type": ["boolean", "number"], "description": "the clip ends as it begins: seconds of one round, or true when the last key only tells the time"}),
         "off" => json!({"type": "array", "items": {"enum": ["breath", "blink", "hair", "cloth", "soft", "wrists"]}, "description": "what is left alone although it comes by itself"}),
         "room" => json!({"type": "array", "items": {"type": "object"}, "description": "boxes around the body: [{name, size: [wide, high, deep], at: [x, z], up, yaw}]; feet stand on them, a pelvis over one sits on it, hands touch it by its name"}),
         "about" => json!({"type": "string", "description": "a note for people"}),
