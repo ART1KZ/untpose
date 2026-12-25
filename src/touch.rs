@@ -21,6 +21,8 @@ pub struct Part {
 }
 
 pub struct Body { pub parts: Vec<Part>, pub joined: Vec<Vec<bool>>,
+    /// Parts that one piece of cloth holds together below their joints: both legs in a long robe that has no bones of its own.
+    pub sewn: Vec<Vec<bool>>,
     /// The bone two neighbouring parts turn around.
     joint: Vec<Vec<usize>>, inside_at_rest: Vec<Vec<Vec<bool>>> }
 
@@ -102,8 +104,9 @@ impl Body {
         let mut joint = vec![vec![0usize; count]; count];
         // From the body outwards, so that the first bone of the outer part is the joint.
         for &i in m.order.iter().rev() { if let (Some(a), Some(Some(b))) = (owner[i], m.nodes[i].parent.map(|p| owner[p])) { if a != b { joined[a][b] = true; joined[b][a] = true; joint[a][b] = i; joint[b][a] = i; } } }
-        let mut body = Body { parts, joined, joint, inside_at_rest: Vec::new() };
+        let mut body = Body { parts, joined, joint, sewn: vec![vec![false; count]; count], inside_at_rest: Vec::new() };
         let rest = body.shape(m, &m.rest());
+        body.sew(m, &rest, &owner);
         for p in &mut body.parts { sort(&mut p.tris, &rest); }
         let solids: Vec<Option<Solid>> = body.parts.iter().map(|p| (p.kind == Kind::Solid).then(|| Solid::of(p, &rest))).collect();
         body.inside_at_rest = (0..count).map(|a| (0..count).map(|b| match &solids[b] {
@@ -111,6 +114,28 @@ impl Body {
             _ => Vec::new(),
         }).collect()).collect();
         body
+    }
+
+    /// Skin that reaches from one leg to the other far below the hips is a garment around both. Its two halves meet all the
+    /// time, and pushing them apart would tear at the legs.
+    fn sew(&mut self, m: &Model, rest: &[Vec<Vec3>], owner: &[Option<usize>]) {
+        let w = World::of(m, &m.rest());
+        let lines: Vec<Vec<Vec3>> = (0..self.parts.len()).map(|p| self.line(m, &w, p)).collect();
+        let along = |p: usize, x: Vec3| { let l = &lines[p]; if l.len() < 2 { return 0.0; } let d = l[1] - l[0]; (x - l[0]).dot(d) / d.length_squared().max(1e-9) };
+        let count = self.parts.len();
+        let mut seams = vec![vec![0usize; count]; count];
+        for (k, mesh) in m.meshes.iter().enumerate().filter(|x| !x.1.skin.is_empty()) { for t in &mesh.tris {
+            let of = t.map(|i| owner[main_bone(&mesh.skin[i as usize])]);
+            let mid = t.iter().map(|i| rest[k][*i as usize]).sum::<Vec3>() / 3.0;
+            for (a, b) in [(0, 1), (1, 2), (2, 0)] { if let (Some(a), Some(b)) = (of[a], of[b]) {
+                if a != b && !self.joined[a][b] && self.parts[a].kind == Kind::Solid && self.parts[b].kind == Kind::Solid && along(a, mid) > 0.35 && along(b, mid) > 0.35 { seams[a][b] += 1; seams[b][a] += 1; }
+            } }
+        } }
+        for a in 0..count { for b in 0..count { if seams[a][b] >= 6 { self.sewn[a][b] = true; } } }
+        // What is sewn at the shins hangs around the thighs and the feet too.
+        for _ in 0..2 { let was = self.sewn.clone(); for a in 0..count { for b in 0..count { if was[a][b] {
+            for (x, y) in (0..count).flat_map(|x| (0..count).map(move |y| (x, y))) { if x != y && !self.joined[x][y] && (x == a || self.joined[a][x] && !self.trunk(x)) && (y == b || self.joined[b][y] && !self.trunk(y)) { self.sewn[x][y] = true; self.sewn[y][x] = true; } }
+        } } } }
     }
 
     pub fn shape(&self, m: &Model, p: &Pose) -> Vec<Vec<Vec3>> {
@@ -139,7 +164,7 @@ impl Body {
     fn forgiven(&self, a: usize, b: usize) -> bool {
         let (x, y) = (&self.parts[a], &self.parts[b]);
         // The hand holds its thing; the grip has its own check.
-        (x.kind == Kind::Prop && y.name.ends_with("hand")) || (y.kind == Kind::Prop && x.name.ends_with("hand")) || y.kind != Kind::Solid
+        (x.kind == Kind::Prop && y.name.ends_with("hand")) || (y.kind == Kind::Prop && x.name.ends_with("hand")) || y.kind != Kind::Solid || self.sewn[a][b]
     }
 
     /// Points of `a` inside the solid `b` in one frame: how deep the deepest one is, and where.

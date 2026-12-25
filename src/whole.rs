@@ -175,6 +175,7 @@ impl Body1 {
             let mut skin = Vec::new();
             for (k, p) in own.iter().copied().chain(held).enumerate() {
                 let prop = Some(p) == held;
+                let sewn = (0..b.parts.len()).filter(|q| b.sewn[p][*q]).fold(0u128, |s, q| s | bit(q));
                 // How deep is still a touch: flesh gives way, hair gives way more, steel does not. A skirt stands off further than at
                 // rest as soon as a leg bends, so a hand stays on top of it.
                 limits.push((0..b.parts.len()).map(|q| unit * if fields.shells & bit(q) != 0 { if b.parts[q].kind == Kind::Hair { 0.02 } else { 0.004 } } else if prop { 0.003 } else if b.joined[p][q] { 0.028 } else { 0.006 }).collect());
@@ -188,7 +189,7 @@ impl Body1 {
                     if !seen.insert((key.x, key.y, key.z)) { continue; }
                     let mesh = &m.meshes[v.0 as usize];
                     let bone = mesh.skin.get(v.1 as usize).map_or(mesh.node, |s| s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(mesh.node, |x| x.0 as usize));
-                    skin.push(Skin { bone, at: w.m[bone].inverse().transform_point3(x), skip: fields.held_at_rest(&placed, x, mine), limits: limits.len() - 1, part: p });
+                    skin.push(Skin { bone, at: w.m[bone].inverse().transform_point3(x), skip: fields.held_at_rest(&placed, x, mine | sewn), limits: limits.len() - 1, part: p });
                 }
             }
             Some(Limb { skin })

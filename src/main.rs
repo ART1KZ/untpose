@@ -208,6 +208,7 @@ fn run() -> Res<()> {
         "rig" => {
             say!("{}: height {:.2} m, pelvis at {:.2} m, faces {:?}, {} legs{}", r.kind, r.height / r.metre, r.hip_height / r.metre, r.forward.to_array().map(|x| x.round()), r.legs.len(), if r.metre == 1.0 { String::new() } else { format!(", {:.0} units in a metre", r.metre) });
             for (role, i) in &r.roles { say!("  {role:<12} {}", m.nodes[*i].name); }
+            if r.legs.len() > 2 { for l in &r.legs { say!("  leg {}        {}", l.side, l.bones.iter().map(|b| m.nodes[*b].name.as_str()).collect::<Vec<_>>().join(" > ")); } }
             say!("  followers    {}", r.loose.iter().map(|i| m.nodes[*i].name.as_str()).collect::<Vec<_>>().join(" "));
             for c in &m.clips { say!("  clip         {} ({:.2} s, {} frames)", c.name, (c.frames.len() - 1) as f32 / c.fps, c.frames.len()); }
         }

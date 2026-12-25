@@ -87,6 +87,12 @@ impl Rig {
             }
         }
         backbone(m, &mut roles);
+        // Programs made for people call the front legs of a horse arms. Hands that stand on the ground are
+        // feet, and such legs have joints people have no names for: all four are found by their shape.
+        let stands = |role: &str| roles.get(role).is_some_and(|&h| (0..m.nodes.len()).any(|i| { let mut k = Some(i); while let Some(p) = k { if p == h { break; } k = m.nodes[p].parent; } k.is_some() && low[i] - lo < height * 0.05 }));
+        if stands("hand.l") && stands("hand.r") && stands("foot.l") && stands("foot.r") {
+            roles.retain(|k, _| !finger(k) && !["clavicle", "arm", "forearm", "hand", "thigh", "shin", "foot", "toe"].iter().any(|a| k.split('.').next() == Some(*a)));
+        }
 
         let mut kids = vec![Vec::new(); m.nodes.len()];
         for (i, n) in m.nodes.iter().enumerate() { if let Some(p) = n.parent { kids[p].push(i); } }
@@ -124,9 +130,22 @@ impl Rig {
         };
         let hips = roles.get("hips").copied().or_else(|| legs.first().and_then(|l| m.nodes[l.bones[0]].parent))
             .ok_or("no pelvis found: this model has no skeleton livebone understands; name the pelvis bone 'hips'")?;
+        // Some files hold the body by a bone of its own right at the pelvis, with the pelvis, a part of the skin or a tail on it.
+        // Whoever moves only the pelvis leaves those behind, so what moves the body is the highest bone there that carries any of it.
+        let skinned = |i: usize| m.meshes.iter().any(|x| x.skin.iter().any(|v| v.iter().any(|(b, w)| *b as usize == i && *w > 0.1)));
+        let (start, mut hips, mut k) = (hips, hips, m.nodes[hips].parent);
+        let mut within = vec![hips];
+        while let Some(p) = k {
+            // On four legs it may be the middle of the body; a person is measured from the pelvis.
+            let there = if legs.len() > 2 { at(p).y - lo > height * 0.25 } else { at(p).distance(at(start)) < height * 0.12 };
+            if !m.is_bone[p] || !there { break; }
+            within.push(p);
+            if skinned(p) || kids[p].iter().any(|c| *c != hips && roles.values().any(|r| r == c)) { hips = p; }
+            k = m.nodes[p].parent;
+        }
         roles.insert("hips".into(), hips);
         let forward = facing(&roles, &at);
-        let used: std::collections::BTreeSet<usize> = roles.values().copied().chain(legs.iter().flat_map(|l| l.bones.iter().copied())).collect();
+        let used: std::collections::BTreeSet<usize> = roles.values().copied().chain(within).chain(legs.iter().flat_map(|l| l.bones.iter().copied())).collect();
         let loose = (0..m.nodes.len()).filter(|i| m.is_bone[*i] && !used.contains(i)).collect();
         let size = if kind == "biped" { height } else { (max - min).max_element().max(height) };
         if at(hips).y - lo < height * 0.05 { return Err(format!("the pelvis is {:.2} m above the lowest skin of a body {height:.2} m high: the rest pose of this file is broken or most of its skin is invisible", at(hips).y - lo)); }
@@ -282,5 +301,34 @@ mod tests {
             assert_eq!(by_name(name).unwrap_or_default(), role, "{name}");
         }
         assert_eq!(words("BustLeft01"), ["bust", "left", "01"]);
+    }
+
+    #[test]
+    fn a_dog_with_the_bones_of_a_person_is_a_dog() {
+        let p = std::env::temp_dir().join(format!("livebone-rig-{}.glb", std::process::id()));
+        crate::demo::write("dog", &p).unwrap();
+        let mut m = Model::load(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+        // As 3ds Max calls them.
+        for (from, to) in [("front1", "UpperArm"), ("front2", "Forearm"), ("front3", "Hand"), ("back1", "Thigh"), ("back2", "Calf"), ("back3", "Foot")] { for s in ["l", "r"] {
+            for n in &mut m.nodes { if n.name == format!("{from}.{s}") { n.name = format!("dog {} {to}", s.to_uppercase()); } }
+        } }
+        let r = Rig::detect(&m).unwrap();
+        assert_eq!((r.kind, r.legs.len()), ("quadruped", 4));
+        assert!(r.get("hand.l").is_none() && r.get("chest").is_some());
+        // And a pelvis that is itself carried by a bone with skin on it is not torn off.
+        let hips = m.find("hips").unwrap();
+        let up = m.nodes.len();
+        let mut body = m.nodes[hips].clone();
+        body.name = "dog".into();
+        m.nodes.push(body);
+        m.nodes[hips].parent = Some(up);
+        m.nodes[hips].rest = crate::model::Trs { t: Vec3::ZERO, r: glam::Quat::IDENTITY, s: Vec3::ONE };
+        m.is_bone.push(true);
+        m.order.insert(0, up);
+        for x in &mut m.meshes { let mut bind = (*x.bind).clone(); bind.push(glam::Mat4::IDENTITY); x.bind = std::sync::Arc::new(bind); if let Some(v) = x.skin.first_mut() { *v = [(up as u32, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]; } }
+        let r = Rig::detect(&m).unwrap();
+        assert_eq!(r.get("hips"), Some(up));
+        assert!(!r.loose.contains(&hips));
     }
 }
