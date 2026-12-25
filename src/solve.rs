@@ -196,7 +196,9 @@ pub fn solve(k: &Key, from: Option<(Vec3, &[Quat])>) -> Solved {
             goals.push(Goal::Lay(h, p[j] + w[j] * at, 6.0));
             // Only the hand turns to fit: nobody twists the head to suit a palm.
             goals.push(Goal::Turn(h, Vec3::NEG_Y, w[j] * palm, 0.7));
-            goals.push(Goal::Turn(h, if s == 'l' { Vec3::X } else { Vec3::NEG_X }, w[j] * fingers, 0.5));
+            // The elbow hangs as low as the place allows: held up it is work for the shoulder.
+            if (if s == 'l' { k.elbow_l } else { k.elbow_r }).is_none() { goals.push(Goal::Lay(h - 1, p[h - 1] - Vec3::Y * 0.1, 1.2)); }
+            goals.push(Goal::Turn(h, if s == 'l' { Vec3::X } else { Vec3::NEG_X }, w[j] * fingers, 0.2));
         }
         let mut a = vec![0.0f32; DOF * DOF];
         let mut b = vec![0.0f32; DOF];
@@ -328,6 +330,18 @@ mod tests {
         let k = Key { hips: Some([0.0, 0.6, 0.0]), foot_l: Some(Foot { at: [0.1, 0.0], yaw: 0.0, heel: 0.0, up: 0.0 }), foot_r: Some(Foot { at: [-0.1, 0.0], yaw: 0.0, heel: 0.0, up: 0.0 }), ..Key::default() };
         let s = solve(&k, None);
         for side in ["l", "r"] { assert!(s.pos[id(&format!("shin.{side}"))].z > s.pos[id(&format!("foot.{side}"))].z); }
+    }
+
+    #[test]
+    fn a_hand_on_the_body_does_not_bend_the_body() {
+        for place in ["rest", "chest", "belly", "mouth", "cheek", "nape", "hip", "thigh"] {
+            let k: Key = serde_json::from_str(&format!(r#"{{"t":0,"hips":[0,1.01,0],"touch.l":"{place}","touch.r":"{place}"}}"#)).unwrap();
+            let s = solve(&k, None);
+            for part in ["chest", "head"] {
+                let lean = (s.world[id(part)] * Vec3::Y).angle_between(Vec3::Y).to_degrees();
+                assert!(lean < 12.0, "hands on {place}: the {part} leans {lean:.0} degrees");
+            }
+        }
     }
 
     #[test]

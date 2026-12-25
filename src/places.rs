@@ -5,9 +5,11 @@ use glam::Vec3;
 /// For the right hand, on a person whose pelvis stands at 1.0 with the arms spread: the joint the place belongs to, where it is from there, the way
 /// out of the body, and where the fingers point. The left hand has everything mirrored. `+` is the side of the hand, `-` the other one.
 type Spot = (&'static str, &'static [&'static str], [f32; 3], [f32; 3], [f32; 3]);
-const PLACES: [Spot; 17] = [
-    ("chest", &["chest", "upperchest", "spine"], [-0.01, 0.17, 0.1], [0.0, 0.2, 1.0], [0.85, 0.5, 0.0]),
-    ("belly", &["spine"], [-0.02, 0.03, 0.1], [0.0, 0.0, 1.0], [0.97, -0.15, 0.0]),
+const PLACES: [Spot; 18] = [
+    // Not a place but its absence: the arm hangs down, the palm to the thigh.
+    (REST, &["hips"], [-0.17, -0.14, 0.03], [-1.0, 0.0, 0.2], [0.0, -0.97, 0.22]),
+    ("chest", &["chest", "upperchest", "spine"], [0.0, 0.145, 0.1], [0.0, 0.15, 1.0], [0.6, 0.8, 0.0]),
+    ("belly", &["spine"], [-0.02, 0.03, 0.1], [0.0, 0.0, 1.0], [0.95, 0.15, 0.0]),
     ("mouth", &["head"], [-0.01, 0.0, 0.1], [0.0, 0.0, 1.0], [0.55, 0.8, 0.0]),
     ("chin", &["head"], [-0.02, -0.04, 0.09], [0.0, -0.4, 0.9], [0.5, 0.8, 0.1]),
     ("cheek", &["head"], [-0.06, 0.02, 0.06], [-0.85, 0.0, 0.5], [0.1, 0.95, -0.2]),
@@ -24,6 +26,8 @@ const PLACES: [Spot; 17] = [
     ("thigh", &["thigh.+"], [-0.03, -0.2, 0.08], [-0.15, 0.0, 1.0], [0.1, -1.0, 0.0]),
     ("knee", &["shin.+"], [0.0, 0.03, 0.06], [0.0, 0.2, 1.0], [0.1, -1.0, 0.1]),
 ];
+
+pub const REST: &str = "rest";
 
 pub fn known(name: &str) -> Result<(), String> { if PLACES.iter().any(|p| p.0 == name) { Ok(()) } else { Err(format!("no place '{name}' to touch, there are: {}", PLACES.map(|p| p.0).join(", "))) } }
 
@@ -43,9 +47,18 @@ pub fn sketch(k: &Key, s: char) -> Option<(String, Vec3, Vec3, Vec3)> {
 
 /// A hand on a place of the real body, in the spaces of the two bones: it stays there however both move.
 #[derive(Clone, Debug)]
-pub struct Lay { pub hand: usize, pub at: Vec3, pub palm: Vec3, pub along: Vec3, pub bone: usize, pub spot: Vec3, pub out: Vec3, pub fingers: Vec3 }
+pub struct Lay { /** The upper and the lower bone of the arm. */ pub arm: [usize; 2], pub hangs: bool, pub hand: usize, pub at: Vec3, pub palm: Vec3, pub along: Vec3, pub bone: usize, pub spot: Vec3, pub out: Vec3, pub fingers: Vec3 }
 
 impl Lay {
+    /// Where the palm goes now. An arm that is too short goes as far as it can: pulled straight with force it would only thrash about.
+    pub fn goal(&self, w: &World) -> Vec3 {
+        let (a, e, h) = (w.at(self.arm[0]), w.at(self.arm[1]), w.at(self.hand));
+        let long = (a.distance(e) + e.distance(h)) * 0.97;
+        let (x, y) = (w.m[self.hand].transform_point3(self.at), w.m[self.bone].transform_point3(self.spot));
+        let wrist = y + h - x - a;
+        a + wrist.clamp_length_max(long) + x - h
+    }
+
     pub fn of(m: &Model, r: &Rig, body: &Body, name: &str, s: char) -> Option<Lay> {
         let h = Hand::of(m, r, s)?;
         let (joints, at, out, fingers) = seen(name, s)?;
@@ -65,7 +78,9 @@ impl Lay {
         let to = around - out * 0.2 * k;
         let spot = body.parts.iter().enumerate().filter(|(i, p)| if arm { Some(*i) == mine } else { !matches!(p.kind, Kind::Hair | Kind::Prop) && !["arm", "hand"].iter().any(|x| p.name.contains(x)) })
             .flat_map(|(_, p)| p.triangles(&shape)).filter_map(|t| pierce(from, to, t)).min_by(|a, b| a.distance_squared(from).total_cmp(&b.distance_squared(from))).unwrap_or(around);
+        // An arm that hangs does not press against the clothes.
+        let spot = if name == REST { spot + out * 0.02 * k } else { spot };
         let (hq, bq) = (rest.rot(h.bone).inverse(), rest.rot(bone).inverse());
-        Some(Lay { hand: h.bone, at: rest.m[h.bone].inverse().transform_vector3(h.face()), palm: hq * h.palm, along: hq * h.along, bone, spot: rest.m[bone].inverse().transform_point3(spot + out * 0.002 * k), out: bq * out, fingers: bq * fingers })
+        Some(Lay { hangs: name == REST, arm: [r.get(&format!("arm.{s}"))?, r.get(&format!("forearm.{s}"))?], hand: h.bone, at: rest.m[h.bone].inverse().transform_vector3(h.face()), palm: hq * h.palm, along: hq * h.along, bone, spot: rest.m[bone].inverse().transform_point3(spot + out * 0.002 * k), out: bq * out, fingers: bq * fingers })
     }
 }

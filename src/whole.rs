@@ -115,7 +115,7 @@ struct Joint { node: usize, stay: Mat3 }
 struct Limb { skin: Vec<Skin> }
 struct Skin { bone: usize, at: Vec3, skip: u128, limits: usize, part: usize }
 
-struct Body1 { joints: Vec<Joint>, chain: Vec<Vec<usize>>, hips: usize, limbs: Vec<Limb>, limits: Vec<Vec<f32>>, bends: Vec<([usize; 3], Vec3)>, ranges: Vec<Range>, sticks: Vec<Option<(usize, Vec3)>>, roots: Vec<usize>, pairs: Vec<(usize, usize)>, bears: Vec<bool>, reaches: Vec<bool>, soles: Vec<feet::Sole>, unit: f32, floor: f32 }
+struct Body1 { joints: Vec<Joint>, chain: Vec<Vec<usize>>, hips: usize, limbs: Vec<Limb>, limits: Vec<Vec<f32>>, bends: Vec<([usize; 3], Vec3)>, ranges: Vec<Range>, sticks: Vec<Option<(usize, Vec3)>>, roots: Vec<usize>, pairs: Vec<(usize, usize)>, /** For every bone of an arm the last joint of the trunk above it. */ shoulder: Vec<Option<usize>>, soles: Vec<feet::Sole>, unit: f32, floor: f32 }
 
 fn stiff(role: &str) -> Option<[f32; 3]> {
     let base = role.split('.').next().unwrap_or(role);
@@ -127,6 +127,8 @@ fn stiff(role: &str) -> Option<[f32; 3]> {
         _ => return None,
     })
 }
+
+fn chain_up(m: &Model, i: usize) -> impl Iterator<Item = usize> + '_ { std::iter::successors(Some(i), |k| m.nodes[*k].parent) }
 
 impl Body1 {
     fn of(m: &Model, r: &Rig, b: &Body, fields: &Fields) -> Body1 {
@@ -218,9 +220,10 @@ impl Body1 {
             .filter_map(|(x, y)| Some((part_of(x)?, part_of(y)?))).filter(|(p, q)| p != q && !b.sewn[*p][*q]).collect();
         // Legs carry the body: with everything that hangs from them.
         let under = |roots: &[usize]| -> Vec<bool> { (0..m.nodes.len()).map(|i| { let mut k = Some(i); while let Some(j) = k { if roots.contains(&j) { return true; } k = m.nodes[j].parent; } false }).collect() };
-        let bears = under(&r.legs.iter().map(|l| l.bones[0]).collect::<Vec<_>>());
-        let reaches = under(&["arm.l", "arm.r"].iter().filter_map(|x| r.get(x)).filter(|x| !bears[*x]).collect::<Vec<_>>());
-        Body1 { pairs, bears, reaches, joints, chain, hips, limbs, limits, bends, ranges, sticks: b.sticks(m), roots: b.parts.iter().map(|p| p.bones[0]).collect(), soles: feet::soles(m, r), unit, floor: r.floor }
+        let arm = under(&["arm.l", "arm.r"].iter().filter_map(|x| r.get(x)).collect::<Vec<_>>());
+        let collar: Vec<usize> = ["clavicle.l", "clavicle.r"].iter().filter_map(|x| r.get(x)).collect();
+        let shoulder = (0..m.nodes.len()).map(|i| arm[i].then(|| chain_up(m, i).find(|k| !arm[*k] && !collar.contains(k) && joints.iter().any(|j| j.node == *k))).flatten()).collect();
+        Body1 { pairs, shoulder, joints, chain, hips, limbs, limits, bends, ranges, sticks: b.sticks(m), roots: b.parts.iter().map(|p| p.bones[0]).collect(), soles: feet::soles(m, r), unit, floor: r.floor }
     }
 
     fn size(&self) -> usize { 3 + self.joints.len() * 3 }
@@ -498,10 +501,16 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 let st = Stance::of(m, &b, w);
                 for l in 0..b.limbs.len() { for h in hits(&b, l, w, &placed[i], &sides, i) {
                     let mut row = st.row();
-                    // An arm gives way to a leg, whichever of the two noticed the other: the leg carries the body.
-                    let share = |me: usize, it: usize| if b.bears[me] && b.reaches[it] { 0.05 } else { 1.0 };
-                    st.point(&mut row, h.bone, h.x, h.n * share(h.bone, h.other));
-                    st.point(&mut row, h.other, h.x, -h.n * share(h.other, h.bone));
+                    // An arm gives way to the trunk and to the legs, whichever of the two noticed the other: they carry the body. Only
+                    // what the arm does from its shoulder on counts, for the trunk takes the arm along wherever it goes.
+                    let arm = match (b.shoulder[h.bone], b.shoulder[h.other]) { (Some(s), None) => Some((h.bone, s, h.n)), (None, Some(s)) => Some((h.other, s, -h.n)), _ => None };
+                    if let Some((arm, shoulder, n)) = arm {
+                        st.point(&mut row, arm, h.x, n);
+                        st.point(&mut row, shoulder, h.x, -n);
+                    } else {
+                        st.point(&mut row, h.bone, h.x, h.n);
+                        st.point(&mut row, h.other, h.x, -h.n);
+                    }
                     sum.add(&row, h.over, 22.0 / unit, u);
                 } }
                 if k > 0 { continue; }
@@ -585,17 +594,22 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     }
                 }
                 for (_, _, l) in plan.lays.iter().filter(|l| f >= l.0 && f <= l.1) {
-                    let (x, y) = (w.m[l.hand].transform_point3(l.at), w.m[l.bone].transform_point3(l.spot));
-                    let both = b.chain[l.hand].iter().rev().find(|j| b.chain[l.bone].contains(j)).map_or(b.hips, |j| b.joints[*j].node);
+                    let (x, y) = (w.m[l.hand].transform_point3(l.at), l.goal(w));
+                    // The last joint of the trunk before the arm begins.
+                    let both = b.shoulder[l.hand].unwrap_or(b.hips);
                     let (palm, out) = (w.rot(l.hand) * l.palm, w.rot(l.bone) * -l.out);
                     let (along, fingers) = (w.rot(l.hand) * l.along, w.rot(l.bone) * l.fingers);
                     for a in AXES {
                         let mut row = st.row();
                         st.point(&mut row, l.hand, x, a);
-                        // Only the arm that touches moves: nobody turns the head to suit a palm.
+                        // Only the arm that touches moves: nobody turns the head to suit a palm or folds the back to help it down.
                         st.point(&mut row, both, y, -a);
                         sum.add(&row, (y - x).dot(a), 32.0 / unit, 0.0);
-                        for (v, to, weight) in [(palm, out, 4.0), (along, fingers, 2.0)] { let mut row = st.row(); st.turn(&mut row, l.hand, v, a, 3); sum.add(&row, (to - v).dot(a), weight, 0.0); }
+                        if a == Vec3::Y { if let Some(e) = m.nodes[l.hand].parent.filter(|e| b.shoulder[*e].is_some()) {
+                            // The elbow hangs as low as it can: held up it is work for the shoulder.
+                            let mut row = st.row(); st.point(&mut row, e, w.at(e), a); st.point(&mut row, both, w.at(e), -a); sum.add(&row, -0.1 * unit, 5.0 / unit, 0.0);
+                        } }
+                        for (v, to, weight) in [(palm, out, 3.0), (along, fingers, 0.6)] { let mut row = st.row(); st.turn(&mut row, l.hand, v, a, 3); sum.add(&row, (to - v).dot(a), weight, 0.0); }
                     }
                 }
                 if let Some(s) = &plan.second {
@@ -673,6 +687,11 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         let mut when: Vec<String> = plan.short.iter().map(|x| if plan.apart { format!("pose {}", x.1) } else { format!("{:.2} s", x.1 as f32 / c.fps) }).collect();
         when.dedup();
         notes.push(format!("the arms of this body are too short for {} by up to {:.0} cm ({}): they reach that way as far as they can", if plan.short.iter().all(|x| x.0 == far.0) { &far.0 } else { "the hands" }, far.2 / r.metre * 100.0, when.join(", ")));
+    }
+    for (from, _, l) in &plan.lays {
+        let w = World::of(m, &c.frames[*from]);
+        let far = l.goal(&w).distance(w.m[l.bone].transform_point3(l.spot)) / r.metre * 100.0;
+        if far > 4.0 && !l.hangs { notes.push(format!("the arm is {far:.0} cm too short for the place it should touch {}: lean that way", if plan.apart { format!("in pose {from}") } else { format!("at {:.2} s", *from as f32 / c.fps) })); }
     }
     for p in &plan.points {
         let when = if plan.apart { format!("in pose {}", p.frame) } else { format!("at {:.2} s", p.frame as f32 / c.fps) };

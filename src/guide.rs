@@ -22,7 +22,8 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "style": "anime"}
                          The same spot in two keys in a row holds the hand there
   touch.l touch.r        a place on the own body the hand lies on: chest belly side hip thigh knee mouth chin cheek forehead ear nape throat,
                          and shoulder arm forearm hand of the other arm. The palm stays there however the body moves. People touch
-                         themselves all the time; a hand that stops in the air in front of the belly looks like a puppet
+                         themselves all the time; a hand that stops in the air in front of the belly looks like a puppet.
+                         "rest" lets the arm hang down. The trunk does not help a hand: lean yourself when it has far to go
   shoulders [up,fwd]     -1 to 1: up in fear or cold, down in relief, forward to hide
   look [x,y,z]           the point the eyes are on; the head follows
   foot.l foot.r          {"at":[x,z], "yaw":deg, "heel":deg, "up":height}. "at" is the middle of the sole. heel + lifts the heel,

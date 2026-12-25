@@ -40,7 +40,7 @@ impl Script {
         for k in &mut keys { for (i, (touch, grip)) in [(&k.touch_l, &mut k.grip_l), (&k.touch_r, &mut k.grip_r)].into_iter().enumerate() {
             if let Some(t) = touch { places::known(t)?; }
             // A hand on a body lies flat, and is at ease again when it leaves.
-            match (touch.is_some(), grip.is_some()) { (true, false) => { *grip = Some("soft".into()); auto[i] = true; } (false, false) if auto[i] => { *grip = Some("relaxed".into()); auto[i] = false; } (_, true) => auto[i] = false, _ => {} }
+            match (touch.is_some(), grip.is_some()) { (true, false) => { let hangs = touch.as_deref() == Some(places::REST); *grip = Some(if hangs { "relaxed" } else { "soft" }.into()); auto[i] = !hangs; } (false, false) if auto[i] => { *grip = Some("relaxed".into()); auto[i] = false; } (_, true) => auto[i] = false, _ => {} }
         } }
         Ok(Script { breath, keys, thing, mood: mood.map(serde_json::from_value).transpose()?, style: style.as_ref().map(Style::of).transpose()? })
     }
@@ -107,7 +107,8 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         trace.step("plan", m, r, Some(&clip));
         let mut notes = whole::solve(m, r, &mut clip, body, fields, &plan);
         let holds = |side: char, _f: usize| s.thing.as_ref().is_some_and(|p| p.second.is_some() || p.hand == side);
-        life::supple(m, r, &mut clip, keys, &marks, &|side, f| holds(side, f) || plan.lays.iter().any(|l| f + 2 >= l.0 && f <= l.1 + 2 && Some(l.2.hand) == r.get(&format!("hand.{side}"))));
+        let hangs = |side: char, f: usize| keys.iter().zip(&marks).any(|(k, at)| at.abs_diff(f) < 3 && if side == 'l' { &k.touch_l } else { &k.touch_r }.as_deref() == Some(places::REST));
+        life::supple(m, r, &mut clip, keys, &marks, &|side, f| holds(side, f) || !hangs(side, f) && plan.lays.iter().any(|l| f + 2 >= l.0 && f <= l.1 + 2 && Some(l.2.hand) == r.get(&format!("hand.{side}"))));
         trace.step("whole", m, r, Some(&clip));
         notes.extend(whole::unturned(m, r, &clip, &plan));
         if w.style.plain() && keys.iter().any(|k| k.accent.is_some()) { notes.push("an accent does nothing without a style: say \"style\": \"anime\" or your own".into()); }

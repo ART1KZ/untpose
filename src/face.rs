@@ -109,6 +109,11 @@ impl Dice {
 
 fn ease(u: f32) -> f32 { let u = u.clamp(0.0, 1.0); u * u * (3.0 - 2.0 * u) }
 
+/// Seconds until a feeling is all over the face: surprise and joy jump, anger gathers, sadness sinks in.
+fn pace(mood: &str) -> f32 {
+    match mood { "flinch" => 0.09, "shout" | "effort" | "pain" => 0.14, "laugh" => 0.18, "surprised" | "scared" => 0.22, "smile" | "smirk" | "disgust" => 0.32, "calm" | "shy" | "brave" | "serious" => 0.45, "angry" => 0.6, _ => 0.85 }
+}
+
 /// Attack with a small overshoot, then a weaker hold that keeps drifting.
 fn life(t: f32, rise: f32, anime: f32, seed: f32) -> f32 {
     if t <= 0.0 { return 0.0; }
@@ -157,6 +162,8 @@ pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face) -> Result<Vec<String>, St
         moods.push((x.t, feeling, x.strength));
     }
     moods.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut order: Vec<usize> = (0..f.moods.len()).collect();
+    order.sort_by(|a, b| f.moods[*a].t.total_cmp(&f.moods[*b].t));
     let end = c.frames.len() as f32 / c.fps;
     let mut dice = Dice(f.seed.wrapping_add(0x9e37_79b9_7f4a_7c15));
 
@@ -187,7 +194,7 @@ pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face) -> Result<Vec<String>, St
     }
     if !speech.is_empty() && shapes.vowels.iter().all(Vec::is_empty) { notes.push("this face has no mouth shapes for speech".into()); }
 
-    let rise = 0.24 - 0.13 * f.anime;
+    let soon = 1.0 - 0.5 * f.anime;
     let big = 1.0 + 0.1 * f.anime;
     let eyes: Vec<usize> = ["eye.l", "eye.r"].iter().filter_map(|e| r.get(e)).collect();
     let head = r.get("head");
@@ -204,10 +211,14 @@ pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face) -> Result<Vec<String>, St
         for (n, x) in moods.iter().enumerate() {
             let next = moods.get(n + 1).map_or(f32::MAX, |y| y.0);
             // The eyes know first, the mouth follows.
+            // Every feeling has its own speed, and it leaves more slowly than it came, unless a shock drives it away.
+            let rise = pace(&f.moods[order[n]].mood) * soon;
+            let next_rise = order.get(n + 1).map_or(1.0, |i| pace(&f.moods[*i].mood) * soon);
+            let fall = (rise * 1.5).max(0.3 * soon).min(next_rise.max(0.08) * 1.6);
             let force = |mouth: bool| {
                 let lag = if mouth { 0.07 * (1.0 - 0.5 * f.anime) } else { 0.0 };
                 let on = life(t - x.0 - lag, rise, f.anime, n as f32 * 2.3 + if mouth { 1.0 } else { 0.0 });
-                on * (1.0 - ease((t - next - lag) / (rise * 1.3))) * x.2 * big * if mouth && talk { 0.45 } else { 1.0 }
+                on * (1.0 - ease((t - next - lag) / fall)) * x.2 * big * if mouth && talk { 0.45 } else { 1.0 }
             };
             let (eyes, mouth) = (force(false), force(true));
             for &(k, by_eyes, by_mouth) in &x.1.parts {

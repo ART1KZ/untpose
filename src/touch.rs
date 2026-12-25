@@ -207,10 +207,14 @@ impl Body {
         // Next to a shared joint flesh folds into flesh; further away it may not.
         let hinge = near.then(|| w.at(self.joint[a][b]));
         let soft = if part.kind == Kind::Solid { 0.17 * unit } else { 0.0 };
+        let touched = part.kind == Kind::Hair && self.parts[b].name.ends_with("hand");
+        let skull = (0..self.parts.len()).find(|p| self.parts[*p].name.contains("head")).and_then(|p| solids[p].as_ref());
         let deep: Vec<(f32, Vec3, usize)> = part.verts.iter().enumerate().filter(|(i, _)| !rest.get(*i).copied().unwrap_or(false))  .filter_map(|(i, v)| {
             let p = s[v.0 as usize][v.1 as usize];
             if !solid.near(p) || hinge.is_some_and(|h| h.distance(p) < soft) || !solid.holds(p) { return None; }
             if fold.iter().any(|t| t.nearer(p, 0.03 * unit) || t.holds(p)) { return None; }
+            // Fingers may go into the hair of a head they touch.
+            if touched && skull.is_some_and(|h| h.nearer(p, 0.045 * unit)) { return None; }
             Some((solid.depth(p), p, i))
         }).collect();
         // One stray point is noise of the mesh, three are a hole somebody sees.
@@ -363,6 +367,7 @@ impl Body {
                     let middle = cloth.verts.iter().map(|v| s[v.0 as usize][v.1 as usize]).sum::<Vec3>() / cloth.verts.len().max(1) as f32;
                     let out = if side.dot(at - middle) < 0.0 { -side } else { side } * 0.015 * unit;
                     if through(k[0] + out, k[1] + out).is_none() { continue; }
+                    if cloth.kind == Kind::Hair && self.parts[a].name.ends_with("hand") && solids.iter().enumerate().any(|(p, s)| self.parts[p].name.contains("head") && s.as_ref().is_some_and(|s| s.nearer(at, 0.045 * unit))) { continue; }
                     found.push(Hit { a, b, frame: f, depth: 0.03 * unit, frames: 1, seen: vec![f], at, how: "comes out through", bone: self.parts[a].bones[0] });
                     break;
                 }

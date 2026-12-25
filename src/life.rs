@@ -53,7 +53,7 @@ fn lungs(all: &[Breath], n: usize, fps: f32) -> Vec<f32> {
             "gasp" => { let x = (t / 0.2).min(1.0); from + (s - from) * (1.0 - (1.0 - x).powi(3)) }
             "hold" => from,
             "out" => on(-0.35 * s, 0.16),
-            "sigh" => if t < 0.45 { on(0.8 * s, 0.45) } else { let u = ease((t - 0.45) / 1.5); 0.8 * s + (-0.3 * s - 0.8 * s) * u },
+            "sigh" => if t < 0.7 { on(0.8 * s, 0.7) } else { let u = ease((t - 0.7) / 1.6); 0.8 * s + (-0.3 * s - 0.8 * s) * u },
             // Air goes out in quick pushes, weaker and weaker, then comes back in one gulp.
             "laugh" => { let u = t % 1.9; if u < 1.45 { let k = (u * 4.6).fract(); let left = 0.75 - 0.6 * u / 1.45; into(s * (left + 0.42 * (1.0 - u / 2.2) * (1.0 - k).powi(2) - 0.12)) } else { s * (0.03 + 0.72 * ease((u - 1.45) / 0.4)) } }
             "sob" => { let u = t % 2.2; if u < 0.7 { let k = (u / 0.23).floor(); into(0.25 * s * (k + ease((u - k * 0.23) / 0.12))) } else { 0.75 * s * (1.0 - ease((u - 0.7) / 1.2)) } }
@@ -65,7 +65,7 @@ fn lungs(all: &[Breath], n: usize, fps: f32) -> Vec<f32> {
     list.sort_by(|a, b| a.t.total_cmp(&b.t));
     // Nobody holds the breath for ever: what happens once is followed by quiet breathing.
     for i in (0..list.len()).rev() {
-        let Some(long) = [("gasp", 1.4), ("out", 0.45), ("sigh", 2.1), ("hold", 6.0)].iter().find(|x| x.0 == list[i].breath).map(|x| x.1) else { continue };
+        let Some(long) = [("gasp", 1.4), ("out", 0.45), ("sigh", 2.6), ("hold", 6.0)].iter().find(|x| x.0 == list[i].breath).map(|x| x.1) else { continue };
         let end = list[i].t + long;
         if list.get(i + 1).is_none_or(|n| n.t > end) { list.insert(i + 1, Breath { t: end, breath: "calm".into(), strength: 1.2 }); }
     }
@@ -199,7 +199,7 @@ mod tests {
         let v = lungs(&[b(1.0, "gasp"), b(1.6, "hold"), b(2.4, "sigh")], 180, 30.0);
         assert!(v[29] < 0.5 && v[36] > 0.95, "{} {}", v[29], v[36]);
         assert!((v[70] - v[50]).abs() < 0.01, "held breath moves");
-        assert!(v[130] < -0.2, "a sigh leaves nothing: {}", v[130]);
+        assert!(v[140] < -0.2, "a sigh leaves nothing: {}", v[140]);
         // Nothing jumps, not even from one kind to the next.
         assert!(v.windows(2).all(|x| (x[0] - x[1]).abs() < 0.45));
     }

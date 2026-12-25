@@ -560,6 +560,11 @@ const SWAY: f32 = 0.22;
 /// How deep cloth may sink into the trunk where a thigh is pressed against it.
 const SINK: f32 = 0.05;
 
+/// How much of its speed hair keeps from step to step, and how firmly it goes back to its cut. Short hair that swings like long hair
+/// does not know where to go.
+const HAIR_KEEP: f32 = 0.92;
+const HAIR_PULL: f32 = 0.19;
+
 /// How far cloth around the legs stays off the skin: between two of its spots it is flat, and skin is not.
 const AIR: f32 = 0.007;
 
@@ -725,10 +730,10 @@ fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &Fie
                         let l = aim.length();
                         if l < least { now[a][k] = p + aim; old[a][k] = p + aim; face[a][k] = q; continue; }
                         let x = now[a][k];
-                        let keep = if h.ring { 0.91f32 } else { 0.95 }.powf(steady);
+                        let keep = if h.ring { 0.91f32 } else { HAIR_KEEP }.powf(steady);
                         let drop = (Vec3::NEG_Y - mo.root[*i].1 * held[*i][k]) * weight;
                         let mut y = x + (x - old[a][k]) * keep + drop;
-                        let pull = if h.ring { 0.17 - 0.07 * k.min(1) as f32 } else { 0.14 - 0.05 * k.min(1) as f32 };
+                        let pull = if h.ring { 0.17 - 0.07 * k.min(1) as f32 } else { HAIR_PULL - 0.05 * k.min(1) as f32 };
                         y = y.lerp(p + aim, 1.0 - (1.0 - pull * hold[*i]).powf(steady));
                         let loose = y;
                         y = p + (y - p).normalize_or(aim / l) * l;
