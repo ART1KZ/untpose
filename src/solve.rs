@@ -58,7 +58,7 @@ pub struct Key {
 
 enum Goal { Point(usize, Vec3, f32), Axis(usize, Vec3, Vec3, f32) }
 
-pub struct Solved { pub root: Vec3, pub world: [Quat; N], #[cfg_attr(not(test), allow(dead_code))] pub pos: [Vec3; N], pub misses: BTreeMap<&'static str, f32>,
+pub struct Solved { pub root: Vec3, pub world: [Quat; N], #[cfg_attr(not(test), allow(dead_code))] pub pos: [Vec3; N], #[cfg_attr(not(test), allow(dead_code))] pub misses: BTreeMap<&'static str, f32>,
     /// Joints whose place and joints whose turn the key speaks about.
     pub points: Vec<&'static str>, pub turns: Vec<&'static str>, pub heading: bool }
 

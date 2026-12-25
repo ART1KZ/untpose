@@ -4,13 +4,16 @@ use glam::Vec3;
 use rayon::prelude::*;
 
 #[derive(serde::Serialize)]
-pub struct Problem { pub what: &'static str, pub part: String, #[serde(skip_serializing_if = "Option::is_none")] pub into: Option<String>, pub frame: usize, pub frames: usize, pub amount: f32, pub unit: &'static str, pub hint: &'static str, #[serde(skip_serializing_if = "Option::is_none")] pub bone: Option<String>, #[serde(skip)] pub at: Vec3 }
+pub struct Problem { pub what: &'static str, pub part: String, #[serde(skip_serializing_if = "Option::is_none")] pub into: Option<String>, pub frame: usize, pub frames: usize, pub amount: f32, pub unit: &'static str, pub hint: String, #[serde(skip_serializing_if = "Option::is_none")] pub bone: Option<String>, #[serde(skip)] pub at: Vec3,
+    /// A stretch that needs more time: from, to in seconds, and how many times as long.
+    #[serde(skip)] pub time: Option<(f32, f32, f32)> }
 
-pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
+/// `fixed` tells that the cleaning has been done already, so that nobody is sent there again.
+pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body, fixed: bool) -> Vec<Problem> {
     let w: Vec<World> = c.frames.par_iter().map(|p| World::of(m, p)).collect();
     let n = w.len();
     let mut out = Vec::new();
-    let mut add = |what, part: String, frame, amount, unit, hint, at| out.push(Problem { what, part, into: None, frame, frames: 1, amount, unit, hint, bone: None, at });
+    let mut add = |what, part: String, frame, amount, unit, hint: &str, at| out.push(Problem { what, part, into: None, frame, frames: 1, amount, unit, hint: hint.to_owned(), bone: None, at, time: None });
 
     let low = |points: &[(usize, Vec3)], f: usize| points.iter().map(|(b, p)| w[f].m[*b].transform_point3(*p)).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or_default();
     for (name, points) in touching(m, r) {
@@ -37,7 +40,6 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
     let (f, d) = balance::lasting(&balance::outside(m, r, c), c.fps);
     if d > r.hip_height * balance::LIMIT { add("would fall over", "the body".into(), f, d * 100.0, "cm outside the feet", "lean less, move the pelvis against the lean, or let a foot step", r.get("hips").map_or(Vec3::ZERO, |h| w[f].at(h))); }
 
-    if std::env::var("DBG").is_ok() { eprintln!("effort {:?}", balance::effort(m, r, c).iter().map(|x| (x * 10.0) as i32).collect::<Vec<_>>()); }
     // A strike speeds up over several frames and may stop dead; a glitch comes out of nowhere, or is faster than any arm.
     let fast = 30.0 / c.fps;
     for (role, &b) in &r.roles {
@@ -49,12 +51,20 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
         }
     }
 
+    if let Some((a, z, v)) = balance::hardest(m, r, c) {
+        let hips = r.get("hips").map_or(Vec3::ZERO, |h| w[a].at(h));
+        // Twice the time needs a quarter of the push.
+        let (from, to, by) = (a as f32 / c.fps, z as f32 / c.fps, (v / 2.6).sqrt());
+        let hint = format!("it has no weight from {from:.2} to {to:.2} s: give this stretch {by:.1} times as long (--natural does it), or move the hips less");
+        out.push(Problem { what: "speeds up", part: "the body".into(), into: None, frame: a, frames: z - a + 1, amount: v, unit: "times harder than legs can push", hint, bone: None, at: hips, time: Some((from, to, by)) });
+    }
     for h in body.hits(m, r, c) {
         let (a, b) = (&body.parts[h.a], &body.parts[h.b]);
         let soft = |p: &touch::Part| matches!(p.kind, Kind::Hair | Kind::Cloth);
         let hint = if soft(a) || soft(b) { "run fix; if it stays, move the limb away from the hair or cloth in the nearest key" } else if a.kind == Kind::Prop || b.kind == Kind::Prop { "turn or move the held thing in the nearest key" } else { "run fix; if it stays, give both parts more room in the nearest key" };
-        out.push(Problem { what: h.how, part: a.name.clone(), into: Some(b.name.clone()), frame: h.frame, frames: h.frames, amount: h.depth * 100.0, unit: "cm", hint, bone: Some(m.nodes[h.bone].name.clone()), at: h.at });
+        out.push(Problem { what: h.how, part: a.name.clone(), into: Some(b.name.clone()), frame: h.frame, frames: h.frames, amount: h.depth * 100.0, unit: "cm", hint: hint.to_owned(), bone: Some(m.nodes[h.bone].name.clone()), at: h.at, time: None });
     }
+    if fixed { for p in &mut out { p.hint = p.hint.replace("run fix; if it stays, ", "").replace("run fix, or ", ""); } }
     out.sort_by(|a, b| b.weight().total_cmp(&a.weight()));
     out
 }
@@ -67,7 +77,7 @@ pub fn sharpest(m: &Model, r: &Rig, c: &Clip) -> Option<(String, usize, f32)> {
 
 impl Problem {
     /// How much it hurts the eye: a deep or long miss more than a short one.
-    pub fn weight(&self) -> f32 { (1.0 + self.amount / if self.unit.starts_with("cm") { 3.0 } else { 60.0 }) * (self.frames as f32).sqrt().min(5.0) }
+    pub fn weight(&self) -> f32 { (1.0 + self.amount / if self.unit.starts_with("cm") { 3.0 } else if self.unit.starts_with("times") { 1.5 } else { 60.0 }) * (self.frames as f32).sqrt().min(5.0) }
 }
 
 /// Name of every foot or paw with the skin points that can touch the ground. The first point stands for the whole.

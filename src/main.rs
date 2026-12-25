@@ -16,6 +16,7 @@ mod fill;
 mod gait;
 mod hand;
 mod limb;
+mod make;
 mod mcp;
 mod memory;
 mod model;
@@ -35,7 +36,7 @@ const HELP: &str = "livebone <command>
   look  <model.glb> [out.png]                       four views of the rest pose
   rig   <model.glb>                                 what every bone is for
   pose  <model.glb> <keys.json> <out.glb>           whole poses from a few hints, one frame per key
-  move  <model.glb> <keys.json> <out.glb> [--brain 127.0.0.1:8791] [--seed 1] [--takes 1] [--steps 12] [--follow 4] [--snap 0..1]
+  move  <model.glb> <keys.json> <out.glb> [--brain 127.0.0.1:8791] [--seed 1] [--takes 3] [--steps 12] [--follow 1] [--snap 0..1]
                                                     a full motion through the keys
   face  <model.glb> <face.json> <out.glb> [--time 4] moods, gaze, blinking and lips, over a clip or over the rest pose
   walk  <model.glb> <out.glb> [--gait walk|trot|gallop] [--speed 1] [--time 3] [--seed 1]   any number of legs
@@ -59,24 +60,6 @@ fn main() {
 }
 
 /// Keys and the thing to hold, from a list of keys or from {"prop": ..., "keys": [...]}.
-fn script(path: &str) -> Res<(Vec<solve::Key>, Option<prop::Prop>, Option<face::Face>)> {
-    let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
-    // Parsed piece by piece so that a typo is named instead of "did not match any variant".
-    let (keys, prop, face) = if raw.is_array() { (raw, None, None) } else { (raw["keys"].clone(), raw.get("prop").cloned(), raw.get("face").cloned()) };
-    let mut keys: Vec<solve::Key> = serde_json::from_value(keys)?;
-    if keys.is_empty() { return Err("there are no keys".into()); }
-    let prop: Option<prop::Prop> = prop.map(serde_json::from_value).transpose()?;
-    if let Some(p) = &prop {
-        for k in &mut keys {
-            k.left_blade = p.hand == 'l';
-            let g = format!("grip:{}", p.radius);
-            if p.hand == 'r' || p.second.is_some() { k.grip_r = Some(g.clone()); }
-            if p.hand == 'l' || p.second.is_some() { k.grip_l = Some(g); }
-        }
-    }
-    Ok((keys, prop, face.map(serde_json::from_value).transpose()?))
-}
-
 /// What the camera follows: the whole body, or one part of it close up.
 #[derive(Clone, Copy)]
 struct Shot { yaw: f32, pitch: f32, at: Option<usize>, span: f32, w: usize, h: usize }
@@ -92,7 +75,9 @@ fn view(m: &model::Model, r: &rig::Rig, p: &model::Pose, s: Shot) -> render::Can
 fn pick<'a>(m: &'a model::Model, name: Option<&String>) -> Res<&'a model::Clip> {
     // Files often carry empty side clips: without a name take the one that moves the most bones.
     let moves = |c: &model::Clip| (0..m.nodes.len()).filter(|i| m.is_bone[*i] && c.frames.iter().any(|p| p.local[*i].r.angle_between(m.nodes[*i].rest.r) > 0.01)).count();
-    let c = match name { None => m.clips.iter().rev().max_by_key(|c| moves(c)), Some(n) => m.clips.iter().find(|c| &c.name == n).or_else(|| n.parse::<usize>().ok().and_then(|i| m.clips.get(i))) };
+    // What this program made last is what somebody wants to see.
+    let ours = |c: &&model::Clip| matches!(c.name.as_str(), "move" | "keys");
+    let c = match name { None => m.clips.iter().rev().find(ours).or_else(|| m.clips.iter().rev().max_by_key(|c| moves(c))), Some(n) => m.clips.iter().find(|c| &c.name == n).or_else(|| n.parse::<usize>().ok().and_then(|i| m.clips.get(i))) };
     c.ok_or_else(|| format!("no such clip; this file has: {}", m.clips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")).into())
 }
 
@@ -108,37 +93,9 @@ impl Trace {
     }
 }
 
-fn report(p: &[check::Problem]) {
+fn report(p: &[check::Problem], fps: f32) {
     if p.is_empty() { say!("  check: clean"); }
-    for x in p { say!("  check: frame {:>3}  {} {}{} {:.1} {}{}  ({})", x.frame, x.part, x.what, x.into.as_ref().map_or(String::new(), |b| format!(" {b}")), x.amount, x.unit, if x.frames > 1 { format!(", {} frames", x.frames) } else { String::new() }, x.hint); }
-}
-
-/// Hand shapes named in the keys, blended in between. Unnamed hands stay relaxed.
-fn hands(m: &model::Model, r: &rig::Rig, c: &mut model::Clip, keys: &[solve::Key]) -> Res<()> {
-    for s in ['l', 'r'] {
-        let Some(h) = hand::Hand::of(m, r, s) else { continue };
-        let mut last = "relaxed".to_owned();
-        let mut shapes = Vec::new();
-        for k in keys {
-            if let Some(g) = if s == 'l' { &k.grip_l } else { &k.grip_r } { last = g.clone(); }
-            let mut p = m.rest();
-            match last.strip_prefix("grip:") {
-                Some(cm) => h.grip(m, &mut p, cm.parse::<f32>().ok().filter(|r| (0.1..=15.0).contains(r)).ok_or_else(|| format!("grip radius '{cm}' must be a number of cm from 0.1 to 15"))? / 100.0),
-                None => h.shape(m, &mut p, &last)?,
-            }
-            shapes.push(p);
-        }
-        let bones: Vec<usize> = r.roles.iter().filter(|(n, _)| n.ends_with(&format!(".{s}")) && ["thumb", "index", "middle", "ring", "little"].iter().any(|f| n.starts_with(f))).map(|x| *x.1).collect();
-        for (f, p) in c.frames.iter_mut().enumerate() {
-            let t = f as f32 / c.fps + keys[0].t;
-            let i = keys.partition_point(|k| k.t <= t + 1e-4).clamp(1, keys.len().max(2) - 1) - 1;
-            let j = (i + 1).min(keys.len() - 1);
-            let u = if i == j { 0.0 } else { ((t - keys[i].t) / (keys[j].t - keys[i].t)).clamp(0.0, 1.0) };
-            let u = u * u * (3.0 - 2.0 * u);
-            for &b in &bones { p.local[b].r = shapes[i].local[b].r.slerp(shapes[j].local[b].r, u); }
-        }
-    }
-    Ok(())
+    for x in p { say!("  check: {:.2} s, frame {}: {} {}{} {:.1} {}{}  ({})", x.frame as f32 / fps, x.frame, x.part, x.what, x.into.as_ref().map_or(String::new(), |b| format!(" {b}")), x.amount, x.unit, if x.frames > 1 { format!(", {} frames", x.frames) } else { String::new() }, x.hint); }
 }
 
 fn run() -> Res<()> {
@@ -186,79 +143,49 @@ fn run() -> Res<()> {
         }
         "pose" => {
             let [keys, out, ..] = rest else { return Err("pose needs <keys.json> <out.glb>".into()) };
-            let (keys, thing, mood) = script(keys)?;
-            let _ = &mood;
+            let make::Script { keys, thing, .. } = make::Script::read(keys)?;
             let held = match &thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
-            let t1 = Instant::now();
             let solved = fill::solve_keys(&keys);
-            let spent = t1.elapsed();
-            for (k, s) in keys.iter().zip(&solved) {
-                if !s.misses.is_empty() { say!("  t={}: cannot reach {}", k.t, s.misses.iter().map(|(r, e)| format!("{r} by {:.0} cm", e * 100.0)).collect::<Vec<_>>().join(", ")); }
-            }
             let mo = motion::Motion { fps: 1.0, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0,
                 root: solved.iter().map(|s| s.root.to_array()).collect(), rotations: solved.iter().map(|s| s.world.iter().map(|q| q.to_array()).collect()).collect(), contacts: Vec::new() };
             let mut clip = motion::apply(&m, &r, &mo, "keys")?;
             let mut timed = keys.clone();
-            for (i, k) in timed.iter_mut().enumerate() { k.t = i as f32; }
-            hands(&m, &r, &mut clip, &timed)?;
+            for (i, k) in timed.iter_mut().enumerate() { k.t = i as f32; fill::ground(k); }
+            make::hands(&m, &r, &mut clip, &timed)?;
             if let (Some(p), Some(node)) = (&thing, held) { prop::second_hand(&m, &r, &mut clip, p, node)?; }
+            let body = touch::Body::of(&m, &r);
+            let fields = field::Fields::of(&m, &r, &body);
+            let mut plan = whole::plan(&m, &r, &timed, &(0..timed.len()).collect::<Vec<_>>(), solved[0].root, held);
+            plan.apart = true;
+            if let (Some(p), Some(node)) = (&thing, held) { plan.second = whole::Second::of(&m, &r, p, node); }
+            for n in whole::solve(&m, &r, &mut clip, &body, &fields, &plan) { say!("  {n}"); }
             export::save(Path::new(file), Path::new(out), &m, &[clip])?;
-            say!("{out}: {} poses solved in {} ms", keys.len(), spent.as_millis());
+            say!("{out}: {} poses, {} ms", keys.len(), t.elapsed().as_millis());
         }
         "move" => {
             let [keys, out, ..] = rest else { return Err("move needs <keys.json> <out.glb>".into()) };
-            let (keys, thing, mood) = script(keys)?;
-            let held = match &thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
-            let poses = fill::solve_keys(&keys);
-            for (k, s) in keys.iter().zip(&poses) {
-                if !s.misses.is_empty() { say!("  t={}: cannot reach {}", k.t, s.misses.iter().map(|(r, e)| format!("{r} by {:.0} cm", e * 100.0)).collect::<Vec<_>>().join(", ")); }
-            }
-            let o = fill::Options { seed: num("--seed", 1.0) as u64, takes: (num("--takes", 3.0) as usize).clamp(1, 12), steps: num("--steps", 12.0) as u32, follow: num("--follow", 1.0), brain: opt("--brain").cloned() };
-            trace.step("load, keys", &m, &r, None);
+            let mut script = make::Script::read(keys)?;
+            let held = match &script.thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
+            let wish = make::Wish { snap: num("--snap", 0.0), fill: fill::Options { seed: num("--seed", 1.0) as u64, takes: (num("--takes", 3.0) as usize).clamp(1, 12), steps: num("--steps", 12.0) as u32, follow: num("--follow", 1.0), brain: opt("--brain").cloned() } };
+            trace.step("load", &m, &r, None);
             let body = touch::Body::of(&m, &r);
-            trace.step("body", &m, &r, None);
             let fields = field::Fields::of(&m, &r, &body);
-            trace.step("fields", &m, &r, None);
-            let (takes, note) = fill::fill(&keys, &poses, &o)?;
-            trace.step("brain", &m, &r, None);
-            // Several takes of one idea: the one with the fewest and smallest problems wins.
-            let mut best: Option<(f32, usize, model::Clip, usize, Vec<check::Problem>, Vec<String>)> = None;
-            let many = takes.len() > 1;
-            for (i, mo) in takes.into_iter().enumerate() {
-                let mut clip = motion::apply(&m, &r, &mo, "move")?;
-                trace.step("apply", &m, &r, Some(&clip));
-                arms::unsnap(&m, &r, &mut clip);
-                hands(&m, &r, &mut clip, &keys)?;
-                let mut told = fill::told(&keys, clip.frames.len());
-                let marks: Vec<usize> = keys.iter().map(|k| (((k.t - keys[0].t) * fill::FPS).round() as usize).min(clip.frames.len() - 1)).collect();
-                feet::steps(&m, &r, &clip, &marks, &mut told);
-                if let (Some(p), Some(node)) = (&thing, held) { prop::second_hand(&m, &r, &mut clip, p, node)?; }
-                let mut plan = whole::plan(&m, &r, &keys, &marks, Vec3::from(mo.root[0]), held);
-                plan.stand(feet::stands(&m, &r, &clip, &mo.contacts, &told), r.floor, r.height / 1.65);
-                if let (Some(p), Some(node)) = (&thing, held) { plan.second = whole::Second::of(&m, &r, p, node); }
-                trace.step("plan", &m, &r, Some(&clip));
-                let mut notes = whole::solve(&m, &r, &mut clip, &body, &fields, &plan);
-                trace.step("whole", &m, &r, Some(&clip));
-                let snap = num("--snap", 0.0);
-                if snap > 0.0 {
-                    let at = rhythm::snap(&m, &r, &mut clip, snap);
-                    notes.push(format!("keys now at {}", marks.iter().map(|k| format!("{:.2}", at[*k] / clip.fps + keys[0].t)).collect::<Vec<_>>().join(", ")));
-                }
-                notes.extend({ let mut f = mood.clone().unwrap_or_default(); f.shift(-keys[0].t); face::act(&m, &r, &mut clip, &f)? });
-                let chains = cloth::follow(&m, &r, &mut clip, false, &body, &fields);
-                trace.step("face, cloth", &m, &r, Some(&clip));
-                let found = check::run(&m, &r, &clip, &body);
-                trace.step("check", &m, &r, None);
-                let score: f32 = found.iter().map(|p| p.weight()).sum();
-                if many { say!("  take {}: {score:.1}", i + 1); }
-                if best.as_ref().is_none_or(|b| score < b.0) { best = Some((score, i + 1, clip, chains, found, notes)); }
+            trace.step("measure", &m, &r, None);
+            let mut made = make::make(&m, &r, &script, held, &wish, &body, &fields, &trace)?;
+            // With --natural the keys get the time a body needs for them.
+            for _ in 0..if rest.iter().any(|x| x == "--natural") { 3 } else { 0 } {
+                let Some((from, to, by)) = made.found.iter().find_map(|p| p.time) else { break };
+                let zero = script.keys[0].t;
+                script.stretch(from + zero, to + zero, by.min(1.6));
+                say!("  more time from {:.2} to {:.2} s; keys now at {}", from + zero, to + zero, script.keys.iter().map(|k| format!("{:.2}", k.t)).collect::<Vec<_>>().join(", "));
+                let next = make::make(&m, &r, &script, held, &wish, &body, &fields, &trace)?;
+                made = next;
             }
-            let (_, take, clip, chains, found, notes) = best.ok_or("no take was made")?;
-            if many { say!("  kept take {take}"); }
-            for n in notes { say!("  {n}"); }
-            export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
-            say!("{out}: {:.2} s, {} frames; {note}; {chains} chains of hair and cloth; {} ms in all", clip.frames.len() as f32 / clip.fps, clip.frames.len(), t.elapsed().as_millis());
-            report(&found);
+            if made.takes.len() > 1 { say!("  takes scored {}; kept {}", made.takes.iter().map(|s| format!("{s:.1}")).collect::<Vec<_>>().join(", "), made.take); }
+            for n in &made.notes { say!("  {n}"); }
+            export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&made.clip))?;
+            say!("{out}: {:.2} s, {} frames; {}; {} chains of hair and cloth; {} ms in all", made.clip.frames.len() as f32 / made.clip.fps, made.clip.frames.len(), made.source, made.chains, t.elapsed().as_millis());
+            report(&made.found, made.clip.fps);
         }
         "walk" => {
             let out = rest.first().ok_or("walk needs <out.glb>")?;
@@ -286,14 +213,14 @@ fn run() -> Res<()> {
             let out = rest.first().ok_or("fix needs <out.glb>")?;
             let c = pick(&m, opt("--clip"))?;
             let body = touch::Body::of(&m, &r);
-            let before = check::run(&m, &r, c, &body).len();
+            let before = check::run(&m, &r, c, &body, false).len();
             let mut clip = model::Clip { name: c.name.clone(), fps: c.fps, frames: c.frames.clone() };
             let looped = limb::is_loop(c);
             trace.step("load, check", &m, &r, Some(&clip));
             arms::unsnap(&m, &r, &mut clip);
             if let Some(shape) = opt("--hands") {
                 let k = solve::Key { grip_l: Some(shape.clone()), grip_r: Some(shape.clone()), ..Default::default() };
-                hands(&m, &r, &mut clip, &[k.clone(), solve::Key { t: 1e6, ..k }])?;
+                make::hands(&m, &r, &mut clip, &[k.clone(), solve::Key { t: 1e6, ..k }])?;
             }
             let fields = field::Fields::of(&m, &r, &body);
             trace.step("fields", &m, &r, None);
@@ -310,16 +237,16 @@ fn run() -> Res<()> {
             if looped { limb::close_loop(&mut clip); }
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
             trace.step("cloth, save", &m, &r, Some(&clip));
-            let found = check::run(&m, &r, &clip, &body);
+            let found = check::run(&m, &r, &clip, &body, true);
             say!("{out}: {before} problems before, {} after, {} ms{}", found.len(), t.elapsed().as_millis(), if looped { "; kept as a loop" } else { "" });
-            report(&found);
+            report(&found, clip.fps);
         }
         "check" => {
             let body = touch::Body::of(&m, &r);
             for c in m.clips.iter().filter(|c| opt("--clip").is_none_or(|n| *n == c.name)) {
-                let h = check::run(&m, &r, c, &body);
+                let h = check::run(&m, &r, c, &body, false);
                 if rest.iter().any(|x| x == "--json") { say!("{}", serde_json::json!({"clip": c.name, "problems": h})); }
-                else { say!("{} ({} frames): {} problems", c.name, c.frames.len(), h.len()); report(&h); }
+                else { say!("{} ({} frames): {} problems", c.name, c.frames.len(), h.len()); report(&h, c.fps); }
                 if let Some(out) = opt("--show") {
                     // The worst places close up, each from two sides, with a mark on the spot.
                     let front = r.forward.x.atan2(r.forward.z).to_degrees();

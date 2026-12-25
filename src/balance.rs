@@ -5,7 +5,7 @@ use glam::{Vec2, Vec3};
 fn flat(v: Vec3) -> Vec2 { Vec2::new(v.x, v.z) }
 
 /// How far the weight presses outside the feet, per frame, and the way back. Zero while flying.
-/// A body that speeds up or brakes may lean: the push of its own mass is part of the sum.
+/// A body that speeds up or brakes may lean: the push of its own mass is part of the sum, as far as legs can give it.
 pub fn outside(m: &Model, r: &Rig, c: &Clip) -> Vec<Vec2> {
     let soles = feet::soles(m, r);
     let n = c.frames.len();
@@ -23,7 +23,8 @@ pub fn outside(m: &Model, r: &Rig, c: &Clip) -> Vec<Vec2> {
 
         let k = half.min(f).min(n - 1 - f).max(1);
         let push = if f >= k && f + k < n { (flat(com[f + k]) - flat(com[f]) * 2.0 + flat(com[f - k])) * (c.fps / k as f32).powi(2) } else { Vec2::ZERO };
-        let press = flat(com[f]) - push * ((com[f].y - r.floor) / g);
+        // More than this is not balance any more but a push nobody has; `effort` speaks about that.
+        let press = flat(com[f]) - push.clamp_length_max(g * 0.35) * ((com[f].y - r.floor) / g);
         // Nearest spot under the feet: any line between two contact points is safe.
         let mut near = pts[0];
         for i in 0..pts.len() { for j in i..pts.len() {
@@ -60,6 +61,22 @@ pub fn effort(m: &Model, r: &Rig, c: &Clip) -> Vec<f32> {
         let back = pts.iter().map(|p| (flat(com[f]) - *p).dot(way)).fold(f32::MIN, f32::max).max(0.0) + r.hip_height * 0.13;
         long / back
     }).collect()
+}
+
+/// The stretch where legs would have to push hardest: first frame, last frame, how many times harder than a body stands it.
+/// Recorded fighters reach six for a moment and three for a quarter of a second.
+pub fn hardest(m: &Model, r: &Rig, c: &Clip) -> Option<(usize, usize, f32)> {
+    let e = effort(m, r, c);
+    let long = ((c.fps * 0.24) as usize).max(2);
+    if e.len() <= long { return None; }
+    let mean = |a: usize| e[a..a + long].iter().map(|x| x.min(8.0)).sum::<f32>() / long as f32;
+    let (a, v) = (0..e.len() - long).map(|a| (a, mean(a))).max_by(|x, y| x.1.total_cmp(&y.1))?;
+    (v > 3.4).then(|| {
+        let (mut from, mut to) = (a, a + long - 1);
+        while from > 0 && e[from - 1] > 1.5 { from -= 1; }
+        while to + 1 < e.len() && e[to + 1] > 1.5 { to += 1; }
+        (from, to, v)
+    })
 }
 
 /// How far the weight has to move back in every frame. Strikes cross the line for a moment and recover; only a lean that lasts counts.

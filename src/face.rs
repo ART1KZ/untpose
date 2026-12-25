@@ -34,6 +34,13 @@ pub struct Face {
 fn one() -> f32 { 1.0 }
 
 impl Face {
+    /// Moves every moment of the face through a new timing.
+    pub fn warp(&mut self, f: &dyn Fn(f32) -> f32) {
+        for x in &mut self.moods { x.t = f(x.t); }
+        for x in &mut self.gaze { x.t = f(x.t); }
+        for x in &mut self.say { x.t = f(x.t); }
+    }
+
     /// Keys may start at any time; the clip starts at zero.
     pub fn shift(&mut self, by: f32) {
         for x in &mut self.moods { x.t += by; }

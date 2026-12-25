@@ -16,7 +16,9 @@ pub struct Second { hand: usize, at: Vec3, axis: Vec3, thing: usize, down: Vec3 
 
 /// What the motion has to do. Everything it leaves open stays as the source moves.
 #[derive(Default)]
-pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, pub looks: Vec<(usize, Vec3, f32)>, pub stands: Vec<Stand>, pub second: Option<Second> }
+pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, pub looks: Vec<(usize, Vec3, f32)>, pub stands: Vec<Stand>, pub second: Option<Second>,
+    /// The frames are separate poses, not a motion.
+    pub apart: bool }
 
 impl Plan {
     /// A foot that a key speaks about stands where the key says, every other one where the source puts it.
@@ -364,7 +366,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let rest = World::of(m, &m.rest());
     let height: Vec<(f32, f32)> = b.soles.iter().map(|s| (s.ball_at(&rest).y, s.heel_at(&rest).y)).collect();
     // A correction spreads over about a third of a second.
-    let long = (0.17 * c.fps).powi(4) as f64;
+    let long = if plan.apart { 0.0 } else { (0.17 * c.fps).powi(4) as f64 };
     let root_stay = (0.8f32 / unit).powi(2) as f64;
     let head = r.get("head").map(|h| (h, rest.rot(h).inverse() * r.forward));
     let (mut sides, mut weight, mut notes) = (Sides::new(), Vec::new(), Vec::new());
@@ -373,8 +375,8 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         let fine = (n - 1) * FINE + 1;
         let worlds: Vec<World> = (0..fine).into_par_iter().map(|i| { let (f, k) = (i / FINE, i % FINE); if k == 0 { World::of(m, &c.frames[f]) } else { World::of(m, &between(&c.frames[f], &c.frames[f + 1], k as f32 / FINE as f32)) } }).collect();
         let placed: Vec<Placed> = worlds.par_iter().map(|w| fields.place(w)).collect();
-        sides = choose_sides(&b, &worlds, &placed, c.fps * FINE as f32, &sides);
-        if round % 3 == 0 && round < ROUNDS - 3 {
+        if !plan.apart { sides = choose_sides(&b, &worlds, &placed, c.fps * FINE as f32, &sides); }
+        if round % 3 == 0 && round < ROUNDS - 3 && !plan.apart {
             // Where the weight has to be: on a parabola in the air, over the feet on the ground.
             let (fly, n1) = air::flight(m, r, c);
             notes = n1;
@@ -391,7 +393,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         }
         // A foot on its way somewhere else is carried, not dragged.
         let carry: Vec<Vec<f32>> = b.soles.iter().enumerate().map(|(k, s)| (0..n).map(|f| {
-            if plan.stands.iter().any(|x| x.foot == k && f + 1 >= x.from && f <= x.to + 1) { return 0.0; }
+            if plan.apart || plan.stands.iter().any(|x| x.foot == k && f + 1 >= x.from && f <= x.to + 1) { return 0.0; }
             let (p, q) = (s.ball_at(&worlds[f.saturating_sub(1) * FINE]), s.ball_at(&worlds[(f + 1).min(n - 1) * FINE]));
             let speed = Vec3::new(q.x - p.x, 0.0, q.z - p.z).length() * c.fps * 0.5 / r.hip_height;
             r.hip_height * 0.05 * ((speed - 0.1) / 0.5).clamp(0.0, 1.0)
@@ -400,7 +402,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
             let mut sum = Sum::new(size);
             for k in 0..FINE {
                 let i = f * FINE + k;
-                if i >= fine { break; }
+                if i >= fine || k > 0 && plan.apart { break; }
                 let u = k as f32 / FINE as f32;
                 let w = &worlds[i];
                 let st = Stance::of(m, &b, w);
@@ -546,8 +548,11 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         if big < 0.004 && round > 6 { break; }
     }
     for p in &plan.points {
+        let when = if plan.apart { format!("in pose {}", p.frame) } else { format!("at {:.2} s", p.frame as f32 / c.fps) };
         let far = World::of(m, &c.frames[p.frame]).m[p.bone].transform_point3(p.at).distance(p.to);
-        if far > 0.025 * unit && !p.name.is_empty() { notes.push(format!("{} at {:.2} s stays {:.0} cm away from where it was asked: out of reach, or the body is in the way", p.name, p.frame as f32 / c.fps, far * 100.0)); }
+        // An elbow or a knee is a hint about the side, a hand or a foot is a promise.
+        let most = if p.name.starts_with("elbow") || p.name.starts_with("knee") { 0.12 } else { 0.03 };
+        if far > most * unit && !p.name.is_empty() { notes.push(format!("{} {when} stays {:.0} cm away from where it was asked: out of reach, or the body is in the way", p.name, far * 100.0)); }
     }
     notes
 }
@@ -608,6 +613,7 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
     }
     // The eyes go from one thing to the next; between two looks they are on the way.
     let looks: Vec<(usize, Vec3)> = keys.iter().zip(marks).filter_map(|(k, f)| Some((*f, place(k.look?)))).collect();
+    if let ([x, ..], true) = (looks.as_slice(), keys.len() == 1) { p.looks.push((x.0, x.1, 2.5)); }
     for x in looks.windows(2) { for f in x[0].0..x[1].0 {
         let u = (f - x[0].0) as f32 / (x[1].0 - x[0].0) as f32;
         let near = (u.min(1.0 - u) * 4.0).min(1.0);
