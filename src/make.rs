@@ -39,6 +39,9 @@ pub struct Made { pub clip: Clip, pub chains: usize, pub found: Vec<check::Probl
     /// Where the keys are in the clip, in its seconds.
     pub keys: Vec<f32> }
 
+/// What a gesture nobody asked for costs when the takes are compared: as much as a clear mistake.
+const ODD: f32 = 12.0;
+
 pub struct Wish { pub fill: fill::Options, pub snap: f32 }
 
 pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body: &Body, fields: &Fields, trace: &Trace) -> Res<Made> {
@@ -63,7 +66,9 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         trace.step("plan", m, r, Some(&clip));
         let mut notes = whole::solve(m, r, &mut clip, body, fields, &plan);
         trace.step("whole", m, r, Some(&clip));
-        notes.extend(whole::unasked(m, r, keys, &marks, &clip));
+        let odd = whole::unasked(m, r, keys, &marks, &clip);
+        let strange = odd.len() as f32 * ODD;
+        notes.extend(odd);
         let mut when: Vec<f32> = marks.iter().map(|k| *k as f32 / clip.fps).collect();
         if w.snap > 0.0 {
             let at = rhythm::snap(m, r, &mut clip, w.snap);
@@ -75,7 +80,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         trace.step("face, cloth", m, r, Some(&clip));
         let found = check::run(m, r, &clip, body);
         trace.step("check", m, r, None);
-        let score = found.iter().map(|p| p.weight()).sum();
+        let score = strange + found.iter().map(|p| p.weight()).sum::<f32>();
         Ok(Made { clip, chains, found, notes, score, take: 0, takes: Vec::new(), source: String::new(), keys: when })
     };
     // Measured one after another, so that the times mean something.

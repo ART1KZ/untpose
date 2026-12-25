@@ -79,6 +79,9 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>,
             let job = json!({"frames": n, "roles": solve::roles(), "seed": o.seed, "takes": takes, "steps": o.steps, "follow": o.follow, "brain": 3, "keys":
                 poses.iter().zip(&at).map(|(p, f)| json!({"frame": f, "root": p.root.to_array(), "rotations": p.world.iter().map(|q| q.to_array()).collect::<Vec<_>>(),
                     "points": p.points, "turns": p.turns, "heading": p.heading, "whole": whole})).collect::<Vec<_>>()});
+            // Another brain has other ideas.
+            let mut job = job;
+            if let Brain::At(b) = &o.brain { job["at"] = json!(b); }
             // Whoever was asked before need not even be awake.
             let (a, old) = remembered(&job.to_string(), || match &o.brain {
                 Brain::At(b) => post(b, &job),

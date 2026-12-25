@@ -659,12 +659,27 @@ impl Second {
 
 /// What the motion does at a key although nobody asked for it, when it is large enough to look like a mistake.
 pub fn unasked(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], c: &Clip) -> Vec<String> {
-    let (Some(chest), rest) = (r.get("chest"), World::of(m, &m.rest())) else { return Vec::new() };
-    let up = rest.rot(chest).inverse() * Vec3::Y;
-    keys.iter().zip(marks).filter(|(k, _)| k.chest_lean.is_none() && k.hips_lean.is_none() && k.chest_side.is_none() && k.hips.is_none_or(|h| h[1] > 0.85)).filter_map(|(k, f)| {
-        let lean = (World::of(m, c.frames.get(*f)?).rot(chest) * up).angle_between(Vec3::Y).to_degrees();
-        (lean > 38.0).then(|| format!("at {:.2} s the trunk leans {lean:.0} degrees although no key asks for it: say chest_lean, or bring the hands closer", k.t))
-    }).collect()
+    let rest = World::of(m, &m.rest());
+    let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
+    let mut out = Vec::new();
+    if let Some(chest) = r.get("chest") {
+        let up = rest.rot(chest).inverse() * Vec3::Y;
+        out.extend(keys.iter().zip(marks).filter(|(k, _)| k.chest_lean.is_none() && k.hips_lean.is_none() && k.chest_side.is_none() && k.hips.is_none_or(|h| h[1] > 0.85)).filter_map(|(k, f)| {
+            let lean = (w.get(*f)?.rot(chest) * up).angle_between(Vec3::Y).to_degrees();
+            (lean > 38.0).then(|| format!("at {:.2} s the trunk leans {lean:.0} degrees although no key asks for it: say chest_lean, or bring the hands closer", k.t))
+        }));
+    }
+    // Arms swing by themselves, but a hand that stays up says something, and nobody wanted to say it.
+    for (side, name) in [("l", "left"), ("r", "right")] {
+        let (Some(hand), Some(arm)) = (r.get(&format!("hand.{side}")), r.get(&format!("arm.{side}"))) else { continue };
+        let spoken: Vec<usize> = keys.iter().zip(marks).filter(|(k, _)| if side == "l" { k.hand_l.is_some() } else { k.hand_r.is_some() }).map(|x| *x.1).collect();
+        let up: Vec<bool> = w.iter().map(|w| w.at(hand).y > w.at(arm).y).collect();
+        for (a, z) in feet::runs(&up, 2) {
+            let long = (z - a) as f32 / c.fps;
+            if long > 0.4 && !spoken.iter().any(|f| (a..=z).contains(f)) { out.push(format!("from {:.2} to {:.2} s the {name} hand is up although no key asks for it: say hand.{side} there", keys[0].t + a as f32 / c.fps, keys[0].t + z as f32 / c.fps)); }
+        }
+    }
+    out
 }
 
 /// A long recording is solved in pieces that overlap, so that its length costs time but no memory.
