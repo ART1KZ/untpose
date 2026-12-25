@@ -196,7 +196,7 @@ impl Strands<'_> {
     fn drape(&self, at: &[&Moment], swung: &mut [Vec<Vec<Quat>>], looped: bool) {
         let (free, n) = (swung.to_vec(), swung.len());
         let slot: Vec<Option<usize>> = (0..self.ch.len()).map(|c| self.g.iter().position(|x| *x == c)).collect();
-        const ROUNDS: usize = 12;
+        const ROUNDS: usize = 20;
         for round in 0..ROUNDS {
             // Every bone from the root to the tip, each around its own beginning; the next one keeps hanging as it hung.
             swung.par_iter_mut().zip(at).for_each(|(face, mo)| {
@@ -224,7 +224,7 @@ impl Strands<'_> {
                 }
             });
             if round + 1 == ROUNDS || n < 3 { break; }
-            for _ in 0..if round < ROUNDS - 4 { 2 } else { 1 } {
+            for _ in 0..if round < 8 { 2 } else { 1 } {
                 let gone: Vec<Vec<Vec<Vec3>>> = (0..n).into_par_iter().map(|f| self.g.iter().enumerate().map(|(a, i)| {
                     let q = at[f].root[*i].1;
                     swung[f][a].iter().zip(&free[f][a]).map(|(x, y)| { let d = (q.inverse() * *x * y.inverse() * q).normalize(); if d.w < 0.0 { -d } else { d }.to_scaled_axis() }).collect()
