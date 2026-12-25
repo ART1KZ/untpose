@@ -31,6 +31,7 @@ const HELP: &str = "livebone <command>
   mcp   <folder>                                    serve these commands to an agent over stdio, inside one folder
   demo  <dog|spider> <out.glb>                      a simple rigged creature to try things on
   apply <model.glb> <motion.json> <out.glb>         put a motion on this model
+  fix   <model.glb> <out.glb> [--hands fist]        clean an existing clip: feet, elbows, snaps, hair and cloth
   check <model.glb> [--json]                        sliding, jumps, body and cloth passing through
   sheet <model.glb> <out.jpg> [--count 16]          frames of a clip side by side
   film  <model.glb> <out.gif>                       the clip as a moving picture
@@ -219,6 +220,23 @@ fn run() -> Res<()> {
             for n in face::act(&m, &r, &mut clip, &f)? { println!("  {n}"); }
             export::save(Path::new(file), Path::new(out), &m, &[clip])?;
             println!("{out}: {} ms", t.elapsed().as_millis());
+        }
+        "fix" => {
+            let out = rest.first().ok_or("fix needs <out.glb>")?;
+            let c = pick(&m, opt("--clip"))?;
+            let before = check::run(&m, &r, c).len();
+            let mut clip = model::Clip { name: c.name.clone(), fps: c.fps, frames: c.frames.clone() };
+            arms::unsnap(&m, &r, &mut clip);
+            if let Some(shape) = opt("--hands") {
+                let k = solve::Key { grip_l: Some(shape.clone()), grip_r: Some(shape.clone()), ..Default::default() };
+                hands(&m, &r, &mut clip, &[k.clone(), solve::Key { t: 1e6, ..k }])?;
+            }
+            feet::plant(&m, &r, &mut clip, &[], &[]);
+            arms::clear(&m, &r, &mut clip, &cloth::body(&m, &r), &[]);
+            cloth::follow(&m, &r, &mut clip);
+            export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
+            println!("{out}: {before} problems before, {} after, {} ms", check::run(&m, &r, &clip).len(), t.elapsed().as_millis());
+            report(&m, &r, &clip);
         }
         "check" => {
             for c in m.clips.iter().filter(|c| opt("--clip").is_none_or(|n| *n == c.name)) {

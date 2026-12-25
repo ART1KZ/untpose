@@ -12,6 +12,7 @@ Character animation for AI agents. An agent gives a few key poses in plain numbe
 | `pose` | the key poses alone, solved for the whole body from a few hints |
 | `walk` | walk, trot or gallop for a rig with any number of legs |
 | `face` | moods, gaze, blinking and lips that follow a text |
+| `fix` | cleans a clip you already have, such as a recording: feet, elbows, snaps, hair and cloth |
 | `check` | sliding feet, jumping joints, arms through the body, skin through cloth |
 | `sheet`, `film`, `look` | frames side by side, a GIF, or four views; `--at hand.r` looks closely |
 | `rig` | what the program thinks every bone is for |
