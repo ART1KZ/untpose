@@ -228,20 +228,22 @@ impl Placed<'_> {
         out
     }
 
+    /// Skips the parts one by one; the bits of a mask are compared only for grids that are near enough.
     fn pick(&self, x: Vec3, grids: impl Iterator<Item = usize>, balls: impl Iterator<Item = usize>, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> {
         // Which grid or ball, how much too deep, and the way out in the space of the grid.
         let mut best: Option<(Result<usize, usize>, f32, Vec3)> = None;
         for k in grids {
             let g = &self.of.grids[k];
-            if skip & bit(g.part) != 0 || self.mid[k].distance_squared(x) > g.rad * g.rad { continue; }
+            if self.mid[k].distance_squared(x) > g.rad * g.rad || skip & bit(g.part) != 0 { continue; }
             if let Some((d, n)) = g.at(self.to[k].transform_point3(x)) {
+                if d >= 0.0 { continue; }
                 let over = -d - free(g.part);
-                if d < 0.0 && over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Ok(k), over, n)); }
+                if over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Ok(k), over, n)); }
             }
         }
         for k in balls {
             let (c, (_, part, r)) = (self.balls[k], &self.of.balls[k]);
-            if skip & bit(*part) != 0 { continue; }
+            if c.distance_squared(x) > r * r * 1.0001 || skip & bit(*part) != 0 { continue; }
             let d = r - c.distance(x);
             let over = d - free(*part);
             if d > 0.0 && over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Err(k), over, x - c)); }
@@ -256,10 +258,32 @@ impl Placed<'_> {
 /// The few parts of a body around one place.
 pub struct Near<'a> { all: &'a Placed<'a>, grids: Vec<u32>, balls: Vec<u32> }
 
-impl Near<'_> {
+impl<'a> Near<'a> {
+    pub fn none(all: &'a Placed<'a>) -> Near<'a> { Near { all, grids: Vec::new(), balls: Vec::new() } }
+
     pub fn is_empty(&self) -> bool { self.grids.is_empty() && self.balls.is_empty() }
 
     pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> { self.all.pick(x, self.grids.iter().map(|k| *k as usize), self.balls.iter().map(|k| *k as usize), skip, free) }
+
+    /// What a point can meet on a straight way along `v`, and from where to where. Nothing else has to be asked on that way.
+    pub fn along(&self, x: Vec3, v: Vec3, out: &mut Way) {
+        out.0.clear();
+        let a = v.length_squared().max(1e-12);
+        let mut add = |k: Result<usize, usize>, c: Vec3, r: f32| {
+            let m = x - c;
+            let (b, c) = (m.dot(v), m.length_squared() - r * r * 1.001);
+            let d = b * b - a * c;
+            if d >= 0.0 { let d = d.sqrt(); out.0.push((k, (-b - d) / a - 1e-3 * r, (-b + d) / a + 1e-3 * r)); }
+        };
+        for k in &self.grids { let k = *k as usize; add(Ok(k), self.all.mid[k], self.all.of.grids[k].rad); }
+        for k in &self.balls { let k = *k as usize; add(Err(k), self.all.balls[k], self.all.of.balls[k].2); }
+    }
+
+    /// `worst` for the point that has gone `far` on a way found by `along`.
+    pub fn worst_on(&self, way: &Way, far: f32, x: Vec3, free: impl Fn(usize) -> f32) -> Option<Deep> {
+        let here = || way.0.iter().filter(move |w| w.1 <= far && far <= w.2);
+        self.all.pick(x, here().filter_map(|w| w.0.ok()), here().filter_map(|w| w.0.err()), 0, free)
+    }
 
     /// Is the point deeper in any of them than it may be, or, where that is less than nothing, closer to its skin? The first
     /// one is enough. How far away the skin is, is known for the first centimetre.
@@ -271,6 +295,12 @@ impl Near<'_> {
         }) || self.balls.iter().any(|k| { let (_, part, r) = self.all.of.balls[*k as usize]; let d = r - self.all.balls[*k as usize].distance(x); d > free(part) })
     }
 }
+
+/// Grids (`Ok`) and balls (`Err`) on a straight way, each with the stretch where it is met.
+#[derive(Default)]
+pub struct Way(Vec<(Result<usize, usize>, f32, f32)>);
+
+impl Way { pub fn is_empty(&self) -> bool { self.0.is_empty() } }
 
 /// The bit of a part in a mask. Bodies with more parts than bits exist only in theory; the last parts are then not felt.
 pub fn bit(part: usize) -> u128 { 1u128.checked_shl(part as u32).unwrap_or(0) }

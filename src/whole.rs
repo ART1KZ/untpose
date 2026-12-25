@@ -1,6 +1,6 @@
 //! One calculation for the whole motion. Keys, standing feet, the ground, flight, balance, a second hand on a handle
 //! and bodies that must not pass through themselves are weighed together over all frames, so no wish undoes another.
-use crate::{air, band::Band, balance, feet, field::{Fields, Near, Placed, bit}, hand::Hand, joint::{self, Range}, limb::World, model::{Clip, Model, Pose}, prop::Prop, rig::Rig, solve::Key, touch::{self, Body, Kind}};
+use crate::{air, band::Band, balance, feet, field::{Fields, Near, Placed, Way, bit}, hand::Hand, joint::{self, Range}, limb::World, model::{Clip, Model, Pose}, prop::Prop, rig::Rig, solve::Key, touch::{self, Body, Kind}};
 use glam::{Mat3, Quat, Vec3};
 use std::collections::HashMap;
 use rayon::prelude::*;
@@ -297,10 +297,10 @@ fn between(a: &Pose, b: &Pose, t: f32) -> Pose {
 type Sides = HashMap<(usize, usize), Vec<Option<Vec3>>>;
 
 /// Most of the body is nowhere near one part of a limb: only what is within `more` of it.
-fn close<'a>(b: &Body1, l: usize, part: usize, w: &World, p: &'a Placed, more: f32) -> Near<'a> {
+fn close<'a>(b: &Body1, l: usize, part: usize, w: &World, p: &'a Placed, more: f32, skip: u128) -> Near<'a> {
     let at: Vec<Vec3> = b.limbs[l].skin.iter().filter(|s| s.part == part).map(|s| w.m[s.bone].transform_point3(s.at)).collect();
     let mid = at.iter().sum::<Vec3>() / at.len().max(1) as f32;
-    p.near(mid, at.iter().map(|x| x.distance(mid)).fold(0.0, f32::max) + more, 0)
+    p.near(mid, at.iter().map(|x| x.distance(mid)).fold(0.0, f32::max) + more, skip)
 }
 
 struct Hit { over: f32, n: Vec3, x: Vec3, bone: usize, other: usize }
@@ -312,17 +312,22 @@ fn hits(b: &Body1, l: usize, w: &World, p: &Placed, sides: &Sides, moment: usize
     let mut by: Vec<(usize, Vec<Hit>)> = Vec::new();
     let mut add = |part: usize, h: Hit| match by.iter_mut().find(|y| y.0 == part) { Some(y) => y.1.push(h), None => by.push((part, vec![h])) };
     let chosen: Vec<(usize, usize, Vec3)> = sides.iter().filter_map(|(k, v)| Some((k.0, k.1, v[moment]?))).collect();
-    let near: HashMap<usize, Near> = b.limbs[l].skin.iter().map(|s| s.part).collect::<std::collections::BTreeSet<_>>().into_iter().map(|q| (q, close(b, l, q, w, p, 0.0))).collect();
+    let near: HashMap<usize, Near> = b.limbs[l].skin.iter().map(|s| s.part).collect::<std::collections::BTreeSet<_>>().into_iter().map(|q| (q, close(b, l, q, w, p, 0.0, 0))).collect();
+    // Of a part that has to be passed by a certain side only what lies on the way there is asked.
+    let there: Vec<Near> = chosen.iter().map(|c| if near.contains_key(&c.0) { close(b, l, c.0, w, p, reach, !bit(c.1)) } else { Near::none(p) }).collect();
+    let mut way = Way::default();
     for s in &b.limbs[l].skin {
         let (x, near) = (w.m[s.bone].transform_point3(s.at), &near[&s.part]);
         let mut mask = 0u128;
-        for (_, q, v) in chosen.iter().filter(|c| c.0 == s.part) {
+        for ((_, q, v), there) in chosen.iter().zip(&there).filter(|c| c.0.0 == s.part) {
             mask |= bit(*q);
             if s.skip & bit(*q) != 0 { continue; }
+            there.along(x, *v, &mut way);
+            if way.is_empty() { continue; }
             let limit = b.limits[s.limits][*q];
             // On the way to its side the point leaves the other part once: that is how far it has to go, whether it is
             // still inside or has already come out behind.
-            let inside = |far: f32| p.worst(x + *v * far, !bit(*q), |_| limit).map(|d| d.bone);
+            let inside = |far: f32| there.worst_on(&way, far, x + *v * far, |_| limit).map(|d| d.bone);
             let step = 0.004 * b.unit;
             let mut left = None;
             let mut far = 0.0;
@@ -374,7 +379,7 @@ fn choose_sides(b: &Body1, worlds: &[World], placed: &[Placed], fps: f32, old: &
     for (l, mine) in own.iter().enumerate() { for &p in mine {
         let seen: Vec<Vec<(usize, f32, Vec3)>> = (0..n).into_par_iter().map(|i| {
             let mut v: Vec<(usize, f32, Vec3)> = Vec::new();
-            let near = close(b, l, p, &worlds[i], &placed[i], 0.0);
+            let near = close(b, l, p, &worlds[i], &placed[i], 0.0, 0);
             for s in b.limbs[l].skin.iter().filter(|s| s.part == p) {
                 let limits = &b.limits[s.limits];
                 let Some(d) = near.worst(worlds[i].m[s.bone].transform_point3(s.at), s.skip, |part| limits[part]) else { continue };
@@ -396,7 +401,7 @@ fn choose_sides(b: &Body1, worlds: &[World], placed: &[Placed], fps: f32, old: &
                 let look: Vec<usize> = { let k = ((z - a) / 8).max(1); (a..=z).step_by(k).chain([z]).collect() };
                 let mut ways = vec![sum.normalize_or(Vec3::Y)];
                 for x in -1..=1 { for y in -1..=1 { for z in -1..=1 { let v = Vec3::new(x as f32, y as f32, z as f32); if v != Vec3::ZERO { ways.push(v.normalize()); } } } }
-                let round: HashMap<usize, Near> = look.iter().map(|i| (*i, close(b, l, p, &worlds[*i], &placed[*i], 0.21 * b.unit))).collect();
+                let round: HashMap<usize, Near> = look.iter().map(|i| (*i, close(b, l, p, &worlds[*i], &placed[*i], 0.21 * b.unit, 0))).collect();
                 let need = |i: usize, v: Vec3| -> f32 {
                     for s in [0.0, 0.01, 0.02, 0.03, 0.045, 0.06, 0.08, 0.1, 0.13, 0.17, 0.21] {
                         let s = s * b.unit;
