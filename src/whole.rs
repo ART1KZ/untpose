@@ -633,7 +633,12 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let mut now: Vec<Now> = (0..fine).map(|_| Now { w: World::default(), placed: fields.place_by(&|_| glam::Mat4::IDENTITY), felt: b.limbs.iter().map(|_| Felt::default()).collect() }).collect();
     // How far every joint was turned from the source a round ago, and the step that was taken then.
     let (mut before, mut last): (Option<Vec<Vec<Vec3>>>, Vec<f64>) = (None, Vec::new());
-    let mut pace = vec![1.0f64; n];
+    // Each arm goes at its own pace, and the rest of the body at another: a foot that rocks on the ground does not stop a hand on its way out of a thigh.
+    let arm = |j: usize| ["l", "r"].iter().position(|s| ["clavicle", "arm", "forearm", "hand"].iter().any(|x| r.get(&format!("{x}.{s}")) == Some(b.joints[j].node))).map_or(0, |k| k + 1);
+    let group: Vec<usize> = (0..size).map(|i| if i < 3 { 0 } else { arm((i - 3) / 3) }).collect();
+    // Who takes hold of a thing does it with the whole body, and the whole body keeps one pace then.
+    let together: Vec<bool> = (0..n).map(|f| plan.lays.iter().any(|l| l.2.thing.is_some() && f + 8 >= l.0 && f <= l.1 + 8)).collect();
+    let mut pace = vec![[1.0f64; 3]; n];
     for round in 0..ROUNDS {
         now.par_iter_mut().enumerate().for_each(|(i, x)| {
             let (f, k) = (i / FINE, i % FINE);
@@ -965,14 +970,13 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         // body and the other arm is pushed by both in turns. So whatever goes back on its own step takes smaller ones from then on, until it
         // rests in the middle; what goes its way takes longer ones again.
         if round > 6 && last.len() == n * size {
-            for (f, pace) in pace.iter_mut().enumerate() {
-                let (pq, pp, qq) = x[f * size..(f + 1) * size].iter().zip(&last[f * size..(f + 1) * size]).fold((0.0, 1e-18, 1e-18), |s, (p, q)| (s.0 + p * q, s.1 + p * p, s.2 + q * q));
+            for (f, pace) in pace.iter_mut().enumerate() { for (g, pace) in pace.iter_mut().enumerate() {
+                let (pq, pp, qq) = (0..size).filter(|i| together[f] || group[*i] == g).map(|i| (x[f * size + i], last[f * size + i])).fold((0.0, 1e-18, 1e-18), |s, (p, q)| (s.0 + p * q, s.1 + p * p, s.2 + q * q));
                 let same = pq / (pp * qq).sqrt();
                 *pace = if same < -0.1 { (*pace * CALM).max(if round < 24 { 0.25 } else { 0.06 }) } else if same > 0.3 { (*pace * 1.25).min(1.0) } else { *pace };
-            }
+            } }
         }
-        let calm: Vec<f64> = (0..n).map(|f| { let near = &pace[f.saturating_sub(2)..(f + 3).min(n)]; near.iter().sum::<f64>() / near.len() as f64 }).collect();
-        let share: Vec<f64> = share.iter().zip(&calm).map(|(s, c)| s * c).collect();
+        let calm: Vec<[f64; 3]> = (0..n).map(|f| { let near = &pace[f.saturating_sub(2)..(f + 3).min(n)]; [0, 1, 2].map(|g| near.iter().map(|p| p[g]).sum::<f64>() / near.len() as f64) }).collect();
         last.clear();
         last.extend_from_slice(x);
         let share: Vec<f64> = (0..n).map(|f| { let near = &share[f.saturating_sub(4)..(f + 5).min(n)]; near.iter().sum::<f64>() / near.len() as f64 }).collect();
@@ -980,21 +984,20 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         // How many frames are not at rest yet.
         let mut moving = 0usize;
         for (f, p) in c.frames.iter_mut().enumerate() {
-            let x: Vec<f64> = x[f * size..(f + 1) * size].iter().map(|v| v * share[f]).collect();
+            let x: Vec<f64> = x[f * size..(f + 1) * size].iter().zip(&group).map(|(v, g)| v * share[f] * calm[f][*g]).collect();
             let v = |i: usize| Vec3::new(x[i] as f32, x[i + 1] as f32, x[i + 2] as f32);
             let w = &now[f * FINE].w;
             let by = v(0).clamp_length_max(0.3 * unit);
-            let mut most = by.length() / unit;
+            // A small step only counts as rest if a small one was wanted.
+            let mut most = by.length() / unit / calm[f][0] as f32;
             p.local[b.hips].t = parent(w, b.hips).inverse().transform_point3(w.at(b.hips) + by);
             for (j, joint) in b.joints.iter().enumerate() {
                 let u = v(3 + j * 3).clamp_length_max(STEP as f32);
-                most = most.max(u.length());
+                most = most.max(u.length() / calm[f][group[3 + j * 3]] as f32);
                 p.local[joint.node].r = (Quat::from_scaled_axis(u) * p.local[joint.node].r).normalize();
             }
-            // A small step only counts as rest if a small one was wanted.
-            let wanted = most / calm[f] as f32;
-            big = big.max(wanted);
-            moving += usize::from(wanted > 0.004);
+            big = big.max(most);
+            moving += usize::from(most > 0.004);
         }
         for x in &carried { x.go(m, c, plan, unit, 0.5); }
         if let Some((bone, f)) = plan.why.filter(|x| x.1 < n) { notes_why.push(why(m, r, &b, fields, plan, &World::of(m, &c.frames[f]), &sides, (bone, f), round, &x[f * size..(f + 1) * size])); }
