@@ -284,7 +284,11 @@ fn run() -> Res<()> {
             let who = match a.text("brain").map(String::as_str) { Some("none") => fill::Brain::Nobody, Some(b) => fill::Brain::At(b.to_owned()), None => fill::Brain::Here };
             if a.text("style").is_some() && a.text("snap").is_some() { return Err("--snap is a part of a style: say one of them".into()); }
             let style = match a.text("style") { Some(w) => style::Style::read(w)?, None if a.text("snap").is_some() => style::Style::even(a.num("snap", 0.0)), None => script.style.unwrap_or_default() };
-            let wish = make::Wish { style, take: a.text("take").map(|_| a.num("take", 1.0) as usize), fill: fill::Options { seed: a.num("seed", 1.0) as u64, takes: a.num("takes", 3.0) as usize, steps: a.num("steps", 10.0) as u32, follow: a.num("follow", 1.0), brain: who } };
+            let why = match a.text("why") {
+                None => None,
+                Some(w) => { let (n, t) = w.split_once('@').ok_or("--why needs a part and a second, like hand.l@0.8")?; Some((part(&m, &r, n)?, t.parse::<f32>().map_err(|_| format!("--why: '{t}' is no second"))?)) }
+            };
+            let wish = make::Wish { style, why, take: a.text("take").map(|_| a.num("take", 1.0) as usize), fill: fill::Options { seed: a.num("seed", 1.0) as u64, takes: a.num("takes", 3.0) as usize, steps: a.num("steps", 10.0) as u32, follow: a.num("follow", 1.0), brain: who } };
             trace.step("load", &m, &r, None);
             let body = touch::Body::of(&m, &r);
             let fields = field::Fields::of(&m, &r, &body);

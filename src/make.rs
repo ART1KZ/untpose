@@ -63,7 +63,9 @@ const ODD: f32 = 12.0;
 
 pub struct Wish { pub fill: fill::Options, pub style: Style,
     /// This take and no other, counted from 1.
-    pub take: Option<usize> }
+    pub take: Option<usize>,
+    /// A bone and a second to tell about, round by round.
+    pub why: Option<(usize, f32)> }
 
 pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body: &Body, fields: &Fields, trace: &Trace) -> Res<Made> {
     let keys = &s.keys;
@@ -102,6 +104,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         if let (Some(p), Some(node)) = (&s.thing, held) { plan.second = whole::Second::of(m, r, p, node); }
         for a in plan.axes.iter_mut().filter(|a| Some(a.bone) == r.get("chest")) { if let Some(q) = chest.get(a.frame) { a.to = *q * a.to; } }
         plan.lays = whole::lays(m, r, body, keys, &marks);
+        plan.why = w.why.map(|(bone, t)| (bone, ((t * clip.fps).round() as usize).min(clip.frames.len() - 1)));
         plan.within_reach(m, r, &clip, body, fields);
         plan.stand(feet::stands(m, r, &clip, &contacts, &told), r.floor, r.height / 1.65);
         trace.step("plan", m, r, Some(&clip));

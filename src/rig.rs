@@ -72,6 +72,14 @@ fn things(m: &Model, roles: &BTreeMap<String, usize>, world: &[glam::Mat4], floo
 }
 
 impl Rig {
+    /// A direction in words, as the body itself would say it.
+    pub fn toward(&self, v: Vec3) -> String {
+        let left = Vec3::Y.cross(self.forward);
+        let mut w = [(v.dot(left), "left", "right"), (v.y, "up", "down"), (v.dot(self.forward), "forward", "back")];
+        w.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+        w.iter().filter(|x| x.0.abs() > v.length() * 0.4).map(|x| if x.0 > 0.0 { x.1 } else { x.2 }).collect::<Vec<_>>().join(" and ")
+    }
+
     pub fn get(&self, role: &str) -> Option<usize> { self.roles.get(role).copied() }
 
     /// Enough to look at a model that has no skeleton.

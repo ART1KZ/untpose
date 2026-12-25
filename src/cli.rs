@@ -40,6 +40,7 @@ pub const COMMANDS: &[Command] = &[
         SNAP,
         opt("style", Text("name|file.json"), "how it feels: anime, heavy, gentle or your own numbers; see the guide"),
         opt("brain", Text("none|host:port"), "plain curves, or another motion brain that listens there; by default the one of this program"),
+        opt("why", Text("hand.l@0.8"), "why this hand or foot is not where it should be at that second: every round of the calculation in words"),
         opt("steps", Number(1.0, 100.0), "how long the brain thinks; 10 by default and at most, 4 for a quick draft"),
         opt("follow", Number(1.0, 3.0), "how hard the brain is pulled to the keys; 1 by default, more takes twice the time"),
         TRACE]] },

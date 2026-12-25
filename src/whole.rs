@@ -27,7 +27,9 @@ pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, pub looks: Vec<(u
     /// Seconds of the clip before the part somebody will see, and how long that part is; notes speak about it only.
     pub before: f32, pub shown: Option<f32>,
     /// Hands that this body cannot bring where the keys want them: name, frame, how far they stay away.
-    pub short: Vec<(String, usize, f32)> }
+    pub short: Vec<(String, usize, f32)>,
+    /// A hand or a foot and a frame somebody wants to know about: every round says where it is and what pushes it.
+    pub why: Option<(usize, usize)> }
 
 impl Plan {
     /// The numbers of the keys are those of an average person. Where the arm of this body is shorter, the hand goes as far
@@ -467,6 +469,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     // The toes of a foot that stands lie on the ground however high the heel is; a stiff foot would stand on its very tip.
     let toes: Vec<Option<(usize, Vec3)>> = b.soles.iter().map(|s| r.get(["toe.l", "toe.r"][s.side]).filter(|t| b.joints.iter().any(|j| j.node == *t)).map(|t| (t, rest.rot(t).inverse() * Vec3::Y))).collect();
     let (mut sides, mut weight, mut notes) = (Sides::new(), Vec::new(), Vec::new());
+    let mut notes_why: Vec<String> = Vec::new();
     for round in 0..ROUNDS {
         let fine = (n - 1) * FINE + 1;
         let worlds: Vec<World> = (0..fine).into_par_iter().map(|i| { let (f, k) = (i / FINE, i % FINE); if k == 0 { World::of(m, &c.frames[f]) } else { World::of(m, &between(&c.frames[f], &c.frames[f + 1], k as f32 / FINE as f32)) } }).collect();
@@ -711,8 +714,14 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 p.local[joint.node].r = (Quat::from_scaled_axis(u) * p.local[joint.node].r).normalize();
             }
         }
+        if let Some((bone, f)) = plan.why.filter(|x| x.1 < n) { notes_why.push(why(m, r, &b, fields, plan, &World::of(m, &c.frames[f]), &sides, (bone, f), round, &x[f * size..(f + 1) * size])); }
         if big < 0.004 && round > 6 { break; }
     }
+    // Rounds that change nothing are left out, but the last one is always told.
+    let place = |x: &str| x.split_once(": ").and_then(|x| x.1.split(',').next()).unwrap_or_default().to_owned();
+    let last = notes_why.len().saturating_sub(1);
+    let told: Vec<String> = (0..notes_why.len()).filter(|i| *i == 0 || *i == last || place(&notes_why[*i]) != place(&notes_why[i - 1])).map(|i| notes_why[i].clone()).collect();
+    notes.extend(told);
     if let Some(far) = plan.short.iter().max_by(|a, b| a.2.total_cmp(&b.2)) {
         let mut when: Vec<String> = plan.short.iter().map(|x| if plan.apart { format!("pose {}", x.1) } else { format!("{:.2} s", x.1 as f32 / c.fps) }).collect();
         when.dedup();
@@ -734,6 +743,26 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     }
     notes
 }
+/// One round of the calculation in words, for a hand or a foot that does not go where it should.
+fn why(m: &Model, r: &Rig, b: &Body1, fields: &Fields, plan: &Plan, w: &World, sides: &Sides, (bone, f): (usize, usize), round: usize, step: &[f64]) -> String {
+    let cm = 100.0 / r.metre;
+    let place = plan.lays.iter().find(|l| l.2.hand == bone && f >= l.0 && f <= l.1).map(|l| (w.m[bone].transform_point3(l.2.at), l.2.goal(w)))
+        .or_else(|| plan.points.iter().find(|p| p.bone == bone && p.frame == f).map(|p| (w.m[bone].transform_point3(p.at), p.to)));
+    let place = place.map_or("no key and no touch holds it at this moment".to_owned(), |(at, to)| if at.distance(to) * cm < 1.0 { "in its place".into() } else { format!("{:.0} cm off, it has to go {}", at.distance(to) * cm, r.toward(to - at)) });
+    let mut turns: Vec<(f64, usize)> = b.joints.iter().enumerate().filter(|(_, j)| b.chain[bone].iter().any(|k| b.joints[*k].node == j.node)).map(|(i, j)| (step[3 + i * 3..6 + i * 3].iter().map(|x| x * x).sum::<f64>().sqrt().to_degrees(), j.node)).collect();
+    turns.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let turns: Vec<String> = turns.iter().take(3).filter(|x| x.0 > 1.0).map(|x| format!("{} {:.0}", m.nodes[x.1].name, x.0)).collect();
+    let limb = b.limbs.iter().position(|l| l.skin.iter().any(|s| s.bone == bone));
+    let mut push: Vec<(String, f32, Vec3)> = Vec::new();
+    for h in limb.map_or(Vec::new(), |l| hits(b, l, w, &fields.place(w), sides, f * FINE)) {
+        let name = format!("{} on {}", m.nodes[h.other].name, m.nodes[h.bone].name);
+        match push.iter_mut().find(|x| x.0 == name) { Some(x) => if h.over > x.1 { (x.1, x.2) = (h.over, h.n); }, None => push.push((name, h.over, h.n)) }
+    }
+    push.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let push: Vec<String> = push.iter().take(3).filter(|x| x.1 * cm > 0.3).map(|x| format!("{} {:.1} cm {}", x.0, x.1 * cm, r.toward(x.2))).collect();
+    format!("why {}, round {round}: {place}; turned in degrees: {}; pushed by: {}", m.nodes[bone].name, if turns.is_empty() { "nothing".into() } else { turns.join(", ") }, if push.is_empty() { "nothing".into() } else { push.join(", ") })
+}
+
 const ROUNDS: usize = 16;
 /// The most a joint turns in one round, in radians.
 const STEP: f64 = 0.6;

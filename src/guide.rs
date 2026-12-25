@@ -71,6 +71,7 @@ NEXT          --seed 2 another idea   --takes 6 more to choose from   --take 2 t
 
 LOOK CLOSER
   livebone check out.glb --show bad.png                 every flaw a viewer would see, close up from two sides
+  livebone move ... --why hand.l@0.8                    a hand or a foot is not where you asked: what turns it and what pushes it away, round by round
   livebone sheet out.glb s.jpg --at hand.r --span 0.15 --from 0.5 --to 0.9
   livebone sheet out.glb burst.jpg --from 0.5 --to 1.0 --count 15      almost every frame of a burst: what happens between two pictures
   livebone film out.glb out.gif --yaw 60
