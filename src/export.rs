@@ -15,7 +15,9 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
             if let Some(n) = doc["nodes"][i].as_object_mut() { n.remove("mesh"); }
         }
     }
-    for i in known..m.nodes.len() { add_node(&mut doc, &mut bin, m, i); }
+    // What stands in the room is no part of the character: only the clip remembers it.
+    let all = m.nodes.len() - m.room.len();
+    for i in known..all { add_node(&mut doc, &mut bin, m, i); }
     let rest = m.as_in_file(&m.rest());
     let mut anims = Vec::new();
     for clip in clips {
@@ -31,7 +33,7 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
             ch.push(json!({"sampler": sa.len(), "target": {"node": node, "path": path}}));
             sa.push(json!({"input": time, "output": out, "interpolation": "LINEAR"}));
         };
-        for i in 0..m.nodes.len() {
+        for i in 0..all {
             let r0 = rest.local[i];
             if clip.frames.iter().any(|p| p.local[i].r.dot(r0.r).abs() < 0.999_999) {
                 let mut prev = r0.r;
@@ -52,7 +54,9 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
             }
         }
         for v in doc["bufferViews"].as_array_mut().expect("array").iter_mut().skip(first) { v["name"] = json!(format!("livebone:{}", clip.name)); }
-        if !ch.is_empty() { anims.push(json!({"name": clip.name, "channels": ch, "samplers": sa, "extras": {"livebone": clip.origin.by, "bothHands": clip.origin.both_hands}})); }
+        let mut extras = json!({"livebone": clip.origin.by, "bothHands": clip.origin.both_hands});
+        if !clip.origin.room.is_empty() { extras["room"] = json!(clip.origin.room); }
+        if !ch.is_empty() { anims.push(json!({"name": clip.name, "channels": ch, "samplers": sa, "extras": extras})); }
     }
     // Clips with the same name are replaced, all others stay.
     if !doc["animations"].is_array() { doc["animations"] = json!([]); }

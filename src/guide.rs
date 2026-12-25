@@ -43,6 +43,11 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "style": "anime"}
                          by itself: its fingers close until they lie on the skin, around a neck for example. Single fingers after
                          it bend more or less, -1 to 1: "claw index+0.6 ring-0.3" plucks a string, "relaxed thumb+0.8" types
   blade                  direction of the held thing
+ROOM   "room": [{"name":"Bench", "size":[1.2,0.45,0.4], "at":[0,-0.25], "yaw":0, "up":0}]   what stands around the body, as boxes: wide, high, deep; "at" is
+       the middle on the floor (left, forward), "up" how high its underside is. In metres like the keys. Nothing goes through them.
+       Sit: hips over the bench, at about the height of a pelvis on it: it lands on the seat by itself. Nobody can sit on nothing.
+       Step on it: "foot.l": {"at":[..],"up":0.2} with the height of the top. Touch: "touch.r": "Wall:0.5:front" is the side the body is on,
+       "over" its top, "back" the far side; grip.r "grip:3" closes around an edge or a rail. look can be "Bench" too.
 RECORDING "recording": {"file":"guitar.bvh", "from":2.0, "to":6.0, "clip":"name", "mirror":false}   a person who was recorded moves the body: BVH, GLB or
        VRM in the folder of the keys. "head":false leaves the head to the keys (a violinist holds the violin with the chin). The keys then say only what is different, above all what the hands touch; even no keys at all are fine
 PROP   {"kind":"blade"|"stick", "length":70, "radius":1.6, "handle":26, "hand":"r", "second":13}   centimetres; second = other hand down the handle

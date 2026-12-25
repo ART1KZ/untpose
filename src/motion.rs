@@ -86,7 +86,10 @@ fn child(role: &str) -> Option<String> {
     Some(format!("{c}.{side}").trim_end_matches('.').to_owned())
 }
 
-pub fn apply(m: &Model, rig: &Rig, mo: &Motion, name: &str) -> Result<Clip, String> {
+pub fn apply(m: &Model, rig: &Rig, mo: &Motion, name: &str) -> Result<Clip, String> { apply_from(m, rig, mo, name, None) }
+
+/// `start` is the place in the motion that lies where the pelvis of the model stands; without it that is its first frame.
+pub fn apply_from(m: &Model, rig: &Rig, mo: &Motion, name: &str, start: Option<[f32; 2]>) -> Result<Clip, String> {
     let n = mo.roles.len();
     if mo.root.is_empty() || mo.root.len() != mo.rotations.len() || mo.rest.len() != n || mo.rotations.iter().any(|r| r.len() != n) || mo.hip_height <= 0.0 || mo.fps <= 0.0 {
         return Err("the motion file is incomplete: rest and every frame of rotations need one entry per role".into());
@@ -122,7 +125,7 @@ pub fn apply(m: &Model, rig: &Rig, mo: &Motion, name: &str) -> Result<Clip, Stri
     }
     let hips = rig.roles["hips"];
     let k = rig.hip_height / mo.hip_height;
-    let start = Vec3::new(mo.root[0][0], 0.0, mo.root[0][2]);
+    let start = start.map_or(Vec3::new(mo.root[0][0], 0.0, mo.root[0][2]), |s| Vec3::new(s[0], 0.0, s[1]));
     let floor = at(hips).y - rig.hip_height;
     let frames = mo.rotations.iter().zip(&mo.root).map(|(rot, root)| {
         let mut pose = rest.clone();

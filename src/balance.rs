@@ -17,6 +17,8 @@ pub fn outside(m: &Model, r: &Rig, c: &Clip) -> Vec<Vec2> {
     // Gravity in the units of this body.
     let g = 9.81 * r.hip_height / 0.93;
     (0..n).map(|f| {
+        // Who sits is carried by the seat.
+        if crate::room::seated(m, r, &w[f]).is_some() { return Vec2::ZERO; }
         let mut pts: Vec<Vec2> = Vec::new();
         for s in soles { if s.lowest(&w[f]) < r.hip_height * 0.04 { pts.push(flat(s.ball_at(&w[f]))); pts.push(flat(s.heel_at(&w[f]))); } }
         if pts.is_empty() { return Vec2::ZERO; }
@@ -53,6 +55,7 @@ pub fn effort(m: &Model, r: &Rig, c: &Clip) -> Vec<f32> {
     let near = (c.fps * 0.27) as usize;
     (0..n).map(|f| {
         if f < k || f + k >= n || fly[f.saturating_sub(near)..(f + near + 1).min(n)].contains(&true) { return 0.0; }
+        if crate::room::seated(m, r, &w[f]).is_some() { return 0.0; }
         let mut pts: Vec<Vec2> = Vec::new();
         for s in soles { if s.lowest(&w[f]) < r.hip_height * 0.05 { pts.push(flat(s.ball_at(&w[f]))); pts.push(flat(s.heel_at(&w[f]))); } }
         if pts.is_empty() { return 0.0; }
@@ -78,7 +81,7 @@ fn airborne(m: &Model, r: &Rig, c: &Clip) -> Vec<(f32, bool)> {
     (0..n).map(|f| {
         let q = f.clamp(k, n - 1 - k);
         let fall = -(com[q + k] - 2.0 * com[q] + com[q - k]) * (c.fps / k as f32).powi(2) / g;
-        (soles.iter().map(|s| s.lowest(&w[f])).fold(f32::MAX, f32::min), fall > 0.4)
+        (if crate::room::seated(m, r, &w[f]).is_some() { 0.0 } else { soles.iter().map(|s| s.lowest(&w[f])).fold(f32::MAX, f32::min) }, fall > 0.4)
     }).collect()
 }
 

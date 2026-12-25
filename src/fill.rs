@@ -24,7 +24,7 @@ pub fn ground(k: &mut Key) {
     for (s, f) in [(1.0, &mut k.foot_l), (-1.0, &mut k.foot_r)] {
         if f.is_none() {
             let p = Vec3::new(h[0], 0.0, h[2]) + q * Vec3::new(wide * s, 0.0, 0.02);
-            *f = Some(solve::Foot { at: [p.x, p.z], yaw: yaw + 12.0 * s, heel: if h[1] < 0.5 { 35.0 } else { 0.0 }, up: 0.0 });
+            *f = Some(solve::Foot { at: [p.x, p.z], yaw: yaw + 12.0 * s, heel: if h[1] < 0.5 { 35.0 } else { 0.0 }, up: 0.0, on: 0.0 });
         }
     }
 }
@@ -143,10 +143,10 @@ pub fn told(keys: &[Key], frames: usize) -> Vec<[bool; 2]> {
     let at = |k: &Key| ((k.t - keys[0].t) * FPS).round() as usize;
     for s in 0..2 {
         let foot = |k: &Key| if s == 0 { k.foot_l } else { k.foot_r };
-        for k in keys { if foot(k).is_some_and(|f| f.up < 0.02) { out[at(k).min(frames - 1)][s] = true; } }
+        for k in keys { if foot(k).is_some_and(|f| f.stands()) { out[at(k).min(frames - 1)][s] = true; } }
         for w in keys.windows(2) {
             let (Some(a), Some(b)) = (foot(&w[0]), foot(&w[1])) else { continue };
-            if a.up < 0.02 && b.up < 0.02 && (a.at[0] - b.at[0]).hypot(a.at[1] - b.at[1]) < 0.06 { for f in out.iter_mut().take(at(&w[1]) + 1).skip(at(&w[0])) { f[s] = true; } }
+            if a.stands() && b.stands() && (a.on - b.on).abs() < 0.02 && (a.at[0] - b.at[0]).hypot(a.at[1] - b.at[1]) < 0.06 { for f in out.iter_mut().take(at(&w[1]) + 1).skip(at(&w[0])) { f[s] = true; } }
         }
     }
     out

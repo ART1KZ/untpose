@@ -29,6 +29,7 @@ fn field(name: &str) -> Value {
         "prop" => json!({"type": "object", "description": "a thing in the hand: kind blade|stick, length, radius, handle, second (cm), hand l|r; or bone and hand for one the model holds"}),
         "face" => json!({"type": "object", "description": "moods [{t, mood, strength}], gaze [{t, to: [left, up] degrees}], say [{t, text}], anime 0..1"}),
         "breath" => json!({"type": "array", "items": {"type": "object"}, "description": "[{t, breath: calm|deep|fast|pant|gasp|hold|out|sigh|sob|laugh, strength}]"}),
+        "room" => json!({"type": "array", "items": {"type": "object"}, "description": "boxes around the body: [{name, size: [wide, high, deep], at: [x, z], up, yaw}]; feet stand on them, a pelvis over one sits on it, hands touch it by its name"}),
         "about" => json!({"type": "string", "description": "a note for people"}),
         "recording" => json!({"type": "object", "description": "a recorded person moves the body: file (BVH, GLB or VRM in the folder), clip, from, to, mirror, head"}),
         _ => json!({"type": ["string", "object"], "description": "anime, heavy, gentle or your own numbers, see the guide"}),
