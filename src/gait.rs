@@ -50,6 +50,15 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
     // Bigger animals step slower: the pendulum rule.
     let beat = 0.42 * (9.8 / long).sqrt() * match o.gait.as_str() { "walk" => 0.62, "trot" => 0.92, _ => 1.12 } * (0.75 + 0.25 * o.speed);
     let stride = long * match o.gait.as_str() { "walk" => if n == 2 { 1.05 } else { 0.95 }, "trot" => 1.35, _ => 2.6 } * o.speed;
+    // A foot stands still only as far as its leg can follow the body: legs that are spread wide make short steps, but more of them.
+    let reach = legs.iter().map(|l| {
+        let ends: Vec<Vec3> = l.bones.iter().map(|b| w.at(*b)).chain([l.home]).collect();
+        let full = ends.windows(2).map(|x| x[0].distance(x[1])).sum::<f32>() * 0.96;
+        let far = |d: f32| (l.home + fwd * d).distance(ends[0] - Vec3::Y * long * 0.03);
+        (0..40).map(|k| k as f32 * 0.05 * long).take_while(|d| far(*d) <= full && far(-*d) <= full).last().unwrap_or(0.0) * 2.0
+    }).fold(f32::MAX, f32::min).max(0.12 * long);
+    let (wish, stride) = (stride, stride.min(reach / stand));
+    let beat = beat * (wish / stride).clamp(1.0, 1.6);
     let fps = 30.0;
     let frames = crate::memory::frames(o.time, fps, m.nodes.len())?;
     if !(0.05..=5.0).contains(&o.speed) { return Err(format!("speed {} is outside 0.05..5", o.speed)); }
