@@ -214,9 +214,11 @@ fn run() -> Res<()> {
                 if !s.misses.is_empty() { say!("  t={}: cannot reach {}", k.t, s.misses.iter().map(|(r, e)| format!("{r} by {:.0} cm", e * 100.0)).collect::<Vec<_>>().join(", ")); }
             }
             let o = fill::Options { seed: num("--seed", 1.0) as u64, takes: (num("--takes", 3.0) as usize).clamp(1, 12), steps: num("--steps", 12.0) as u32, follow: num("--follow", 1.0), brain: opt("--brain").cloned() };
+            trace.step("load, keys", &m, &r, None);
             let body = touch::Body::of(&m, &r);
+            trace.step("body", &m, &r, None);
             let fields = field::Fields::of(&m, &r, &body);
-            trace.step("prepare", &m, &r, None);
+            trace.step("fields", &m, &r, None);
             let (takes, note) = fill::fill(&keys, &poses, &o)?;
             trace.step("brain", &m, &r, None);
             // Several takes of one idea: the one with the fewest and smallest problems wins.

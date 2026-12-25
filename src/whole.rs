@@ -106,7 +106,9 @@ impl Body1 {
             // The thing in a hand belongs to the limb that holds it.
             let held = b.parts.iter().position(|p| p.kind == Kind::Prop && { let mut k = Some(p.bones[0]); while let Some(i) = k { if c.contains(&i) { break; } k = m.nodes[i].parent; } k.is_some() });
             // Legs live inside a skirt; only arms go around what hangs there.
-            let mine: u128 = own.iter().fold(if ci < arms { 0 } else { fields.shells }, |x, p| x | 1 << p);
+            // A sleeve is part of the arm that wears it.
+            let worn = fields.holders.iter().filter(|h| c.contains(&h.1)).fold(0u128, |x, h| x | 1 << h.0);
+            let mine: u128 = own.iter().fold(if ci < arms { worn } else { fields.shells }, |x, p| x | 1 << p);
             let (root, bend) = (w.at(c[0]), w.at(c[1]));
             let mut skin = Vec::new();
             for (k, p) in own.iter().copied().chain(held).enumerate() {

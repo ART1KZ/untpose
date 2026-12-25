@@ -6,7 +6,9 @@ use rayon::prelude::*;
 pub struct Capsule { pub a: usize, pub b: usize, pub ra: f32, pub rb: f32 }
 
 struct Chain { bones: Vec<usize>, parent: usize, ring: bool, inside: u128, next: Option<usize>, rest: Vec<Vec3>,
-    /// The axis a strip of a skirt opens around, in the space of the bone it hangs from.
+    /// The bone whose turn the chain follows. For a strip of a skirt that is the pelvis, even if the file ties it to a thigh.
+    hold: usize,
+    /// The axis a strip of a skirt opens around, in the space of its parent at rest.
     hinge: Vec3 }
 
 /// Body capsules measured on the skin itself.
@@ -53,18 +55,25 @@ fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
         let mut rest: Vec<Vec3> = bones.iter().map(|b| w.at(*b)).collect();
         let n = rest.len();
         rest.push(rest[n - 1] + (rest[n - 1] - rest[n - 2]) * 1.2);
-        out.push(Chain { bones, parent: p, ring: false, inside: 0, next: None, rest, hinge: Vec3::X });
+        out.push(Chain { bones, parent: p, ring: false, inside: 0, next: None, rest, hold: p, hinge: Vec3::X });
     }
     // Chains that hang around one bone at the same height form a skirt.
     for i in 0..out.len() {
-        let group: Vec<usize> = (0..out.len()).filter(|k| out[*k].parent == out[i].parent && out[*k].bones.len() == out[i].bones.len() && (out[*k].rest[0].y - out[i].rest[0].y).abs() < r.height * 0.03 && Some(out[i].parent) != r.get("head")).collect();
-        if group.len() < 5 { continue; }
+        // Files tie the strips of one skirt to the pelvis or to the nearer thigh; around the waist they are one thing.
+        let waist = |k: usize| { let p = out[k].parent; if ["thigh.l", "thigh.r"].iter().any(|t| r.get(t) == Some(p)) { r.roles["hips"] } else { p } };
+        let me = &out[i];
+        let hold = waist(i);
+        if Some(hold) == r.get("head") { continue; }
+        let hangs = |h: &Chain| (h.rest[0] - h.rest[h.rest.len() - 1]).normalize_or_zero().y > 0.5;
+        let group: Vec<usize> = (0..out.len()).filter(|k| { let o = &out[*k]; waist(*k) == hold && o.bones.len().abs_diff(me.bones.len()) <= 1 && (o.rest[0].y - me.rest[0].y).abs() < r.height * 0.05 && (o.rest[o.rest.len() - 1].y - me.rest[me.rest.len() - 1].y).abs() < r.height * 0.09 && hangs(o) == hangs(me) }).collect();
+        if group.len() < 5 || !hangs(me) { continue; }
         let mid = group.iter().map(|k| out[*k].rest[0]).sum::<Vec3>() / group.len() as f32;
         let ang = |k: usize| { let d = out[k].rest[0] - mid; d.x.atan2(d.z) };
         let me = ang(i);
         let next = group.iter().filter(|k| **k != i).min_by(|x, y| (ang(**x) - me).rem_euclid(std::f32::consts::TAU).total_cmp(&(ang(**y) - me).rem_euclid(std::f32::consts::TAU))).copied();
         let (a, z) = (out[i].rest[0], out[i].rest[out[i].rest.len() - 1]);
         let away = Vec3::new(a.x - mid.x, 0.0, a.z - mid.z).normalize_or(Vec3::Z);
+        out[i].hold = hold;
         out[i].hinge = w.rot(out[i].parent).inverse() * (z - a).cross(away).normalize_or(Vec3::X);
         // Legs and the pelvis are inside the ring: below its top and closer to its middle than its hem.
         let wide = group.iter().map(|k| { let d = out[*k].rest[out[*k].rest.len() - 1] - mid; d.x.hypot(d.z) }).fold(0.0, f32::max);
@@ -76,7 +85,7 @@ fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
 }
 
 /// One step of the simulation: the body as it stands then.
-struct Moment<'a> { placed: Placed<'a>, bars: Vec<Bar>, root: Vec<(Vec3, Quat)>, others: Vec<Mat4> }
+struct Moment<'a> { placed: Placed<'a>, bars: Vec<Bar>, root: Vec<(Vec3, Quat)>, real: Vec<Quat>, others: Vec<Mat4> }
 
 /// A point of real hair or cloth: the chain bones that carry it, seen from each, and the body bones that hold it back.
 struct Skin { chain: Vec<(usize, usize, f32, Vec3)>, other: Vec<(usize, f32, Vec3)>, skip: u128, near: Vec<(usize, f32)> }
@@ -286,7 +295,14 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
             Mat4::from_scale_rotation_translation(sc, q0.slerp(q1, t), p0.lerp(p1, t))
         };
         let of = |i: usize| { let x = mat(i); (x.w_axis.truncate(), x.to_scale_rotation_translation().1) };
-        Moment { placed: fields.place_by(&mat), bars: caps.iter().map(|k| { let (p, turn) = of(k.a); Bar { p, q: of(k.b).0, ra: k.ra, rb: k.rb, turn } }).collect(), root: ch.iter().map(|h| of(h.parent)).collect(), others: others.iter().map(|i| mat(*i)).collect() }
+        Moment { placed: fields.place_by(&mat), bars: caps.iter().map(|k| { let (p, turn) = of(k.a); Bar { p, q: of(k.b).0, ra: k.ra, rb: k.rb, turn } }).collect(), real: ch.iter().map(|h| of(h.parent).1).collect(), root: ch.iter().map(|h| {
+            let (p, q) = of(h.parent);
+            if h.hold == h.parent { return (p, q); }
+            // It stays tied where the file ties it, but hangs from the bone it really hangs from.
+            let tied = p + q * local[h.bones[0]].0;
+            let q = of(h.hold).1 * rest_w.rot(h.hold).inverse() * rest_w.rot(h.parent);
+            (tied - q * local[h.bones[0]].0, q)
+        }).collect(), others: others.iter().map(|i| mat(*i)).collect() }
     }).collect();
     // Chains that share cloth or stand next to each other are one thing, the rest move on their own.
     let mut of: Vec<usize> = (0..ch.len()).collect();
@@ -360,7 +376,8 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
                     let base = q * local[b].1;
                     let aim = base * tip(h, k);
                     let turned = Quat::from_rotation_arc(aim.normalize_or(Vec3::Y), (now[g][k] - p).normalize_or(Vec3::Y)) * base;
-                    pose.push((b, (q.inverse() * turned).normalize()));
+                    let up = if k == 0 { mo.real[*i] } else { q };
+                    pose.push((b, (up.inverse() * turned).normalize()));
                     q = turned;
                 }
             }

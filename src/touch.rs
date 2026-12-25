@@ -163,6 +163,7 @@ impl Body {
     }
 
     pub fn hits(&self, m: &Model, r: &Rig, c: &Clip) -> Vec<Hit> {
+        let t0 = std::time::Instant::now(); let lap = |w: &str| if std::env::var("DBG").is_ok() { eprintln!("hits {w} {} ms", t0.elapsed().as_millis()); };
         let unit = r.height / 1.65;
         let n = self.parts.len();
         let per: Vec<Vec<Hit>> = c.frames.par_iter().enumerate().map(|(f, p)| {
@@ -195,6 +196,7 @@ impl Body {
             } }
             out
         }).collect();
+        lap("pairs");
         // What nobody can see is not a flaw: strands that meet the skin deep under other strands, for example.
         let open: Vec<Vec<Hit>> = per.into_par_iter().map(|l| {
             if l.is_empty() { return l; }
@@ -207,6 +209,7 @@ impl Body {
                 seen_from_outside(skin + out * 0.004 * unit, out, &all, unit)
             }).collect()
         }).collect();
+        lap("seen");
         let per = open;
         let mut all: Vec<Hit> = Vec::new();
         let mut join = |h: Hit| match all.iter_mut().find(|x| (x.a, x.b) == (h.a, h.b) || (x.a, x.b) == (h.b, h.a)) {
@@ -214,7 +217,9 @@ impl Body {
             None => all.push(h),
         };
         for l in per { for h in l { join(h); } }
+        lap("join");
         for h in self.leaps(m, c, unit) { join(h); }
+        lap("leaps");
         all.sort_by(|a, b| (b.depth * (b.frames as f32).sqrt()).total_cmp(&(a.depth * (a.frames as f32).sqrt())));
         all
     }
@@ -286,11 +291,12 @@ fn pierce(a: Vec3, b: Vec3, [p, q, r]: [Vec3; 3]) -> Option<Vec3> {
 }
 
 /// A closed or nearly closed surface that can say whether a point is inside it.
-pub struct Solid { tris: Vec<[Vec3; 3]>, skip: Vec<bool>, min: Vec3, max: Vec3, groups: Vec<Group>, big: Vec<Group> }
+pub struct Solid { tris: Vec<[Vec3; 3]>, min: Vec3, max: Vec3, tree: Vec<Vec<Group>> }
 
 /// Middle, radius, area seen as one arrow, and the triangles.
 type Group = (Vec3, f32, Vec3, std::ops::Range<usize>);
-const GROUP: usize = 16;
+const LEAF: usize = 8;
+const FAN: usize = 4;
 
 /// Puts neighbours in space next to each other. Once in the rest pose is enough: a part keeps its shape.
 fn sort(tris: &mut [(u32, [u32; 3])], s: &[Vec<Vec3>]) {
@@ -301,21 +307,32 @@ fn sort(tris: &mut [(u32, [u32; 3])], s: &[Vec<Vec3>]) {
 }
 
 impl Solid {
-    pub fn of(p: &Part, s: &[Vec<Vec3>]) -> Solid {
-        let tris: Vec<[Vec3; 3]> = p.tris.iter().map(|(m, t)| t.map(|i| s[*m as usize][i as usize])).collect();
+    pub fn of(p: &Part, s: &[Vec<Vec3>]) -> Solid { Solid::from(p.tris.iter().map(|(m, t)| t.map(|i| s[*m as usize][i as usize])).collect()) }
+
+    fn from(tris: Vec<[Vec3; 3]>) -> Solid {
         let (min, max) = tris.iter().flatten().fold((Vec3::MAX, Vec3::MIN), |x, v| (x.0.min(*v), x.1.max(*v)));
-        // Neighbours in space sit together (see `sort`), so a far group can answer as one, and eight groups too.
+        // Neighbours in space sit together (see `sort`), so a far bunch of them can answer as one: a tree of bunches.
         let sum = |r: std::ops::Range<usize>| {
             let (mut area, mut c, mut sum) = (Vec3::ZERO, Vec3::ZERO, 0.0);
             for t in &tris[r.clone()] { let n = (t[1] - t[0]).cross(t[2] - t[0]) * 0.5; let l = n.length(); area += n; c += (t[0] + t[1] + t[2]) / 3.0 * l; sum += l; }
             let c = if sum > 0.0 { c / sum } else { tris[r.start][0] };
-            let rad = tris[r.clone()].iter().flatten().map(|v| v.distance(c)).fold(0.0, f32::max);
+            let rad = tris[r.clone()].iter().flatten().map(|v| v.distance_squared(c)).fold(0.0, f32::max).sqrt();
             (c, rad, area, r)
         };
-        let split = |size: usize| (0..tris.len()).step_by(size).map(|a| sum(a..(a + size).min(tris.len()))).collect::<Vec<_>>();
-        let (groups, big) = (split(GROUP), split(GROUP * 8));
-        Solid { tris, skip: Vec::new(), min, max, groups, big }
+        let mut tree = Vec::new();
+        let mut size = LEAF;
+        while !tris.is_empty() {
+            let level: Vec<Group> = (0..tris.len()).step_by(size).map(|a| sum(a..(a + size).min(tris.len()))).collect();
+            let done = level.len() <= FAN;
+            tree.push(level);
+            if done { break; }
+            size *= FAN;
+        }
+        Solid { tris, min, max, tree }
     }
+
+    /// The bunches one level below bunch `i` of level `l`.
+    fn below(&self, l: usize, i: usize) -> std::ops::Range<usize> { i * FAN..(i * FAN + FAN).min(self.tree[l - 1].len()) }
 
     /// The surface together with the bone every triangle moves with.
     pub fn owned(m: &Model, p: &Part, s: &[Vec<Vec3>]) -> (Solid, Vec<usize>) {
@@ -339,23 +356,35 @@ impl Solid {
         }).collect()
     }
 
-    /// From now on distances are measured to these triangles only; what is inside stays the same.
-    pub fn only(&mut self, keep: &[bool]) { if keep.iter().any(|k| *k) { self.skip = keep.iter().map(|k| !k).collect(); } }
+    /// Only some of the triangles, in the same order.
+    pub fn some(&self, keep: impl Fn(usize) -> bool) -> Solid { Solid::from(self.tris.iter().enumerate().filter(|(i, _)| keep(*i)).map(|x| *x.1).collect()) }
 
-    /// Distance, the nearest point and its triangle.
-    pub fn nearest_of(&self, p: Vec3, only: Option<&[bool]>) -> (f32, Vec3, usize) {
-        let mut best = (f32::MAX, p, 0);
-        for (i, (c, rad, ..)) in self.big.iter().enumerate() {
-            if c.distance(p) - rad > best.0 { continue; }
-            for (c, rad, _, r) in &self.groups[i * 8..(i * 8 + 8).min(self.groups.len())] {
-                if c.distance(p) - rad > best.0 { continue; }
-                for i in r.clone() {
-                    if self.skip.get(i).copied().unwrap_or(false) || only.is_some_and(|o| !o[i]) { continue; }
-                    let q = closest(p, self.tris[i]);
-                    let d = q.distance(p);
-                    if d < best.0 { best = (d, q, i); }
-                }
-            }
+    /// Whether anything of this surface is nearer than `d`.
+    pub fn nearer(&self, p: Vec3, d: f32) -> bool { self.search(p, d, true).0 < d }
+
+    /// Distance to the surface and the nearest point on it.
+    pub fn nearest(&self, p: Vec3) -> (f32, Vec3) { self.search(p, f32::MAX, false) }
+
+    fn search(&self, p: Vec3, most: f32, any: bool) -> (f32, Vec3) {
+        let mut best = (most, p);
+        let Some(top) = self.tree.len().checked_sub(1) else { return best };
+        // The most promising bunch is opened first, so most of the others never are.
+        let mut todo = [(0.0f32, 0u8, 0u32); 64];
+        let mut n = 0;
+        let bound = |l: usize, i: usize| { let g = &self.tree[l][i]; g.0.distance(p) - g.1 };
+        let push = |todo: &mut [(f32, u8, u32); 64], n: &mut usize, l: usize, r: std::ops::Range<usize>| {
+            let from = *n;
+            for i in r { let d = bound(l, i); if *n < 64 { todo[*n] = (d, l as u8, i as u32); *n += 1; } }
+            todo[from..*n].sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+        };
+        push(&mut todo, &mut n, top, 0..self.tree[top].len());
+        while n > 0 {
+            n -= 1;
+            let (d, l, i) = todo[n];
+            if d > best.0 { continue; }
+            if l > 0 { push(&mut todo, &mut n, l as usize - 1, self.below(l as usize, i as usize)); continue; }
+            for t in &self.tris[self.tree[0][i as usize].3.clone()] { let q = closest(p, *t); let d = q.distance(p); if d < best.0 { best = (d, q); } }
+            if any && best.0 < most { break; }
         }
         best
     }
@@ -366,25 +395,27 @@ impl Solid {
     pub fn holds(&self, p: Vec3) -> bool {
         if !self.near(p) { return false; }
         let mut sum = 0.0f32;
-        for (i, (c, rad, area, _)) in self.big.iter().enumerate() {
+        let Some(top) = self.tree.len().checked_sub(1) else { return false };
+        let mut todo = [(0u8, 0u32); 64];
+        let mut n = 0;
+        for i in 0..self.tree[top].len() { todo[n] = (top as u8, i as u32); n += 1; }
+        while n > 0 {
+            n -= 1;
+            let (l, i) = (todo[n].0 as usize, todo[n].1 as usize);
+            let (c, rad, area, r) = &self.tree[l][i];
             let d = *c - p;
-            let l = d.length();
-            if l > rad * 2.2 { sum += area.dot(d) / (l * l * l); continue; }
-            for (c, rad, area, r) in &self.groups[i * 8..(i * 8 + 8).min(self.groups.len())] {
-                let d = *c - p;
-                let l = d.length();
-                if l > rad * 2.2 { sum += area.dot(d) / (l * l * l); continue; }
-                for t in &self.tris[r.clone()] {
-                    let [a, b, c] = t.map(|v| v - p);
-                    let (x, y, z) = (a.length(), b.length(), c.length());
-                    sum += 2.0 * a.dot(b.cross(c)).atan2(x * y * z + a.dot(b) * z + b.dot(c) * x + c.dot(a) * y);
-                }
+            let l2 = d.length_squared();
+            if l2 > rad * rad * 4.0 { sum += area.dot(d) / (l2 * l2.sqrt()); continue; }
+            if l > 0 { for k in self.below(l, i) { if n < 64 { todo[n] = (l as u8 - 1, k as u32); n += 1; } } continue; }
+            for t in &self.tris[r.clone()] {
+                let [a, b, c] = t.map(|v| v - p);
+                let (x, y, z) = (a.length(), b.length(), c.length());
+                sum += 2.0 * a.dot(b.cross(c)).atan2(x * y * z + a.dot(b) * z + b.dot(c) * x + c.dot(a) * y);
             }
         }
         sum.abs() > std::f32::consts::TAU // Half of a full sphere.
     }
 
-    pub fn nearest(&self, p: Vec3) -> (f32, Vec3) { let (d, q, _) = self.nearest_of(p, None); (d, q) }
     pub fn depth(&self, p: Vec3) -> f32 { self.nearest(p).0 }
 }
 

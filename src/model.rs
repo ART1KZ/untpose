@@ -105,6 +105,19 @@ fn picture(path: &Path, doc: &gltf::Document, i: usize, buffers: &[Vec<u8>]) -> 
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
+/// Clothes often carry triangles whose picture is empty there. Nobody sees them, so they neither touch the ground nor anything else.
+fn drop_unseen(m: &mut Mesh, textures: &[Texture]) {
+    if m.cut > 1.0 { m.tris.clear(); return; }
+    let Some(t) = m.texture.and_then(|i| textures.get(i)).filter(|t| m.cut > 0.0 && t.w * t.h > 1) else { return };
+    let seen = |uv: Vec2| { let (x, y) = ((uv.x.rem_euclid(1.0) * t.w as f32) as usize, (uv.y.rem_euclid(1.0) * t.h as f32) as usize); t.px[y.min(t.h - 1) * t.w + x.min(t.w - 1)][3] as f32 >= m.cut * 255.0 };
+    let uv = &m.uv;
+    m.tris.retain(|k| {
+        let Some([a, b, c]) = (k.iter().all(|i| (*i as usize) < uv.len())).then(|| k.map(|i| uv[i as usize])) else { return true };
+        // Seven spots over the triangle: a thin strand of lace still counts.
+        [(1.0, 0.0), (0.0, 1.0), (0.0, 0.0), (0.33, 0.33), (0.6, 0.2), (0.2, 0.6), (0.2, 0.2)].iter().any(|(u, v)| seen(a * *u + b * *v + c * (1.0 - u - v)))
+    });
+}
+
 /// Many files let every piece of a body point into one long list of vertices. Each piece keeps only its own.
 fn own_vertices(mut m: Mesh) -> Mesh {
     let n = m.pos.len();
@@ -152,7 +165,7 @@ impl Model {
             Arc::new(all)
         }).collect();
         // A missing or unknown picture must not stop anyone from animating.
-        let textures = (0..doc.images().len()).map(|i| picture(path, &doc, i, &buffers).unwrap_or(Texture { w: 1, h: 1, px: vec![[170, 170, 170, 255]] })).collect();
+        let textures: Vec<Texture> = (0..doc.images().len()).map(|i| picture(path, &doc, i, &buffers).unwrap_or(Texture { w: 1, h: 1, px: vec![[170, 170, 170, 255]] })).collect();
         let mut meshes = Vec::new();
         for n in doc.nodes() {
             let Some(mesh) = n.mesh() else { continue };
@@ -181,12 +194,14 @@ impl Model {
                 let pbr = prim.material().pbr_metallic_roughness();
                 let c = pbr.base_color_factor();
                 let cut = match prim.material().alpha_mode() { gltf::material::AlphaMode::Opaque => 0.0, gltf::material::AlphaMode::Mask => prim.material().alpha_cutoff().unwrap_or(0.5), gltf::material::AlphaMode::Blend => 0.4 };
-                meshes.push(own_vertices(Mesh {
+                let mut one = Mesh {
                     name: n.name().or(mesh.name()).unwrap_or("mesh").to_owned(), node: n.index(),
                     uv: rd.read_tex_coords(0).map(|t| t.into_f32().map(Vec2::from).collect()).unwrap_or_else(|| vec![Vec2::ZERO; pos.len()]),
                     bind: n.skin().map_or_else(|| still.clone(), |s| binds[s.index()].clone()), pos, skin, tris, color: [c[0], c[1], c[2]], cut: if c[3] < 0.3 { 2.0 } else { cut },
                     texture: pbr.base_color_texture().map(|t| t.texture().source().index()), shapes,
-                }));
+                };
+                drop_unseen(&mut one, &textures);
+                meshes.push(own_vertices(one));
             }
         }
         let mut m = Model { nodes, order, is_bone, meshes, textures, clips: Vec::new() };
