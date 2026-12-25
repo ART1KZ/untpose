@@ -90,6 +90,8 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
         // Arms hang and swing against the legs.
         for (s, side) in [("l", 1.0f32), ("r", -1.0)] {
             let (Some(a), Some(e), Some(h)) = (r.get(&format!("arm.{s}")), r.get(&format!("forearm.{s}")), r.get(&format!("hand.{s}"))) else { continue };
+            // Arms far longer than the legs are wings, and a bird on foot keeps them still.
+            if w.at(a).distance(w.at(e)) + w.at(e).distance(w.at(h)) > 1.3 * long { continue; }
             let swing = 0.42 * o.speed.min(1.6) * side * (c * TAU + 0.35).sin() + 0.02 * noise(t, side * 4.0);
             let along = (w.at(e) - w.at(a)).normalize_or(Vec3::NEG_Y);
             let bone = |down: Vec3, b: usize| Quat::from_rotation_arc((w.at(if b == a { e } else { h }) - w.at(b)).normalize_or(along), down) * w.rot(b);

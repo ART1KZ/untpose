@@ -174,9 +174,10 @@ impl Rig {
             let v: Vec<usize> = ["thigh", "shin", "foot"].iter().filter_map(|x| roles.get(&format!("{x}.{s}")).copied()).collect();
             if v.len() == 3 { legs.push(Limb { side, bones: v }); }
         }
-        for i in 0..m.nodes.len() {
-            if roles.contains_key("arm.l") && legs.len() == 2 { break; } // A person: named legs need no guessing.
-            if !m.is_bone[i] || kids[i].iter().any(|c| m.is_bone[*c]) || low[i] - lo > height * 0.05 { continue; }
+        // Whoever has many legs may be drawn with some of them in the air: those are told by their likeness to the others.
+        for (i, again) in (0..m.nodes.len()).map(|i| (i, false)).chain((0..m.nodes.len()).map(|i| (i, true))) {
+            if roles.contains_key("arm.l") && legs.len() == 2 || again && legs.len() < 3 { break; } // A person: named legs need no guessing.
+            if !m.is_bone[i] || kids[i].iter().any(|c| m.is_bone[*c]) || low[i] - lo > height * if again { 0.4 } else { 0.05 } { continue; }
             let mut chain = vec![i];
             while let Some(p) = m.nodes[chain[chain.len() - 1]].parent {
                 if !m.is_bone[p] || m.nodes[p].parent.is_none_or(|q| !m.is_bone[q]) { break; }
@@ -186,6 +187,8 @@ impl Rig {
             }
             chain.reverse();
             let top = at(chain[0]);
+            let like = |l: &Limb| { let long = |b: &[usize]| b.windows(2).map(|x| at(x[0]).distance(at(x[1]))).sum::<f32>(); l.bones.len() == chain.len() && m.nodes[l.bones[0]].parent == m.nodes[chain[0]].parent && (long(&l.bones) / long(&chain).max(1e-6) - 1.0).abs() < 0.4 };
+            if again && !legs.iter().any(like) { continue; }
             if chain.len() >= 3 && top.y - lo > height * 0.25 && !legs.iter().any(|l: &Limb| l.bones.iter().any(|b| chain.contains(b))) {
                 legs.push(Limb { side: if top.x > 1e-3 { '+' } else if top.x < -1e-3 { '-' } else { '0' }, bones: chain });
             }
