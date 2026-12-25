@@ -62,7 +62,9 @@ pub fn standing(m: &Model, r: &Rig, c: &Clip, s: &Sole, hint: Option<&[bool]>, t
         let speed = Vec3::new(z.x - a.x, 0.0, z.z - a.z).length() * c.fps / span;
         let low = s.lowest(&w[f]);
         let slow = speed < unit * if hint.is_some_and(|h| h[f]) { 1.0 } else { 0.4 };
-        told.is_some_and(|t| t[f]) || slow && low < unit * 0.07 && b.y - r.floor < unit * 0.12
+        // Where the source itself says that the foot rests, a few centimetres more come from other proportions, not from a step.
+        let more = if hint.is_some_and(|h| h[f]) { 1.7 } else { 1.0 };
+        told.is_some_and(|t| t[f]) || slow && low < unit * 0.07 * more && b.y - r.floor < unit * 0.12 * more
     }).collect();
     let gap = (c.fps * 0.08) as usize;
     fill_gaps(&mut on, true, gap);
@@ -84,7 +86,7 @@ pub fn runs(on: &[bool], gap: usize) -> Vec<(usize, usize)> {
 }
 
 /// Drops runs of `!keep` that are shorter than `gap` and lie between two runs of `keep`.
-fn fill_gaps(on: &mut [bool], keep: bool, gap: usize) {
+pub fn fill_gaps(on: &mut [bool], keep: bool, gap: usize) {
     let mut f = 0;
     while f < on.len() {
         if on[f] != keep {

@@ -32,6 +32,7 @@ mod motion;
 mod net;
 mod places;
 mod prop;
+mod record;
 mod render;
 mod rig;
 mod shape;
@@ -292,7 +293,8 @@ fn run() -> Res<()> {
             let out = file(2);
             let mut script = make::Script::read(file(1))?;
             let held = match &script.thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
-            let who = match a.text("brain").map(String::as_str) { Some("none") => fill::Brain::Nobody, Some(b) => fill::Brain::At(b.to_owned()), None => fill::Brain::Here };
+            let recorded = script.record(file(1))?;
+            let who = if let Some(b) = recorded { b } else { match a.text("brain").map(String::as_str) { Some("none") => fill::Brain::Nobody, Some(b) => fill::Brain::At(b.to_owned()), None => fill::Brain::Here } };
             if a.text("style").is_some() && a.text("snap").is_some() { return Err("--snap is a part of a style: say one of them".into()); }
             let style = match a.text("style") { Some(w) => style::Style::read(w)?, None if a.text("snap").is_some() => style::Style::even(a.num("snap", 0.0)), None => script.style.unwrap_or_default() };
             let why = match a.text("why") {

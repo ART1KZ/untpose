@@ -8,9 +8,10 @@ pub const FPS: f32 = 30.0;
 
 pub struct Options { pub seed: u64, pub takes: usize, pub steps: u32, pub follow: f32, pub brain: Brain }
 
-/// Who invents what is between the keys: nobody, a server that speaks as `brain/server.py` does, or this program.
+/// Who invents what is between the keys: nobody, a server that speaks as `brain/server.py` does, or this program. Or nobody has to,
+/// because somebody was recorded.
 #[derive(Clone)]
-pub enum Brain { Nobody, At(String), Here }
+pub enum Brain { Nobody, At(String), Here, Given(std::sync::Arc<Motion>) }
 
 /// Feet that were not mentioned stand under the body, unless the body is in the air.
 pub fn ground(k: &mut Key) {
@@ -64,6 +65,7 @@ fn redraw(keys: &[Key], at: &[usize], draft: &Motion) -> Vec<Solved> {
 
 /// Several takes of the same idea. They pass near the keys, not through them: `whole` finishes that on the real body.
 pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>, String), Box<dyn std::error::Error>> {
+    if let Brain::Given(mo) = &o.brain { return Ok((vec![mo.as_ref().clone()], "from a recording".into())); }
     if keys.len() < 2 { return Err("a motion needs at least two keys".into()); }
     if keys.windows(2).any(|w| w[1].t <= w[0].t) { return Err("key times must grow".into()); }
     if keys.iter().any(|k| !k.t.is_finite()) { return Err("a key time is not a number".into()); }

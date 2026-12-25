@@ -4,7 +4,7 @@ use glam::{Quat, Vec3};
 use std::collections::HashMap;
 
 /// World rotations are relative to a T-pose that faces +Z, with +Y up and metres as units.
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct Motion {
     pub fps: f32,
     pub roles: Vec<String>,

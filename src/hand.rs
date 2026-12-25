@@ -22,7 +22,8 @@ impl Hand {
         if chains.len() < 2 { return None; }
         let (first, last) = (chains[0][0], chains[chains.len() - 1][0]);
         let mid = chains[chains.len() / 2 - usize::from(chains.len() == 4)];
-        let along = (rest.at(mid[2]) - rest.at(mid[0])).normalize();
+        // Where the palm goes, not the finger: many bodies are drawn with their fingers half closed.
+        let along = (rest.at(mid[0]) - rest.at(bone)).normalize();
         let side = rest.at(first) - rest.at(last);
         let side = (side - along * side.dot(along)).normalize();
         let palm = if s == 'l' { along.cross(side) } else { side.cross(along) };
@@ -30,7 +31,21 @@ impl Hand {
         let thumb = chain("thumb");
         let mut whose: std::collections::HashMap<usize, (usize, usize)> = [(bone, (PALM, 0))].into();
         for (f, c) in chains.iter().chain(thumb.iter()).enumerate() { for (k, b) in c.iter().enumerate() { whose.insert(*b, (f, k)); } }
-        let pose = m.rest();
+        // Everything below is counted from an open hand, so the fingers are laid straight into the plane of the palm first.
+        let mut pose = m.rest();
+        for c in &chains {
+            let segment = [rest.at(c[1]) - rest.at(c[0]), rest.at(c[2]) - rest.at(c[1])].map(|v| v.normalize_or(along));
+            let last = m.nodes.iter().position(|n| n.parent == Some(c[2])).map(|i| rest.at(i) - rest.at(c[2])).filter(|v| v.length() > size * 0.05).map_or(Quat::from_rotation_arc(segment[0], segment[1]) * segment[1], |v| v.normalize());
+            let flat = (segment[0] - palm * segment[0].dot(palm)).normalize_or(along);
+            let mut before = Quat::IDENTITY;
+            for (b, v) in c.iter().zip([segment[0], segment[1], last]) {
+                let turn = Quat::from_rotation_arc(v, flat);
+                let parent = m.nodes[*b].parent.expect("a finger has a parent");
+                pose.local[*b].r = ((before * rest.rot(parent)).inverse() * turn * rest.rot(*b)).normalize();
+                before = turn;
+            }
+        }
+        let rest = World::of(m, &pose);
         let skin = m.meshes.iter().enumerate().filter(|(_, x)| !x.skin.is_empty()).flat_map(|(k, mesh)| {
             let at = m.deform(mesh, k, &pose, &rest.m);
             mesh.skin.iter().zip(at).filter_map(|(s, x)| { let b = s.iter().max_by(|a, b| a.1.total_cmp(&b.1))?.0 as usize; let (f, k) = whose.get(&b)?; Some((*f, *k, x)) }).collect::<Vec<_>>()
@@ -267,5 +282,28 @@ mod tests {
         }
         let h = Hand::of(&m, &r, 'l').unwrap();
         for bad in ["claw index", "claw toe+0.5", "claw index+3", "paw"] { assert!(h.take(&m, &mut m.rest(), bad, 1.0).is_err(), "{bad}"); }
+    }
+
+    #[test]
+    fn a_hand_drawn_half_closed_makes_the_same_shapes() {
+        let path = std::env::temp_dir().join("livebone-curled.glb");
+        crate::demo::write("person", &path).unwrap();
+        let m = Model::load(&path).unwrap();
+        let r = Rig::detect(&m).unwrap();
+        // The same body, but its author let the fingers hang: twenty degrees in every joint.
+        let mut k = Model::load(&path).unwrap();
+        let open = Hand::of(&m, &r, 'l').unwrap();
+        let w = World::of(&m, &m.rest());
+        for c in &open.chains { for b in c {
+            let axis = w.rot(m.nodes[*b].parent.unwrap()).inverse() * open.along.cross(open.palm);
+            k.nodes[*b].rest.r = (Quat::from_axis_angle(axis.normalize(), 20f32.to_radians()) * k.nodes[*b].rest.r).normalize();
+        } }
+        let q = Rig::detect(&k).unwrap();
+        let hung = Hand::of(&k, &q, 'l').unwrap();
+        for wish in ["flat", "fist", "claw index+0.4", "relaxed"] {
+            let tips = |m: &Model, h: &Hand| { let mut p = m.rest(); h.take(m, &mut p, wish, 1.0).unwrap(); let w = World::of(m, &p); h.chains.iter().map(|c| w.at(c[2]) - w.at(h.bone)).collect::<Vec<_>>() };
+            let far = tips(&m, &open).iter().zip(tips(&k, &hung)).map(|(a, b)| a.distance(b)).fold(0.0, f32::max);
+            assert!(far < 0.12 * open.size, "{wish}: a finger is {:.0} % of the palm away from where it should be", far / open.size * 100.0);
+        }
     }
 }

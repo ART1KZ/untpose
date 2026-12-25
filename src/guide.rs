@@ -39,6 +39,8 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "style": "anime"}
   grip.l grip.r          fist, flat, soft, relaxed, spread, claw, point, grip:<radius in cm>; stays until changed. Single fingers after
                          it bend more or less, -1 to 1: "claw index+0.6 ring-0.3" plucks a string, "relaxed thumb+0.8" types
   blade                  direction of the held thing
+RECORDING "recording": {"file":"guitar.bvh", "from":2.0, "to":6.0, "clip":"name", "mirror":false}   a person who was recorded moves the body: BVH, GLB or
+       VRM in the folder of the keys. The keys then say only what is different, above all what the hands touch; even no keys at all are fine
 PROP   {"kind":"blade"|"stick", "length":70, "radius":1.6, "handle":26, "hand":"r", "second":13}   centimetres; second = other hand down the handle
        {"bone":"Staff", "hand":"l"} is something the model holds already; `livebone rig` names it. "blade" in a key says where it points.
 BREATH "breath": [{"t":0,"breath":"calm|deep|fast|pant|gasp|hold|out|sigh|sob|laugh","strength":1}]   without it she breathes quietly, and out with every accent

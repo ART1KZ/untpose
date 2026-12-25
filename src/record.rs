@@ -1,0 +1,261 @@
+//! Recordings of people, from any rigged file with a clip or from a BVH file: how the body went, without the body that went.
+use crate::limb::World;
+use crate::model::{Clip, Model, Node, Pose, Trs};
+use crate::motion::Motion;
+use crate::rig::Rig;
+use glam::{Quat, Vec3};
+use std::path::Path;
+
+type Res<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// A piece of a recording to build on: the keys only say what is different from it.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recording {
+    pub file: String,
+    /// Which clip of the file; the longest by default.
+    #[serde(default)] pub clip: Option<String>,
+    /// Seconds of the recording.
+    #[serde(default)] pub from: f32,
+    #[serde(default)] pub to: Option<f32>,
+    /// The left becomes the right: a right-handed player turns into a left-handed one.
+    #[serde(default)] pub mirror: bool,
+}
+
+pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
+    let path = Path::new(&w.file);
+    let bvh = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bvh"));
+    let wrong = |e: &dyn std::fmt::Display| format!("{}: {e}", w.file);
+    let mut m = if bvh { from_bvh(&std::fs::read_to_string(path).map_err(|e| wrong(&e))?).map_err(|e| wrong(&e))? } else { Model::load(path).map_err(|e| wrong(&e))? };
+    m.join(&crate::rig::unjoined(&m));
+    let r = Rig::detect(&m).map_err(|e| wrong(&e))?;
+    let c = match &w.clip {
+        None => m.clips.iter().max_by(|a, b| (a.frames.len() as f32 / a.fps).total_cmp(&(b.frames.len() as f32 / b.fps))),
+        Some(n) => m.clips.iter().find(|c| &c.name == n).or_else(|| n.parse::<usize>().ok().and_then(|i| m.clips.get(i))),
+    }.ok_or_else(|| wrong(&format!("no such clip; there are: {}", m.clips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "))))?;
+    let long = (c.frames.len().max(1) - 1) as f32 / c.fps;
+    let to = w.to.unwrap_or(long).min(long);
+    if !(w.from >= 0.0 && to - w.from >= 0.1) { return Err(wrong(&format!("this clip is {long:.2} s long, there is nothing from {:.2} to {to:.2} s", w.from)).into()); }
+    crate::memory::frames(to - w.from, fps, m.nodes.len())?;
+    let mut mo = of(&m, &r, c, w.from, to, fps);
+    if w.mirror { mirror(&mut mo); }
+    Ok(mo)
+}
+
+/// How a clip moves its body, told for a body that faces +Z.
+pub fn of(m: &Model, r: &Rig, c: &Clip, from: f32, to: f32, fps: f32) -> Motion {
+    let rest = World::of(m, &m.rest());
+    let turn = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z)).inverse();
+    let hips = r.roles["hips"];
+    // Bones that only share a turn with their neighbours have a number in their name; the ones that matter do not.
+    let roles: Vec<(String, usize)> = r.roles.iter().filter(|(k, _)| !k.split('.').any(|x| x.parse::<u32>().is_ok())).map(|(k, b)| (k.clone(), *b)).collect();
+    let n = ((to - from) * fps).round() as usize + 1;
+    let worlds: Vec<World> = (0..n).map(|f| World::of(m, &at(c, from + f as f32 / fps))).collect();
+    // The ground is where the feet get to, not where the file has its zero.
+    let feet: Vec<usize> = ["foot.l", "foot.r", "toe.l", "toe.r"].iter().filter_map(|x| r.get(x)).collect();
+    let low = |w: &World| feet.iter().map(|b| w.at(*b).y).fold(f32::MAX, f32::min);
+    let ground = if feet.is_empty() { r.floor } else {
+        let mut y: Vec<f32> = worlds.iter().map(&low).collect();
+        y.sort_by(f32::total_cmp);
+        y[y.len() / 20] - (low(&rest) - r.floor)
+    };
+    Motion {
+        fps, hip_height: r.hip_height,
+        rest: roles.iter().map(|x| (turn * (rest.at(x.1) - rest.at(hips))).to_array()).collect(),
+        root: worlds.iter().map(|w| { let p = turn * w.at(hips); [p.x, w.at(hips).y - ground, p.z] }).collect(),
+        rotations: worlds.iter().map(|w| roles.iter().map(|x| (turn * w.rot(x.1) * rest.rot(x.1).inverse() * turn.inverse()).normalize().to_array()).collect()).collect(),
+        contacts: standing(r, &worlds, ground, fps),
+        roles: roles.into_iter().map(|x| x.0).collect(),
+    }
+}
+
+/// Which feet stand. Markers sit on shoes and slip, so a foot that rests a few centimetres over the ground still stands on it.
+fn standing(r: &Rig, w: &[World], ground: f32, fps: f32) -> Vec<[bool; 2]> {
+    let ball = |s: &str| r.get(&format!("toe.{s}")).or(r.get(&format!("foot.{s}")));
+    let (Some(l), Some(right)) = (ball("l"), ball("r")) else { return Vec::new() };
+    let rest = |b: usize| w.iter().map(|w| w.at(b).y).fold(f32::MAX, f32::min).max(ground);
+    let one = |b: usize, f: usize| {
+        let (a, z) = (f.saturating_sub(2), (f + 2).min(w.len() - 1));
+        let speed = w[z].at(b).distance(w[a].at(b)) * fps / (z - a).max(1) as f32;
+        speed < 0.15 * r.hip_height && w[f].at(b).y - rest(b) < 0.03 * r.hip_height && rest(b) - ground < 0.16 * r.hip_height
+    };
+    let mut sides = [l, right].map(|b| (0..w.len()).map(|f| one(b, f)).collect::<Vec<bool>>());
+    // Nobody lifts a foot for a quarter of a second without going anywhere.
+    for on in &mut sides { crate::feet::fill_gaps(on, true, (fps * 0.25) as usize); }
+    (0..w.len()).map(|f| [sides[0][f], sides[1][f]]).collect()
+}
+
+/// A clip at any second.
+fn at(c: &Clip, t: f32) -> Pose {
+    let x = (t * c.fps).clamp(0.0, (c.frames.len() - 1) as f32);
+    let (i, u) = (x.floor() as usize, x.fract());
+    let (a, b) = (&c.frames[i], &c.frames[(i + 1).min(c.frames.len() - 1)]);
+    let mut p = a.clone();
+    for (x, y) in p.local.iter_mut().zip(&b.local) {
+        let q = if x.r.dot(y.r) < 0.0 { -y.r } else { y.r };
+        *x = Trs { t: x.t.lerp(y.t, u), r: x.r.slerp(q, u).normalize(), s: x.s.lerp(y.s, u) };
+    }
+    p
+}
+
+fn mirror(mo: &mut Motion) {
+    let other = |r: &str| match r.rsplit_once('.') { Some((a, "l")) => format!("{a}.r"), Some((a, "r")) => format!("{a}.l"), _ => r.to_owned() };
+    let from: Vec<usize> = mo.roles.iter().enumerate().map(|(i, r)| mo.roles.iter().position(|x| *x == other(r)).unwrap_or(i)).collect();
+    let flip = |q: [f32; 4]| [q[0], -q[1], -q[2], q[3]];
+    mo.rest = from.iter().map(|i| { let p = mo.rest[*i]; [-p[0], p[1], p[2]] }).collect();
+    for p in &mut mo.root { p[0] = -p[0]; }
+    for f in &mut mo.rotations { *f = from.iter().map(|i| flip(f[*i])).collect(); }
+}
+
+/// The format of nearly all free recordings: a tree of joints, then one line of numbers for every frame.
+pub fn from_bvh(text: &str) -> Res<Model> {
+    let mut words = text.split_whitespace();
+    let mut nodes: Vec<Node> = Vec::new();
+    // Which joint and which of its six numbers every column is: 0-2 move, 3-5 turn.
+    let mut columns: Vec<(usize, usize)> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    let mut fresh: Option<usize> = None;
+    fn number<'a>(w: &mut impl Iterator<Item = &'a str>) -> Res<f32> { let x = w.next().ok_or("the file ends in the middle")?; x.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or_else(|| format!("'{x}' where a number should be").into()) }
+    if words.next() != Some("HIERARCHY") { return Err("this is no BVH file: it does not begin with HIERARCHY".into()); }
+    loop {
+        let w = words.next().ok_or("the file ends before its motion")?;
+        match w {
+            "ROOT" | "JOINT" | "End" => {
+                let name = words.next().ok_or("a joint without a name")?;
+                let parent = open.last().copied();
+                if w != "ROOT" && parent.is_none() { return Err(format!("the joint '{name}' hangs on nothing").into()); }
+                if nodes.len() > 4000 { return Err("more joints than any body has".into()); }
+                // Some programs put the name of the actor before the name of the joint.
+                let name = if w == "End" { format!("{}_end", nodes[parent.unwrap_or(0)].name) } else { name.rsplit(':').next().unwrap_or(name).to_owned() };
+                nodes.push(Node { name, parent, rest: Trs { t: Vec3::ZERO, r: Quat::IDENTITY, s: Vec3::ONE } });
+                fresh = Some(nodes.len() - 1);
+            }
+            "{" => open.push(fresh.take().ok_or("a bracket without a joint")?),
+            "}" => { open.pop().ok_or("one bracket too many")?; }
+            "OFFSET" => { let v = Vec3::new(number(&mut words)?, number(&mut words)?, number(&mut words)?); let i = *open.last().ok_or("an offset without a joint")?; nodes[i].rest.t = v; }
+            "CHANNELS" => {
+                let i = *open.last().ok_or("channels without a joint")?;
+                for _ in 0..number(&mut words)? as usize {
+                    let c = words.next().ok_or("the file ends in the middle")?;
+                    let k = ["Xposition", "Yposition", "Zposition", "Xrotation", "Yrotation", "Zrotation"].iter().position(|x| x.eq_ignore_ascii_case(c)).ok_or_else(|| format!("an unknown channel '{c}'"))?;
+                    columns.push((i, k));
+                }
+            }
+            "MOTION" => break,
+            x => return Err(format!("'{x}' where a joint should be").into()),
+        }
+    }
+    let mut after = |label: &str| -> Res<f32> { for w in words.by_ref().take(3) { if let Ok(v) = w.trim_end_matches(':').parse::<f32>() { return Ok(v); } } Err(format!("no number after {label}").into()) };
+    let count = after("Frames:")? as usize;
+    let step = after("Frame Time:")?;
+    if count == 0 || !(1e-4..=1.0).contains(&step) || columns.is_empty() { return Err("there is no motion in it".into()); }
+    if count.saturating_mul(nodes.len()) > 60_000_000 { return Err("this recording is too long to be read at once".into()); }
+    let order: Vec<usize> = (0..nodes.len()).collect();
+    let bones = vec![true; nodes.len()];
+    let mut m = Model { nodes, order, is_bone: bones, meshes: Vec::new(), apart: Vec::new(), textures: Vec::new(), clips: Vec::new() };
+    let mut frames = Vec::with_capacity(count);
+    for f in 0..count {
+        let mut p = m.rest();
+        let mut turned = vec![false; m.nodes.len()];
+        for (i, k) in &columns {
+            let v = number(&mut words).map_err(|e| format!("frame {f}: {e}"))?;
+            if *k < 3 { p.local[*i].t[*k] = v; continue; }
+            if !turned[*i] { p.local[*i].r = Quat::IDENTITY; turned[*i] = true; }
+            // The first turn named is the outermost one.
+            p.local[*i].r = (p.local[*i].r * Quat::from_axis_angle([Vec3::X, Vec3::Y, Vec3::Z][k - 3], v.to_radians())).normalize();
+        }
+        frames.push(p);
+    }
+    m.clips.push(Clip::new("recording", 1.0 / step, frames));
+    Ok(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn person(name: &str) -> (Model, Rig) {
+        let path = std::env::temp_dir().join(format!("livebone-record-{name}.glb"));
+        crate::demo::write("person", &path).unwrap();
+        let m = Model::load(&path).unwrap();
+        let r = Rig::detect(&m).unwrap();
+        (m, r)
+    }
+
+    /// A wave with a bow and a step to the side.
+    fn acted(m: &Model, r: &Rig) -> Clip {
+        Clip::new("acted", 60.0, (0..61).map(|f| {
+            let u = (f as f32 / 60.0 * std::f32::consts::PI).sin();
+            let mut p = m.rest();
+            p.local[r.roles["hips"]].t += Vec3::new(0.2, -0.03, 0.1) * u;
+            for (role, q) in [("arm.l", Quat::from_rotation_z(-1.1 * u)), ("forearm.l", Quat::from_rotation_y(-1.4 * u)), ("arm.r", Quat::from_rotation_z(0.9 * u)), ("spine", Quat::from_rotation_x(0.5 * u)), ("head", Quat::from_rotation_y(0.6 * u))] {
+                let b = r.roles[role];
+                p.local[b].r = (p.local[b].r * q).normalize();
+            }
+            p
+        }).collect())
+    }
+
+    #[test]
+    fn a_clip_taken_off_a_body_and_put_back_is_the_same() {
+        let (m, r) = person("back");
+        let c = acted(&m, &r);
+        let mo = of(&m, &r, &c, 0.0, 1.0, 30.0);
+        let back = crate::motion::apply(&m, &r, &mo, "back").unwrap();
+        assert_eq!(back.frames.len(), 31);
+        let mut far = 0.0f32;
+        for f in 0..31 {
+            let (a, b) = (World::of(&m, &c.frames[f * 2]), World::of(&m, &back.frames[f]));
+            for x in ["head", "hand.l", "hand.r", "foot.l", "forearm.r", "chest"] { let b_ = r.roles[x]; far = far.max((a.at(b_) - a.at(r.roles["hips"])).distance(b.at(b_) - b.at(r.roles["hips"]))); }
+            far = far.max(((a.at(r.roles["hips"]) - World::of(&m, &c.frames[0]).at(r.roles["hips"])) - (b.at(r.roles["hips"]) - World::of(&m, &back.frames[0]).at(r.roles["hips"]))).length());
+        }
+        assert!(far < 0.004, "something is {:.1} cm away from where it was", far * 100.0);
+    }
+
+    #[test]
+    fn a_bvh_file_becomes_the_same_motion() {
+        // The skeleton of the demo person written as BVH, in centimetres and with the usual order of turns.
+        let (m, r) = person("bvh");
+        let c = acted(&m, &r);
+        let rest = World::of(&m, &m.rest());
+        let keep: Vec<usize> = m.order.iter().copied().filter(|i| r.roles.iter().any(|(k, b)| b == i && !k.contains(|c: char| c.is_ascii_digit()))).collect();
+        let up = |i: usize| { let mut k = m.nodes[i].parent; while let Some(p) = k { if keep.contains(&p) { return Some(p); } k = m.nodes[p].parent; } None };
+        let name = |i: usize| m.nodes[i].name.clone();
+        let mut head = String::from("HIERARCHY\n");
+        let mut columns = Vec::new();
+        fn joint(i: usize, up: &dyn Fn(usize) -> Option<usize>, keep: &[usize], rest: &World, name: &dyn Fn(usize) -> String, out: &mut String, columns: &mut Vec<usize>) {
+            let v = up(i).map_or(Vec3::ZERO, |p| (rest.at(i) - rest.at(p)) * 100.0);
+            let (word, channels) = if up(i).is_none() { ("ROOT", "CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation") } else { ("JOINT", "CHANNELS 3 Zrotation Xrotation Yrotation") };
+            *out += &format!("{word} {}\n{{\nOFFSET {} {} {}\n{channels}\n", name(i), v.x, v.y, v.z);
+            columns.push(i);
+            let below: Vec<usize> = keep.iter().copied().filter(|k| up(*k) == Some(i)).collect();
+            for k in &below { joint(*k, up, keep, rest, name, out, columns); }
+            if below.is_empty() { *out += "End Site\n{\nOFFSET 0 5 0\n}\n"; }
+            *out += "}\n";
+        }
+        joint(r.roles["hips"], &up, &keep, &rest, &name, &mut head, &mut columns);
+        head += &format!("MOTION\nFrames: {}\nFrame Time: {}\n", c.frames.len(), 1.0 / c.fps);
+        for p in &c.frames {
+            let w = World::of(&m, p);
+            let whole = |i: usize| w.rot(i) * rest.rot(i).inverse();
+            for i in &columns {
+                if up(*i).is_none() { let h = w.at(*i) * 100.0; head += &format!("{} {} {} ", h.x, h.y, h.z); }
+                let q = up(*i).map_or(whole(*i), |p| whole(p).inverse() * whole(*i));
+                let (z, x, y) = q.to_euler(glam::EulerRot::ZXY);
+                head += &format!("{} {} {} ", z.to_degrees(), x.to_degrees(), y.to_degrees());
+            }
+            head += "\n";
+        }
+        let b = from_bvh(&head).unwrap();
+        let q = Rig::detect(&b).unwrap();
+        let mo = of(&b, &q, &b.clips[0], 0.0, 1.0, 30.0);
+        let back = crate::motion::apply(&m, &r, &mo, "back").unwrap();
+        let mut far = 0.0f32;
+        for f in 0..31 {
+            let (a, b) = (World::of(&m, &c.frames[f * 2]), World::of(&m, &back.frames[f]));
+            for x in ["head", "hand.l", "hand.r", "foot.l", "forearm.r"] { let i = r.roles[x]; far = far.max((a.at(i) - a.at(r.roles["hips"])).distance(b.at(i) - b.at(r.roles["hips"]))); }
+        }
+        assert!(far < 0.02, "something is {:.1} cm away from where it was", far * 100.0);
+        for bad in ["", "HIERARCHY", "HIERARCHY ROOT a { OFFSET 0 0", "HIERARCHY ROOT a { OFFSET 0 0 0 CHANNELS 1 Xrotation } MOTION Frames: 2 Frame Time: 0.03 1"] { assert!(from_bvh(bad).is_err(), "{bad}"); }
+    }
+}

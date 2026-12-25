@@ -6,7 +6,9 @@ use rayon::prelude::*;
 /// What an agent wrote down: keys, a thing in the hands, a face, a style.
 pub struct Script { pub keys: Vec<Key>, pub thing: Option<prop::Prop>, pub mood: Option<face::Face>, pub style: Option<Style>,
     /// Without a word about it the body breathes quietly, and out with every accent.
-    pub breath: Option<Vec<life::Breath>> }
+    pub breath: Option<Vec<life::Breath>>,
+    /// A person who was recorded moves the body; the keys only say what is different.
+    pub recording: Option<crate::record::Recording> }
 
 impl Script {
     pub fn read(path: &str) -> Res<Script> { Script::parse(&std::fs::read(path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}; see `livebone guide`").into()) }
@@ -14,14 +16,15 @@ impl Script {
     pub fn parse(text: &[u8]) -> Res<Script> {
         let raw: serde_json::Value = serde_json::from_slice(text)?;
         let breath = raw.get("breath").cloned();
+        let recording: Option<crate::record::Recording> = raw.get("recording").cloned().map(serde_json::from_value).transpose().map_err(|e| format!("recording: {e}"))?;
         // Parsed piece by piece so that a typo is named instead of "did not match any variant".
-        let (keys, thing, mood, style) = if raw.is_array() { (raw, None, None, None) } else { (raw["keys"].clone(), raw.get("prop").cloned(), raw.get("face").cloned(), raw.get("style").cloned()) };
+        let (keys, thing, mood, style) = if raw.is_array() { (raw, None, None, None) } else { (raw.get("keys").cloned().unwrap_or_else(|| serde_json::json!([])), raw.get("prop").cloned(), raw.get("face").cloned(), raw.get("style").cloned()) };
         // Beyond this a number is a slip of the pen, and what is infinite spoils everything after it.
         fn wild(v: &serde_json::Value) -> Option<f64> { match v { serde_json::Value::Number(n) => n.as_f64().filter(|x| x.abs() > 1e4), serde_json::Value::Array(a) => a.iter().find_map(wild), serde_json::Value::Object(o) => o.values().find_map(wild), _ => None } }
         if let Some((i, x)) = keys.as_array().into_iter().flatten().enumerate().find_map(|(i, k)| Some((i, wild(k)?))) { return Err(format!("key {i} holds {x}, which is nowhere near a body; places are in metres, turns in degrees").into()); }
         let mut keys: Vec<Key> = serde_json::from_value(keys)?;
         if let Some((i, a)) = keys.iter().enumerate().find_map(|(i, k)| Some((i, k.accent.filter(|a| !(0.0..=1.0).contains(a))?))) { return Err(format!("key {i} has the accent {a}, it goes from 0 to 1").into()); }
-        if keys.is_empty() { return Err("there are no keys".into()); }
+        if keys.is_empty() && recording.is_none() { return Err("there are no keys".into()); }
         let thing: Option<prop::Prop> = thing.map(serde_json::from_value).transpose()?;
         if let Some(p) = &thing {
             for k in &mut keys {
@@ -42,7 +45,24 @@ impl Script {
             // A hand on a body lies flat, and is at ease again when it leaves.
             match (touch.is_some(), grip.is_some()) { (true, false) => { let hangs = touch.as_deref() == Some(places::REST); *grip = Some(if hangs { "relaxed" } else { "soft" }.into()); auto[i] = !hangs; } (false, false) if auto[i] => { *grip = Some("relaxed".into()); auto[i] = false; } (_, true) => auto[i] = false, _ => {} }
         } }
-        Ok(Script { breath, keys, thing, mood: mood.map(serde_json::from_value).transpose()?, style: style.as_ref().map(Style::of).transpose()? })
+        Ok(Script { breath, recording, keys, thing, mood: mood.map(serde_json::from_value).transpose()?, style: style.as_ref().map(Style::of).transpose()? })
+    }
+
+    /// Takes the recording in. It lies in the folder of the keys or below it: a file of keys opens nothing else on this computer.
+    pub fn record(&mut self, keys: &str) -> Res<Option<fill::Brain>> {
+        let Some(w) = &mut self.recording else { return Ok(None) };
+        let inside = std::path::Path::new(&w.file).components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir));
+        if !inside || w.file.contains(':') { return Err(format!("the recording '{}' has to lie in the folder of the keys or below it", w.file).into()); }
+        w.file = std::path::Path::new(keys).parent().unwrap_or(std::path::Path::new("")).join(&w.file).to_string_lossy().into_owned();
+        let mo = crate::record::read(w, fill::FPS)?;
+        let end = (mo.root.len() - 1) as f32 / fill::FPS;
+        // The keys lie on the time of the piece that was taken; its first and its last moment are keys that say nothing.
+        self.keys.retain(|k| k.t >= 0.0 && k.t <= end + 0.02);
+        for (t, first) in [(0.0, true), (end, false)] {
+            let there = if first { self.keys.first() } else { self.keys.last() }.is_some_and(|k| (k.t - t).abs() < 0.04);
+            if !there { let k = Key { t, ..Default::default() }; if first { self.keys.insert(0, k); } else { self.keys.push(k); } }
+        }
+        Ok(Some(fill::Brain::Given(std::sync::Arc::new(mo))))
     }
 
     /// Gives a stretch of time `by` times its length; everything after it moves along, the face too.
@@ -92,7 +112,9 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         let keys = &moved;
         clip.origin = Origin { by: "move".into(), both_hands: s.thing.as_ref().is_some_and(|p| p.second.is_some()) };
         arms::unsnap(r, &mut clip);
-        hands(m, r, &mut clip, keys).map_err(|e| e.to_string())?;
+        // Fingers that were recorded stay, as long as no key says anything about hands.
+        let recorded = mo.roles.iter().any(|x| x.starts_with("index"));
+        if !recorded || keys.iter().any(|k| k.grip_l.is_some() || k.grip_r.is_some()) { hands(m, r, &mut clip, keys).map_err(|e| e.to_string())?; }
         let mut told = fill::told(keys, clip.frames.len());
         feet::steps(m, r, &clip, &marks, &mut told);
         if let (Some(p), Some(node)) = (&s.thing, held) { prop::second_hand(m, r, &mut clip, p, node).map_err(|e| e.to_string())?; }
@@ -117,7 +139,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         if w.style.plain() && keys.iter().any(|k| k.accent.is_some()) { notes.push("an accent does nothing without a style: say \"style\": \"anime\" or your own".into()); }
         // The second hand on a handle goes where the thing is.
         let busy = s.thing.as_ref().filter(|p| p.second.is_some()).map(|p| if p.hand == 'r' { 'l' } else { 'r' });
-        let odd = whole::unasked(m, r, keys, &marks, &clip, busy);
+        let odd = if s.recording.is_some() { Vec::new() } else { whole::unasked(m, r, keys, &marks, &clip, busy) };
         let strange = odd.len() as f32 * ODD;
         notes.extend(odd);
         notes.extend(styled.map(|x| x.1));
