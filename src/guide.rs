@@ -53,22 +53,23 @@ WHAT MAKES IT GOOD
 THE PICTURE   frames in reading order, a red time is a key; the keys from the front; the worst places from two sides, numbered as in the report
 THE REPORT    "flaws in each take, less is better", then every flaw with its second, its size and what to change. Under 5 is clean to the eye.
               A clean report does not mean a good motion: look at it, best as a film.
-NEXT          --seed 2 another idea   --takes 6 more to choose from   --style anime sharp and then calm   livebone move --help   all options
+NEXT          --seed 2 another idea   --takes 6 more to choose from   --take 2 the same one again, with another face or style   --style anime sharp and then calm   livebone move --help   all options
 
 LOOK CLOSER
   livebone check out.glb --show bad.png                 every flaw a viewer would see, close up from two sides
   livebone sheet out.glb s.jpg --at hand.r --span 0.15 --from 0.5 --to 0.9
+  livebone sheet out.glb burst.jpg --from 0.5 --to 1.0 --count 15      almost every frame of a burst: what happens between two pictures
   livebone film out.glb out.gif --yaw 60
 A CLIP YOU ALREADY HAVE
   livebone fix clip.glb clean.glb                       feet, hair, cloth, nothing through anything; loops stay loops"#;
 
-pub const EXAMPLES: [(&str, &str); 8] = [
+pub const EXAMPLES: [(&str, &str); 9] = [
     ("punch", include_str!("../examples/punch.json")),
     ("kick", include_str!("../examples/kick.json")),
     ("cut", include_str!("../examples/cut.json")),
     ("jump", include_str!("../examples/jump.json")),
     ("wave", include_str!("../examples/wave.json")),
-    ("laugh", include_str!("../examples/laugh.json")),
+    ("laugh", include_str!("../examples/laugh.json")), ("startle", include_str!("../examples/startle.json")),
     ("bow", include_str!("../examples/bow.json")),
     ("walk", include_str!("../examples/walk.json")),
 ];

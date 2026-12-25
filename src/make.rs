@@ -42,7 +42,9 @@ pub struct Made { pub clip: Clip, pub chains: usize, pub found: Vec<check::Probl
 /// What a gesture nobody asked for costs when the takes are compared: as much as a clear mistake.
 const ODD: f32 = 12.0;
 
-pub struct Wish { pub fill: fill::Options, pub style: Style }
+pub struct Wish { pub fill: fill::Options, pub style: Style,
+    /// This take and no other, counted from 1.
+    pub take: Option<usize> }
 
 pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body: &Body, fields: &Fields, trace: &Trace) -> Res<Made> {
     let keys = &s.keys;
@@ -79,6 +81,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         trace.step("plan", m, r, Some(&clip));
         let mut notes = whole::solve(m, r, &mut clip, body, fields, &plan);
         trace.step("whole", m, r, Some(&clip));
+        notes.extend(whole::unturned(m, r, &clip, &plan));
         let odd = whole::unasked(m, r, keys, &marks, &clip);
         let strange = odd.len() as f32 * ODD;
         notes.extend(odd);
@@ -95,7 +98,10 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
     // Measured one after another, so that the times mean something.
     let made: Vec<Made> = if trace.on { takes.iter().map(one).collect::<Result<_, _>>()? } else { takes.par_iter().map(one).collect::<Result<_, _>>()? };
     let scores: Vec<f32> = made.iter().map(|x| x.score).collect();
-    let (i, mut best) = made.into_iter().enumerate().min_by(|a, b| a.1.score.total_cmp(&b.1.score)).ok_or("no take was made")?;
+    let (i, mut best) = match w.take {
+        Some(n) => made.into_iter().enumerate().nth(n.saturating_sub(1)).ok_or_else(|| format!("there is no take {n} of {}", scores.len()))?,
+        None => made.into_iter().enumerate().min_by(|a, b| a.1.score.total_cmp(&b.1.score)).ok_or("no take was made")?,
+    };
     (best.take, best.takes, best.source) = (i + 1, scores, source);
     Ok(best)
 }

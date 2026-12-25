@@ -717,6 +717,23 @@ pub fn solve_long(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields
     }
 }
 
+/// Turns that did not come out as they were asked for, one line for each part of the body.
+pub fn unturned(m: &Model, r: &Rig, c: &Clip, plan: &Plan) -> Vec<String> {
+    let mut far: std::collections::BTreeMap<&str, (f32, f32, f32)> = Default::default();
+    for a in &plan.axes {
+        let Some((role, _)) = r.roles.iter().find(|x| *x.1 == a.bone && matches!(x.0.as_str(), "hips" | "chest" | "hand.l" | "hand.r")) else { continue };
+        let now = World::of(m, &c.frames[a.frame]).rot(a.bone) * a.at;
+        let off = now.angle_between(a.to).to_degrees();
+        let up = |v: Vec3| -v.y.clamp(-1.0, 1.0).asin().to_degrees();
+        if off > 18.0 && far.get(role.as_str()).is_none_or(|x| off > x.0) { far.insert(role, (off, a.frame as f32, up(now) - up(a.to))); }
+    }
+    far.into_iter().map(|(role, (off, f, lean))| {
+        let when = if plan.apart { format!("in pose {f:.0}") } else { format!("at {:.2} s", f / c.fps) };
+        if matches!(role, "hips" | "chest") && lean.abs() > 10.0 { format!("the {role} {when} leans {:.0} degrees {} than asked: hands, feet or the head pull it there; move them, or say head too", lean.abs(), if lean > 0.0 { "further" } else { "less" }) }
+        else { format!("{role} {when} is turned {off:.0} degrees away from what was asked: something else in this key pulls at it") }
+    }).collect()
+}
+
 /// Turns keys, told in metres of a person facing +Z, into wishes for this body.
 /// How far the head is from the pelvis on the person of the keys.
 const HEAD: f32 = 0.6;

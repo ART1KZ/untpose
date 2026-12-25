@@ -129,7 +129,7 @@ fn pick<'a>(m: &'a model::Model, name: Option<&String>) -> Res<&'a model::Clip> 
     // Files often carry empty side clips: without a name take the one that moves the most bones.
     let moves = |c: &model::Clip| (0..m.nodes.len()).filter(|i| m.is_bone[*i] && c.frames.iter().any(|p| p.local[*i].r.angle_between(m.nodes[*i].rest.r) > 0.01)).count();
     // What this program made last is what somebody wants to see.
-    let ours = |c: &&model::Clip| matches!(c.origin.by.as_str(), "move" | "pose");
+    let ours = |c: &&model::Clip| matches!(c.origin.by.as_str(), "move" | "pose" | "fix");
     let c = match name { None => m.clips.iter().rev().find(ours).or_else(|| m.clips.iter().rev().max_by_key(|c| moves(c))), Some(n) => m.clips.iter().find(|c| &c.name == n).or_else(|| n.parse::<usize>().ok().and_then(|i| m.clips.get(i))) };
     c.ok_or_else(|| format!("no such clip; this file has: {}", m.clips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")).into())
 }
@@ -197,6 +197,7 @@ fn run() -> Res<()> {
         let height = match (a.text("span"), at) { (Some(_), _) => r.size * a.num("span", 1.0), (None, Some(_)) => r.size * 0.3, (None, None) => s.height };
         Ok(Shot { pitch: a.num("pitch", 12.0), at, height, ..s })
     };
+    if r.mirrored && matches!(cmd, "look" | "rig" | "move" | "pose") { say!("  this file calls the left side right; here left is the left of the body, and it faces where its toes point"); }
     match cmd {
         "look" => {
             let rest = m.rest();
@@ -274,7 +275,7 @@ fn run() -> Res<()> {
             let held = match &script.thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
             let who = match a.text("brain").map(String::as_str) { Some("none") => fill::Brain::Nobody, Some(b) => fill::Brain::At(b.to_owned()), None => fill::Brain::Here };
             let style = match a.text("style") { Some(w) => style::Style::read(w)?, None if a.text("snap").is_some() => style::Style::even(a.num("snap", 0.0)), None => script.style.unwrap_or_default() };
-            let wish = make::Wish { style, fill: fill::Options { seed: a.num("seed", 1.0) as u64, takes: a.num("takes", 3.0) as usize, steps: a.num("steps", 10.0) as u32, follow: a.num("follow", 1.0), brain: who } };
+            let wish = make::Wish { style, take: a.text("take").map(|_| a.num("take", 1.0) as usize), fill: fill::Options { seed: a.num("seed", 1.0) as u64, takes: a.num("takes", 3.0) as usize, steps: a.num("steps", 10.0) as u32, follow: a.num("follow", 1.0), brain: who } };
             trace.step("load", &m, &r, None);
             let body = touch::Body::of(&m, &r);
             let fields = field::Fields::of(&m, &r, &body);
@@ -327,7 +328,8 @@ fn run() -> Res<()> {
             let c = pick(&m, a.text("clip"))?;
             let body = touch::Body::of(&m, &r);
             let before = check::run(&m, &r, c, &body);
-            let (shaking, before) = (before.iter().any(|p| p.what == "shakes"), before.len());
+            let weight = |p: &[check::Problem]| p.iter().map(|p| p.weight()).sum::<f32>();
+            let (shaking, was, before) = (before.iter().any(|p| p.what == "shakes"), weight(&before), before.len());
             let mut clip = c.clone();
             clip.origin.by = "fix".into();
             let looped = limb::is_loop(c);
@@ -355,9 +357,15 @@ fn run() -> Res<()> {
             if looped { limb::close_loop(&mut clip); }
             cloth::follow(&m, &r, &mut clip, looped, &body, &fields);
             if looped { limb::close_loop(&mut clip); }
+            trace.step("cloth", &m, &r, Some(&clip));
+            let mut found = check::run(&m, &r, &clip, &body);
+            // Cleaning is only worth it when it is cleaner.
+            if weight(&found) > was && a.text("hands").is_none() && a.text("snap").is_none() {
+                say!("  cleaning made this clip worse ({:.1} against {was:.1}, less is better), so it is left as it was", weight(&found));
+                clip.frames.clone_from(&c.frames);
+                found = check::run(&m, &r, &clip, &body);
+            }
             export::save(model, Path::new(out), &m, std::slice::from_ref(&clip))?;
-            trace.step("cloth, save", &m, &r, Some(&clip));
-            let found = check::run(&m, &r, &clip, &body);
             say!("{out}: {before} problems before, {} after, {} ms{}", found.len(), t.elapsed().as_millis(), if looped { "; kept as a loop" } else { "" });
             report(&found, clip.fps);
         }

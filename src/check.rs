@@ -111,6 +111,9 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
         let at: Vec<Vec3> = w.iter().map(|w| w.m[hold].inverse().transform_point3(w.at(b)) * w.m[hold].to_scale_rotation_translation().0).collect();
         let way: Vec<Vec3> = at.windows(2).map(|x| x[1] - x[0]).collect();
         let step = 0.03 * r.height / 1.65 * 30.0 / c.fps;
+        // It may fly, but not be somewhere else at once.
+        let leap = (0..way.len()).map(|f| (f + 1, way[f].length(), if f > 0 { way[f - 1].length() } else { 0.0 }.max(way.get(f + 1).map_or(0.0, |x| x.length())))).filter(|(_, d, near)| *d > 6.0 * step && *d > near * 2.2).max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((f, d, _)) = leap { return Some((d, f, 0, b)); }
         let bad: Vec<(usize, f32)> = way.windows(2).enumerate().filter(|(_, x)| x[0].length() > step && x[1].length() > step && x[0].normalize().dot(x[1].normalize()) < -0.3).map(|(f, x)| (f + 1, x[0].length().min(x[1].length()))).collect();
         let (f, d) = bad.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1))?;
         Some((d, f, bad.len(), b))
@@ -118,8 +121,9 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
     twitch.sort_by(|a, b| b.0.total_cmp(&a.0));
     if let Some(&(d, f, _, b)) = twitch.first() {
         let many: usize = twitch.iter().map(|x| x.2).max().unwrap_or(1);
-        add(&mut out, "twitches", format!("what hangs at {}", m.nodes[b].name), f, d * cm, "cm there and back", "run fix", w[f].at(b));
-        if let Some(p) = out.last_mut() { p.frames = many; p.bone = Some(m.nodes[b].name.clone()); }
+        let once = twitch[0].2 == 0;
+        add(&mut out, if once { "leaps" } else { "twitches" }, format!("what hangs at {}", m.nodes[b].name), f, d * cm, if once { "cm in one frame" } else { "cm there and back" }, if once { "give the leg or arm next to it more time or room there" } else { "run fix" }, w[f].at(b));
+        if let Some(p) = out.last_mut() { p.frames = many.max(1); p.bone = Some(m.nodes[b].name.clone()); }
     }
 
     // A strike speeds up over several frames and may stop dead; a glitch comes out of nowhere, or is faster than any arm.

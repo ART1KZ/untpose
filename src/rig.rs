@@ -27,6 +27,8 @@ pub struct Rig {
     pub size: f32,
     /// Bones no role was found for: hair, cloth, straps and other followers.
     pub loose: Vec<usize>,
+    /// The file calls the left side right: it was named by somebody who stood in front of it.
+    #[serde(skip)] pub mirrored: bool,
 }
 
 impl Rig {
@@ -40,7 +42,7 @@ impl Rig {
         if min.x > max.x { (min, max) = (Vec3::ZERO, Vec3::ONE); }
         let root = m.order.first().copied().unwrap_or(0);
         let size = (max - min).max_element().max(1e-3);
-        Rig { kind: "no skeleton", roles: BTreeMap::from([("hips".to_owned(), root)]), legs: Vec::new(), forward: Vec3::Z, hinge: BTreeMap::new(), floor: min.y, hip_height: size * 0.5, height: (max.y - min.y).max(1e-3), metre: 1.0, size, loose: Vec::new() }
+        Rig { kind: "no skeleton", roles: BTreeMap::from([("hips".to_owned(), root)]), legs: Vec::new(), forward: Vec3::Z, hinge: BTreeMap::new(), floor: min.y, hip_height: size * 0.5, height: (max.y - min.y).max(1e-3), metre: 1.0, size, loose: Vec::new(), mirrored: false }
     }
 
     pub fn detect(m: &Model) -> Result<Rig, String> {
@@ -92,6 +94,23 @@ impl Rig {
         let stands = |role: &str| roles.get(role).is_some_and(|&h| (0..m.nodes.len()).any(|i| { let mut k = Some(i); while let Some(p) = k { if p == h { break; } k = m.nodes[p].parent; } k.is_some() && low[i] - lo < height * 0.05 }));
         if stands("hand.l") && stands("hand.r") && stands("foot.l") && stands("foot.r") {
             roles.retain(|k, _| !finger(k) && !["clavicle", "arm", "forearm", "hand", "thigh", "shin", "foot", "toe"].iter().any(|a| k.split('.').next() == Some(*a)));
+        }
+
+        // Feet point forward, whatever the names of the sides say.
+        let below = |top: usize, i: usize| { let mut k = Some(i); while let Some(p) = k { if p == top { return true; } k = m.nodes[p].parent; } false };
+        let feet: Vec<(usize, Vec3, f32)> = ["foot.l", "foot.r"].iter().filter_map(|s| {
+            let f = *roles.get(*s)?;
+            let own: Vec<bool> = (0..m.nodes.len()).map(|i| below(f, i)).collect();
+            let (mut sum, mut n, mut deep) = (Vec3::ZERO, 0, f32::MAX);
+            for (k, mesh) in m.meshes.iter().enumerate() { for (p, s) in m.deform(mesh, k, &m.rest(), &world).iter().zip(&mesh.skin) {
+                if s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).is_some_and(|x| own[x.0 as usize]) { sum += *p; n += 1; deep = deep.min(p.y); }
+            } }
+            (n > 0).then(|| (f, (sum / n as f32 - at(f)) * Vec3::new(1.0, 0.0, 1.0), deep))
+        }).collect();
+        let named = facing(&roles, &at);
+        let mirrored = feet.len() == 2 && feet.iter().all(|(_, v, _)| v.length() > height * 0.018 && v.normalize().dot(named) < -0.6);
+        if mirrored {
+            roles = roles.into_iter().map(|(k, i)| (match k.split_once('.') { Some((a, "l")) => format!("{a}.r"), Some((a, "r")) => format!("{a}.l"), _ => k }, i)).collect();
         }
 
         let mut kids = vec![Vec::new(); m.nodes.len()];
@@ -147,12 +166,15 @@ impl Rig {
         let forward = facing(&roles, &at);
         let used: std::collections::BTreeSet<usize> = roles.values().copied().chain(within).chain(legs.iter().flat_map(|l| l.bones.iter().copied())).collect();
         let loose = (0..m.nodes.len()).filter(|i| m.is_bone[*i] && !used.contains(i)).collect();
+        // The ground is where the soles are. A staff may reach below them, and a figure may stand on a base of its own.
+        let lo = feet.iter().map(|f| f.2).fold(f32::MAX, f32::min).max(lo);
+        let lo = if feet.len() == 2 && legs.len() == 2 && lo < f32::MAX { lo } else { hi - height };
         let size = if kind == "biped" { height } else { (max - min).max_element().max(height) };
         if at(hips).y - lo < height * 0.05 { return Err(format!("the pelvis is {:.2} m above the lowest skin of a body {height:.2} m high: the rest pose of this file is broken or most of its skin is invisible", at(hips).y - lo)); }
         // Nobody is taller than a house or smaller than a cup: such a file only counts in other units.
         let metre = if (0.12..=12.0).contains(&height) { 1.0 } else if (12.0..=1200.0).contains(&height) { 100.0 } else { height / 1.65 };
         let hinge = hinges(&world, &roles, &legs, forward);
-        Ok(Rig { floor: lo, size, kind, hip_height: at(hips).y - lo, height, metre, roles, legs, forward, hinge, loose })
+        Ok(Rig { floor: lo, size, kind, hip_height: at(hips).y - lo, height, metre, roles, legs, forward, hinge, loose, mirrored })
     }
 }
 
