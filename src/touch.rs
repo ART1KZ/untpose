@@ -29,7 +29,12 @@ pub struct Body { pub parts: Vec<Part>, pub joined: Vec<Vec<bool>>,
     /// Parts that one piece of cloth holds together below their joints: both legs in a long robe that has no bones of its own.
     pub sewn: Vec<Vec<bool>>,
     /// The bone two neighbouring parts turn around.
-    joint: Vec<Vec<usize>>, inside_at_rest: Vec<Vec<Vec<bool>>> }
+    joint: Vec<Vec<usize>>, inside_at_rest: Vec<Vec<Vec<bool>>>, sewn_in: std::sync::OnceLock<Vec<Sewn>> }
+
+/// A leg, cloth around it, and the triangles of the cloth that the skin of the leg goes through as the figure is drawn.
+type Sewn = (usize, usize, HashSet<usize>);
+/// Where a leg can be seen through cloth: which triangle of the cloth, and how far the skin is out there.
+pub type Poke = (u32, [u32; 3], f32);
 
 #[derive(Clone, Debug)]
 pub struct Hit { pub a: usize, pub b: usize, pub frame: usize, pub depth: f32, pub frames: usize, seen: Vec<usize>, pub at: Vec3, pub how: &'static str, pub bone: usize }
@@ -140,7 +145,7 @@ impl Body {
         let mut joint = vec![vec![0usize; count]; count];
         // From the body outwards, so that the first bone of the outer part is the joint.
         for &i in m.order.iter().rev() { if let (Some(a), Some(Some(b))) = (owner[i], m.nodes[i].parent.map(|p| owner[p])) { if a != b { joined[a][b] = true; joined[b][a] = true; joint[a][b] = i; joint[b][a] = i; } } }
-        let mut body = Body { parts, joined, joint, sewn: vec![vec![false; count]; count], inside_at_rest: Vec::new() };
+        let mut body = Body { parts, joined, joint, sewn: vec![vec![false; count]; count], inside_at_rest: Vec::new(), sewn_in: Default::default() };
         let rest = body.shape(m, &m.rest());
         body.sew(m, &rest, &owner);
         for p in &mut body.parts { sort(&mut p.tris, &rest); }
@@ -286,8 +291,9 @@ impl Body {
         out
     }
 
-    /// Legs and cloth, and the triangles of the cloth that the skin of the leg goes through as the figure is drawn.
-    fn sewn_in(&self, m: &Model, r: &Rig) -> Vec<(usize, usize, HashSet<usize>)> {
+    fn sewn_in(&self, m: &Model, r: &Rig) -> &[Sewn] { self.sewn_in.get_or_init(|| self.find_sewn_in(m, r)) }
+
+    fn find_sewn_in(&self, m: &Model, r: &Rig) -> Vec<Sewn> {
         let n = self.parts.len();
         // Cloth is often sewn through the skin at the waist: what is so at rest stays so.
         let rest = self.shape(m, &m.rest());
@@ -295,12 +301,13 @@ impl Body {
         legs.iter().flat_map(|a| (0..n).filter(|b| self.parts[*b].kind == Kind::Cloth).map(|b| (*a, b))).map(|(a, b)| (a, b, Body::cuts(&self.balls(a, &rest), &self.balls(b, &rest), None).into_iter().map(|x| x.cloth).collect())).collect()
     }
 
-    /// Where a leg can be seen through cloth, frame by frame: which triangle of the cloth, and how far the skin is out there.
-    pub fn pokes(&self, m: &Model, r: &Rig, c: &Clip) -> Vec<Vec<(u32, [u32; 3], f32)>> {
+    /// Where legs can be seen through cloth, frame by frame. `known` has the answer for frames that were asked about before.
+    pub fn pokes(&self, m: &Model, r: &Rig, c: &Clip, known: &(dyn Fn(usize) -> Option<Vec<Poke>> + Sync)) -> Vec<Vec<Poke>> {
         let unit = r.height / 1.65;
         let sewn = self.sewn_in(m, r);
-        c.frames.par_iter().map(|p| {
+        c.frames.par_iter().enumerate().map(|(f, p)| {
             if sewn.is_empty() { return Vec::new(); }
+            if let Some(x) = known(f) { return x; }
             let s = self.shape(m, p);
             // Most of the time nothing meets: only then is the rest of the body needed to tell what can be seen.
             let some: std::collections::BTreeMap<usize, Balls> = sewn.iter().flat_map(|x| [x.0, x.1]).collect::<std::collections::BTreeSet<_>>().into_iter().map(|p| (p, self.balls(p, &s))).collect();
@@ -387,7 +394,7 @@ impl Body {
                 }
             } }
             let round: Vec<Balls> = if sewn.is_empty() { Vec::new() } else { (0..n).map(|p| self.balls(p, &s)).collect() };
-            for (a, b, but) in &sewn {
+            for (a, b, but) in sewn {
                 let cuts = Body::cuts(&round[*a], &round[*b], Some(but));
                 if let Some((long, at, bone)) = self.shows(*b, m, cuts, &round, unit) { found.push(Hit { a: *a, b: *b, frame: f, depth: long, frames: 1, seen: vec![f], at, how: "shows through", bone }); }
             }

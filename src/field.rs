@@ -166,6 +166,9 @@ impl Fields {
         Fields { grids, balls, rest: w.m, shells, holders }
     }
 
+    /// The bones that carry something of a body.
+    pub fn bones(&self) -> impl Iterator<Item = usize> + '_ { self.grids.iter().map(|g| g.bone).chain(self.balls.iter().map(|b| b.0)) }
+
     pub fn place(&self, w: &World) -> Placed<'_> { self.place_by(&|i| w.m[i]) }
 
     /// For a moment between two frames only the bones that carry a grid are asked for.
