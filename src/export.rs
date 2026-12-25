@@ -59,8 +59,10 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
     // Clips with the same name are replaced, all others stay.
     if !doc["animations"].is_array() { doc["animations"] = json!([]); }
     let list = doc["animations"].as_array_mut().expect("array");
-    list.retain(|a| !clips.iter().any(|c| a["name"].as_str().unwrap_or("clip") == c.name));
-    list.extend(anims);
+    for new in anims {
+        let same = |a: &Value| a["name"].as_str().unwrap_or("clip") == new["name"].as_str().unwrap_or("clip");
+        match list.iter().position(same) { Some(i) => list[i] = new, None => list.push(new) }
+    }
     if list.is_empty() { doc.as_object_mut().expect("object").remove("animations"); }
     doc["buffers"][0]["byteLength"] = json!(bin.len());
     let text = serde_json::to_vec(&doc)?;

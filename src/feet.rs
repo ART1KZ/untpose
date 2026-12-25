@@ -81,6 +81,29 @@ fn fill_gaps(on: &mut [bool], keep: bool, gap: usize) {
     }
 }
 
+/// A step takes a third to half a second. Between two keys that put a foot on different spots
+/// it stands before and after the moment it moves fastest, instead of hovering all the way.
+pub fn steps(m: &Model, r: &Rig, c: &Clip, marks: &[usize], told: &mut [[bool; 2]]) {
+    let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
+    let half = (c.fps * 0.2).round() as usize;
+    for (k, s) in soles(m, r).iter().enumerate() {
+        for x in marks.windows(2) {
+            let (a, b) = (x[0], x[1]);
+            if !told[a][k] || !told[b][k] || b - a <= half * 2 + 2 || told[a..=b].iter().all(|t| t[k]) { continue; }
+            // Up in the air on purpose, as in a jump: leave it alone.
+            let other = (a..=b).filter(|f| soles_low(&soles(m, r), &w[*f], 1 - k, r)).count();
+            if other * 2 < b - a { continue; }
+            let speed = |f: usize| { let d = s.ball_at(&w[f + 1]) - s.ball_at(&w[f]); Vec3::new(d.x, 0.0, d.z).length() };
+            let soft = |f: usize| (f.saturating_sub(2).max(a)..(f + 3).min(b)).map(speed).sum::<f32>();
+            let mid = (a + half..b.saturating_sub(half)).max_by(|x, y| soft(*x).total_cmp(&soft(*y))).unwrap_or((a + b) / 2);
+            for f in a..=mid.saturating_sub(half).max(a) { told[f][k] = true; }
+            for f in (mid + half).min(b)..=b { told[f][k] = true; }
+        }
+    }
+}
+
+fn soles_low(all: &[Sole], w: &World, k: usize, r: &Rig) -> bool { all.get(k).is_some_and(|s| s.lowest(w) < r.hip_height * 0.08) }
+
 /// Lowers the pelvis where a leg is too short to put its foot on the ground.
 fn sink(m: &Model, r: &Rig, c: &mut Clip, told: &[[bool; 2]]) {
     let n = c.frames.len();
@@ -106,7 +129,7 @@ fn sink(m: &Model, r: &Rig, c: &mut Clip, told: &[[bool; 2]]) {
     }
 }
 
-pub fn plant(m: &Model, r: &Rig, c: &mut Clip, contacts: &[[bool; 2]], told: &[[bool; 2]], looped: bool) -> Vec<Vec<(usize, usize)>> {
+pub fn plant(m: &Model, r: &Rig, c: &mut Clip, contacts: &[[bool; 2]], told: &[[bool; 2]], marks: &[usize], looped: bool) -> Vec<Vec<(usize, usize)>> {
     sink(m, r, c, told);
     let mut all = Vec::new();
     let n = c.frames.len();
@@ -137,6 +160,9 @@ pub fn plant(m: &Model, r: &Rig, c: &mut Clip, contacts: &[[bool; 2]], told: &[[
         let w: Vec<World> = turned.iter().map(|p| World::of(m, p)).collect();
         let mut shift = vec![Vec3::ZERO; n];
         let spot_of = |a: usize, b: usize| -> Vec3 {
+            // Keys say where the foot belongs; the frames around them may drift.
+            let keys: Vec<Vec3> = marks.iter().filter(|f| **f >= a && **f <= b && must.as_ref().is_some_and(|t| t[**f])).map(|f| s.ball_at(&w[*f])).collect();
+            if !keys.is_empty() { return keys.iter().sum::<Vec3>() / keys.len() as f32; }
             // The spot the foot stands on is where it is slowest, not where it happens to touch first.
             let slow = |f: usize| s.ball_at(&w[f]).distance(s.ball_at(&w[(f + 1).min(n - 1)]));
             let calm = (a..=b).min_by(|x, y| slow(*x).total_cmp(&slow(*y))).unwrap_or(a);

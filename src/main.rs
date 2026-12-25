@@ -79,7 +79,9 @@ fn view(m: &model::Model, r: &rig::Rig, p: &model::Pose, s: Shot) -> render::Can
 }
 
 fn pick<'a>(m: &'a model::Model, name: Option<&String>) -> Res<&'a model::Clip> {
-    let c = match name { None => m.clips.first(), Some(n) => m.clips.iter().find(|c| &c.name == n).or_else(|| n.parse::<usize>().ok().and_then(|i| m.clips.get(i))) };
+    // Files often carry empty side clips: without a name take the one that moves the most bones.
+    let moves = |c: &model::Clip| (0..m.nodes.len()).filter(|i| m.is_bone[*i] && c.frames.iter().any(|p| p.local[*i].r.angle_between(m.nodes[*i].rest.r) > 0.01)).count();
+    let c = match name { None => m.clips.iter().rev().max_by_key(|c| moves(c)), Some(n) => m.clips.iter().find(|c| &c.name == n).or_else(|| n.parse::<usize>().ok().and_then(|i| m.clips.get(i))) };
     c.ok_or_else(|| format!("no such clip; this file has: {}", m.clips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")).into())
 }
 
@@ -200,8 +202,10 @@ fn run() -> Res<()> {
                 arms::unsnap(&m, &r, &mut clip);
                 hands(&m, &r, &mut clip, &keys)?;
                 if !mo.contacts.is_empty() || o.brain.is_none() { for n in air::fly(&m, &r, &mut clip) { say!("  {n}"); } }
-                let told = fill::told(&keys, clip.frames.len());
-                feet::plant(&m, &r, &mut clip, &mo.contacts, &told, false);
+                let mut told = fill::told(&keys, clip.frames.len());
+                let marks: Vec<usize> = keys.iter().map(|k| (((k.t - keys[0].t) * fill::FPS).round() as usize).min(clip.frames.len() - 1)).collect();
+                feet::steps(&m, &r, &clip, &marks, &mut told);
+                feet::plant(&m, &r, &mut clip, &mo.contacts, &told, &marks, false);
                 let caps = cloth::body(&m, &r);
                 arms::clear(&m, &r, &mut clip, &caps, &[]);
                 if let (Some(p), Some(node)) = (&thing, held) {
@@ -226,7 +230,7 @@ fn run() -> Res<()> {
             let out = rest.first().ok_or("walk needs <out.glb>")?;
             let o = gait::Walk { gait: opt("--gait").cloned().unwrap_or_else(|| "walk".into()), speed: num("--speed", 1.0), time: num("--time", 3.0), seed: num("--seed", 1.0) as u64 };
             let mut clip = gait::walk(&m, &r, &o)?;
-            feet::plant(&m, &r, &mut clip, &[], &[], false);
+            feet::plant(&m, &r, &mut clip, &[], &[], &[], false);
             let chains = cloth::follow(&m, &r, &mut clip, false);
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
             say!("{out}: {} on {} legs, {} followers, {} ms", o.gait, r.legs.len(), chains, t.elapsed().as_millis());
@@ -253,7 +257,7 @@ fn run() -> Res<()> {
                 let k = solve::Key { grip_l: Some(shape.clone()), grip_r: Some(shape.clone()), ..Default::default() };
                 hands(&m, &r, &mut clip, &[k.clone(), solve::Key { t: 1e6, ..k }])?;
             }
-            feet::plant(&m, &r, &mut clip, &[], &[], looped);
+            feet::plant(&m, &r, &mut clip, &[], &[], &[], looped);
             arms::clear(&m, &r, &mut clip, &cloth::body(&m, &r), &[]);
             if looped { limb::close_loop(&mut clip); }
             cloth::follow(&m, &r, &mut clip, looped);
