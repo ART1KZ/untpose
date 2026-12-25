@@ -10,14 +10,14 @@ livebone example punch > my.json                a motion that works, to start fr
 livebone move hero.glb my.json out.glb --show out.jpg
 ```
 
-`out.jpg` holds the frames and, below them, the worst places close up from two sides. The report names them with the time and what to change.
+`out.jpg` holds the frames with their seconds, the keys from the front and the worst places close up from two sides. The report names every flaw with its time, its size and what to change.
 
 ## What it does
 
 | Command | Result |
 |---|---|
 | `move` | a full motion through a few keys: three takes, the best one kept |
-| `pose` | single poses from a few hints, with real contacts and settled cloth |
+| `pose` | single poses from a few hints, with real contacts and settled cloth; `--show` draws them in two seconds |
 | `fix` | cleans a clip you already have, such as a recording: feet, hair, cloth, nothing through anything. Loops stay loops, clips that run in place stay in place (`--travel` lets them go) |
 | `check` | what a viewer would notice: sliding and floating feet, broken joints, glitches, lost balance, a body that speeds up harder than legs can push, and any part passing through any other, measured on the real skin |
 | `walk` | walk, trot or gallop for a rig with any number of legs; people look better with `move` |
@@ -26,16 +26,16 @@ livebone move hero.glb my.json out.glb --show out.jpg
 | `rig`, `apply` | what every bone is for; a motion file put on another model |
 | `mcp <folder>` | the same tools for an agent over MCP, limited to one folder |
 
-Works with GLB and VRM. Bones are recognised by common names (Unity, Mixamo, Blender, VRM and others), legs also by shape. The same keys fit every body: they are told in metres of a person whose pelvis stands at 1.0. The result is a GLB with everything the source had; a clip of the same name is replaced, the others stay. FBX and compressed files (Draco, meshopt) have to be converted first.
+Works with GLB and VRM. Bones are recognised by common names (Unity, Mixamo, Blender, VRM and others), legs also by shape. The same keys fit every body: they are told in metres of an average person whose pelvis stands at 1.0, and where an arm is shorter the hand goes that way as far as it can. Files in centimetres work too. The result is a GLB with everything the source had; a clip of the same name is replaced, the others stay. FBX and compressed files (Draco, meshopt) have to be converted first.
 
 ## How it works
 
-1. **The brain invents.** A motion model trained on recordings of people gets only what the keys say, a wrist here, a foot there. Everything else is its own, which is why the result does not look like a puppet.
+1. **The brain invents.** A motion model trained on recordings of people hears only what it was trained to hear: the pelvis, hands and feet, or a whole pose. It draws a first draft from them. What a key says about the trunk, an elbow or the head is then put into the pose the brain itself has drawn at that moment, and the brain makes the motion again through its own corrected poses. Nothing between the keys comes from a formula, which is why the result does not look like a puppet.
 2. **One calculation fits.** Keys, standing feet, the ground, flight, balance, joint ranges, a second hand on a handle and all contacts between body parts are solved together over the whole clip, so that no correction undoes another. Contacts are measured in small distance grids, one per bone, built from the skin itself.
-3. **Hair and cloth follow** as chains that feel the same skin. A skirt opens around the legs; an arm goes around the skirt.
+3. **Hair and cloth follow** as chains that feel the same skin. A skirt opens around the legs, and a hand on it presses it in.
 4. **The check chooses** the cleanest take and tells what is left.
 
-A two-second motion takes about ten seconds the first time and about four when the keys were seen before.
+A two-second motion takes about 15 seconds the first time and about 8 when the keys were seen before (8-core laptop on battery, three takes).
 
 ## The motion brain
 

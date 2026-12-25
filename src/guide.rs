@@ -2,25 +2,29 @@
 
 pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
   livebone demo person hero.glb              no character at hand? here is one
-  livebone look hero.glb look.png            see the model and what its bones are for
-  livebone example punch > my.json           start from a motion that works: punch, cut, jump, laugh
+  livebone look hero.glb look.png            see the model
+  livebone example punch > my.json           start from a motion that works: punch, kick, cut, jump, wave, laugh, bow, walk
   livebone move hero.glb my.json out.glb --show out.jpg
-                                             three takes, the best one saved, frames and the worst places in out.jpg
-  Read the report, look at the picture, change the keys, run again. A run with keys seen before takes seconds.
+                                             three takes, the best one saved, one picture that shows it all
+  Read the report, look at the picture, change the keys, run again. Keys seen before need no new thinking.
+  Unsure about a pose? livebone pose hero.glb my.json p.glb --show p.jpg draws every key by itself in two seconds.
 
 KEYS   {"keys": [...], "prop": {...}, "face": {...}}
-  Space: metres of a person whose pelvis stands at 1.0. +x to the left of the body, +y up, +z forward.
-  The same numbers fit every model. Only t is needed; WHAT YOU LEAVE OUT IS INVENTED, and that is what makes it alive.
-  Say what matters (where the fist lands, where a foot steps) and nothing else.
+  Space: metres of an average person whose pelvis stands at 1.0. +x to the left of the body, +y up, +z forward.
+  The same numbers fit every model: where an arm is shorter, the hand goes that way as far as it can.
+  Only t is needed. WHAT YOU LEAVE OUT IS INVENTED, not kept from the key before, and that is what makes it alive.
+  Say what matters (where the fist lands, where a foot steps, how the trunk leans) and nothing else.
   t                      seconds; keys at least 0.04 apart, at most 10 s in all
   hips [x,y,z]           standing 0.95-1.0, fighting stance 0.85-0.9, lunge 0.7-0.75, squat 0.5
   hips_yaw hips_lean chest_yaw chest_lean chest_side      degrees; + turns or leans to the left / forward
-  hand.l hand.r          the wrist. Straight arm: about 0.55 from the shoulder; shoulders are at y 1.4, x +-0.17
+  hand.l hand.r          the wrist. Shoulders are at y 1.4, x +-0.17, a straight arm is 0.55: hanging down it ends at y 0.88.
+                         The same spot in two keys in a row holds the hand there
   look [x,y,z]           the point the eyes are on; the head follows
-  foot.l foot.r          {"at":[x,z], "yaw":deg, "heel":deg raised, "up":height}. The same spot in two keys keeps the foot planted,
-                         two spots make a step between them. Leave both out while the body is in the air
-  fingers.l/r palm.l/r   directions, for a hand that must show something
-  elbow.l/r knee.l/r head     only when the side matters
+  foot.l foot.r          {"at":[x,z], "yaw":deg, "heel":deg, "up":height}. "at" is the middle of the sole. heel + lifts the heel,
+                         - lifts the toes; up lifts the whole foot. The same spot in two keys keeps the foot planted, two spots
+                         make a step. Let one foot stand while the other steps. In the air leave both out
+  fingers.l/r palm.l/r   directions [x,y,z], for a hand that must show something
+  elbow.l/r knee.l/r     a point on the side where it bends; only when the side matters.    head: the point of the head joint
   grip.l grip.r          fist, flat, relaxed, spread, claw, point, grip:<radius in cm>; stays until changed
   blade                  direction of the held thing
 PROP   {"kind":"blade"|"stick", "length":70, "radius":1.6, "handle":26, "hand":"r", "second":13}   centimetres; second = other hand down the handle
@@ -35,10 +39,10 @@ WHAT MAKES IT GOOD
   Feeling. Show it with the whole body and let the face be seen: look at something, do not hide the head.
   Few keys. Four to seven. When it looks like a puppet, delete keys before adding any.
 
-OPTIONS OF move
-  --show out.jpg  frames and the worst places     --takes 3   variants to choose from      --seed 2   other variants
-  --natural       time for the weight             --snap 0.5  anime rhythm: fast parts faster, poses longer
-  --brain none|host:port   plain curves, or a motion brain on another computer; by default the one of this computer is woken by itself
+THE PICTURE   frames in reading order, a red time is a key; the keys from the front; the worst places from two sides, numbered as in the report
+THE REPORT    "flaws in each take, less is better", then every flaw with its second, its size and what to change. Under 5 is clean to the eye.
+              A clean report does not mean a good motion: look at it, best as a film.
+NEXT          --seed 2 another idea   --takes 6 more to choose from   --snap 0.5 anime rhythm   livebone move --help   all options
 
 LOOK CLOSER
   livebone check out.glb --show bad.png                 every flaw a viewer would see, close up from two sides
