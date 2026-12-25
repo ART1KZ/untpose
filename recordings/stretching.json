@@ -1,0 +1,6 @@
+{
+  "recording": {"file": "people:stretching"},
+  "face": {"moods": [{"t": 0, "mood": "tired", "strength": 0.9}, {"t": 1.0, "mood": "yawn", "strength": 1}, {"t": 3.9, "mood": "tired", "strength": 1}]},
+  "breath": [{"t": 0, "breath": "deep", "strength": 1}, {"t": 0.8, "breath": "gasp", "strength": 0.9}, {"t": 4.0, "breath": "sigh", "strength": 1}],
+  "keys": []
+}

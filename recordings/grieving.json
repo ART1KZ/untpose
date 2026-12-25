@@ -1,0 +1,6 @@
+{
+  "recording": {"file": "people:grieving"},
+  "face": {"moods": [{"t": 0, "mood": "sad", "strength": 0.7}, {"t": 0.6, "mood": "sad", "strength": 1}]},
+  "breath": [{"t": 0, "breath": "calm", "strength": 1}, {"t": 0.6, "breath": "sob", "strength": 1}],
+  "keys": []
+}

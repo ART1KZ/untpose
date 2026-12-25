@@ -4,6 +4,9 @@ pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
   livebone demo person hero.glb              no character at hand? here is one
   livebone look hero.glb look.png            see the model
   livebone example punch > my.json           start from a motion that works: punch, kick, cut, jump, wave, laugh, startle, tired, bow, walk
+  livebone example laughing > my.json        a feeling: take a person who was recorded, no pose anybody thinks up is half as alive. There are:
+                                             laughing cheering greeting relieved stretching thinking explaining presenting shrugging refusing
+                                             embarrassed surprised worried afraid cowering hurt crying grieving angry
   livebone move hero.glb my.json out.glb --show out.jpg
                                              three takes, the best one saved, one picture that shows it all
   Read the report, look at the picture, change the keys, run again. Keys seen before need no new thinking.
@@ -53,13 +56,13 @@ ROOM   "room": [{"name":"Bench", "size":[1.2,0.45,0.4], "at":[0,-0.25], "yaw":0,
        Step on it: "foot.l": {"at":[..],"up":0.2} with the height of the top. Touch: "touch.r": "Wall:0.5:front" is the side the body is on,
        "over" its top, "back" the far side; grip.r "grip:3" closes around an edge or a rail. look can be "Bench" too.
 RECORDING "recording": {"file":"guitar.bvh", "from":2.0, "to":6.0, "clip":"name", "mirror":false}   a person who was recorded moves the body: BVH, GLB or
-       VRM in the folder of the keys. "head":false leaves the head to the keys (a violinist holds the violin with the chin). The keys then say only what is different, above all what the hands touch; even no keys at all are fine
+       VRM in the folder of the keys, or "people:laughing" from inside the program. "head":false leaves the head to the keys (a violinist holds the violin with the chin). The keys then say only what is different, above all what the hands touch; even no keys at all are fine
 PROP   {"kind":"blade"|"stick", "length":70, "radius":1.6, "handle":26, "hand":"r", "second":13}   centimetres; second = other hand down the handle
        {"bone":"Staff", "hand":"l"} is something the model holds already; `livebone rig` names it. "blade" in a key says where it points.
 BREATH "breath": [{"t":0,"breath":"calm|deep|fast|pant|gasp|hold|out|sigh|sob|laugh","strength":1}]   without it she breathes quietly, and out with every accent.
        A strong breath also opens the lips: "deep" and then "sigh" is a visible "phew"
 FACE   {"moods":[{"t":0,"mood":"smile|laugh|smirk|serious|angry|tired|sad|surprised","strength":1}],
-        or a mixture: flinch scared brave shy relief pain effort shout disgust
+        or a mixture: flinch scared brave shy relief pain effort shout disgust yawn
         "gaze":[{"t":1,"to":[left,up] degrees}], "say":[{"t":0.5,"text":"..."}], "anime":0..1}
 
 LOOP   "loop": 4.0     one round takes four seconds and ends as it began, with fingers, breath, hair and cloth: waiting, walking, breathing. The first
@@ -115,7 +118,7 @@ pub const EXAMPLES: [(&str, &str); 10] = [
 ];
 
 pub fn example(name: &str) -> Result<&'static str, String> {
-    EXAMPLES.iter().find(|e| e.0 == name).map(|e| e.1).ok_or_else(|| format!("no example '{name}', there are: {}", EXAMPLES.map(|e| e.0).join(", ")))
+    EXAMPLES.iter().find(|e| e.0 == name).map(|e| e.1).or_else(|| crate::people::find(name).map(|p| p.keys)).ok_or_else(|| format!("no example '{name}', there are: {}; and recorded people: {}", EXAMPLES.map(|e| e.0).join(", "), crate::people::names()))
 }
 
 #[cfg(test)]

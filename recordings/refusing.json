@@ -1,0 +1,6 @@
+{
+  "recording": {"file": "people:refusing"},
+  "face": {"moods": [{"t": 0, "mood": "disgust", "strength": 0.7}, {"t": 0.3, "mood": "disgust", "strength": 1}]},
+  "breath": [{"t": 0, "breath": "hold", "strength": 1}, {"t": 1.8, "breath": "out", "strength": 1}],
+  "keys": []
+}

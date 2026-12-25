@@ -1,0 +1,6 @@
+{
+  "recording": {"file": "people:explaining"},
+  "face": {"moods": [{"t": 0, "mood": "smile", "strength": 0.7}, {"t": 0.4, "mood": "smile", "strength": 1}]},
+  "breath": [{"t": 0, "breath": "calm", "strength": 1}],
+  "keys": []
+}

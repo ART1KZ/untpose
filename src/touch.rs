@@ -75,6 +75,13 @@ pub fn carried(m: &Model, r: &Rig) -> Vec<usize> {
 }
 
 impl Body {
+    /// How much of the clothes between two parts gives way. A sleeve sinks into a jacket, a bare hand on it does not.
+    pub fn gives(&self, a: usize, b: usize) -> f32 {
+        let sleeve = |p: usize| self.parts[p].name.ends_with("upper arm") || self.parts[p].name.ends_with("forearm");
+        let one = |p: usize, other: usize| if sleeve(p) || sleeve(other) { self.parts[p].padding } else { 0.0 };
+        one(a, b) + one(b, a)
+    }
+
     pub fn of(m: &Model, r: &Rig) -> Body {
         let n = m.nodes.len();
         let mut parts: Vec<Part> = Vec::new();
@@ -186,6 +193,15 @@ impl Body {
             far.sort_by(f32::total_cmp);
             body.parts[i].padding = ((far[far.len() * 3 / 4] - flesh) * 0.8).clamp(0.0, 0.06) * unit;
         }
+        // So does a wide jacket under the arms: people let them hang in it, and only a doll holds them off.
+        if let (Some(hips), Some(l), Some(r_)) = (r.get("hips"), r.get("arm.l"), r.get("arm.r")) { if let Some(p) = body.parts.iter_mut().find(|p| p.bones.contains(&hips)) {
+            let (a, z) = (w.at(hips), (w.at(l) + w.at(r_)) * 0.5);
+            let (side, long) = ((w.at(l) - w.at(r_)).normalize_or(Vec3::X), a.distance(z).max(1e-6));
+            let up = (z - a) / long;
+            let mut far: Vec<f32> = p.verts.iter().map(|v| rest[v.0 as usize][v.1 as usize] - a).filter(|x| (0.3..0.85).contains(&(x.dot(up) / long))).map(|x| x.dot(side).abs() / unit).collect();
+            far.sort_by(f32::total_cmp);
+            if far.len() > 30 { p.padding = ((far[far.len() * 95 / 100] - 0.15) * 0.9).clamp(0.0, 0.06) * unit; }
+        } }
         let solids: Vec<Option<Solid>> = body.parts.iter().map(|p| (p.kind == Kind::Solid).then(|| Solid::of(p, &rest))).collect();
         body.inside_at_rest = (0..count).map(|a| (0..count).map(|b| match &solids[b] {
             Some(near) if a != b => body.parts[a].verts.par_iter().map(|v| near.holds(rest[v.0 as usize][v.1 as usize])).collect(),
@@ -411,7 +427,7 @@ impl Body {
                     if let Some((d, at, i)) = self.into(a, b, &s, &solids, &w, unit) {
                         // Flesh gives way a little; hair, cloth and steel do not.
                         let flesh = self.parts[a].kind == Kind::Solid;
-                        let limit = match (flesh, self.joined[a][b]) { (true, true) if !self.trunk(a) && !self.trunk(b) => 0.05, (true, true) => 0.035, (true, false) => 0.012, _ => 0.007 } * unit + if flesh { self.parts[a].padding + self.parts[b].padding } else { 0.0 };
+                        let limit = match (flesh, self.joined[a][b]) { (true, true) if !self.trunk(a) && !self.trunk(b) => 0.05, (true, true) => 0.035, (true, false) => 0.012, _ => 0.007 } * unit + if flesh { self.gives(a, b) } else { 0.0 };
                         if d > limit { found.push(Hit { a, b, frame: f, depth: d, frames: 1, seen: vec![f], at, how: "goes into", bone: { let v = self.parts[a].verts[i]; let mesh = &m.meshes[v.0 as usize]; mesh.skin.get(v.1 as usize).map_or(mesh.node, main_bone) } }); }
                     }
                 }

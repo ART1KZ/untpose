@@ -1,0 +1,6 @@
+{
+  "recording": {"file": "people:surprised"},
+  "face": {"moods": [{"t": 0, "mood": "serious", "strength": 0.2}, {"t": 0.15, "mood": "surprised", "strength": 1}]},
+  "breath": [{"t": 0, "breath": "calm", "strength": 1}, {"t": 0.15, "breath": "gasp", "strength": 1}, {"t": 0.7, "breath": "hold", "strength": 1}],
+  "keys": []
+}

@@ -110,8 +110,10 @@ fn looks(json: &serde_json::Value, pieces: &[(usize, usize)], count: &[usize]) -
 }
 
 /// The JSON of a file and its buffers, whether they sit inside the GLB or beside it.
-pub fn open(path: &Path) -> Res<(serde_json::Value, Vec<Vec<u8>>)> {
-    let raw = std::fs::read(path)?;
+pub fn open(path: &Path) -> Res<(serde_json::Value, Vec<Vec<u8>>)> { opened(std::fs::read(path)?, path) }
+
+/// `path` is where files lie that it names.
+fn opened(raw: Vec<u8>, path: &Path) -> Res<(serde_json::Value, Vec<Vec<u8>>)> {
     let glb = raw.starts_with(b"glTF");
     let raw = if glb { raw } else { crate::files::text(raw)? };
     let (json, inner) = if glb {
@@ -244,8 +246,11 @@ fn own_vertices(mut m: Mesh) -> Mesh {
 }
 
 impl Model {
-    pub fn load(path: &Path) -> Res<Self> {
-        let (mut json, buffers) = open(path)?;
+    pub fn load(path: &Path) -> Res<Self> { Self::of(open(path)?, path) }
+    /// A file that is part of the program.
+    pub fn inside(raw: &[u8]) -> Res<Self> { let path = Path::new(""); Self::of(opened(raw.to_vec(), path)?, path) }
+
+    fn of((mut json, buffers): (serde_json::Value, Vec<Vec<u8>>), path: &Path) -> Res<Self> {
         // Textures that exist only in a newer format have no plain source; the reader insists on one.
         let images = json["images"].as_array().map_or(0, Vec::len);
         for t in json["textures"].as_array_mut().into_iter().flatten().filter(|t| t["source"].is_null()) {
@@ -275,6 +280,8 @@ impl Model {
             }
             Arc::new(all)
         }).collect();
+        // A file with nothing but a clip has no skin that would tell which nodes are bones: then all of them are.
+        if doc.skins().len() == 0 && doc.meshes().len() == 0 { is_bone.fill(true); }
         // A missing or unknown picture must not stop anyone from animating.
         let textures: Vec<Texture> = (0..doc.images().len()).into_par_iter().map(|i| picture(path, &doc, i, &buffers).unwrap_or(Texture { w: 1, h: 1, px: vec![[170, 170, 170, 255]] })).collect();
         let mut meshes = Vec::new();

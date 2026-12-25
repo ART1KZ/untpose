@@ -341,14 +341,38 @@ pub fn words(name: &str) -> Vec<String> {
 
 fn finger(role: &str) -> bool { ["thumb", "index", "middle", "ring", "little"].iter().any(|f| role.starts_with(f)) }
 
+/// Bones as in the skeletons of Acclaim, which most free recordings go back to.
+fn by_latin(name: &str) -> Option<String> {
+    let whole = match name { "root" => "hips", "lowerneck" => "neck", "head" => "head", _ => "" };
+    if !whole.is_empty() { return Some(whole.into()); }
+    let side = name.chars().next().filter(|c| matches!(c, 'l' | 'r'))?;
+    let part = match &name[1..] { "clavicle" => "clavicle", "humerus" => "arm", "radius" => "forearm", "hand" => "hand", "femur" => "thigh", "tibia" => "shin", "foot" => "foot", "toes" => "toe", _ => return None };
+    Some(format!("{part}.{side}"))
+}
+
 /// What the names say, each word understood by its neighbours: a "leg" beside a "shin" is a thigh, a "finger" beside a "thumb"
 /// is counted from the hand and not from the thumb.
 fn told(m: &Model, names: &[String], bones: bool) -> Vec<(String, usize)> {
     let mine: Vec<usize> = m.order.iter().copied().filter(|i| m.is_bone[*i] == bones).collect();
-    let has = |x: &str| mine.iter().any(|i| words(&names[*i]).iter().any(|w| w == x));
+    let said: std::collections::HashSet<String> = mine.iter().flat_map(|i| words(&names[*i])).collect();
+    let has = |x: &str| said.contains(x);
     let (leg, thumb) = ((has("shin") || has("calf")) && !has("thigh") && !has("upleg"), has("thumb"));
+    // Motion capture calls a bone by the joint it starts at: collar, shoulder, elbow, wrist. There a shoulder is the upper arm. Beside
+    // the usual names the same words are helpers, so they only count where nothing else names that part.
+    let upper = !has("arm") && !has("upperarm");
+    let by_joint: [(&str, &str, bool); 4] = [
+        ("shoulder", "arm", upper && (has("collar") || has("clavicle"))),
+        ("elbow", "forearm", !has("forearm") && !has("lowerarm") && upper),
+        ("hip", "thigh", !has("thigh") && !has("leg") && !has("upleg") && !has("upperleg")),
+        ("knee", "shin", !has("shin") && !has("calf") && !has("leg") && !has("lowerleg")),
+    ];
+    // The files of the CMU library name the bones of an anatomist, the side glued to them.
+    let latin = has("lfemur") && has("rfemur") || has("lhumerus") && has("rhumerus");
     mine.iter().filter_map(|&i| {
         let w = words(&names[i]);
+        if latin && let Some(r) = by_latin(&w.concat()) { return Some((r, i)); }
+        let side = w.iter().find_map(|x| match x.as_str() { "left" | "l" => Some('l'), "right" | "r" => Some('r'), _ => None });
+        if let (Some(s), Some((_, r, true))) = (side, by_joint.iter().find(|j| w.iter().any(|x| x == j.0) && w.iter().all(|x| x == j.0 || matches!(x.as_str(), "left" | "l" | "right" | "r")))) { return Some((format!("{r}.{s}"), i)); }
         let r = by_name(&names[i]);
         if leg && w.iter().any(|x| x == "leg") && !w.iter().any(|x| x == "lower" || x == "upper" || x == "up") { return Some((r?.replace("shin", "thigh"), i)); }
         if thumb && w.iter().any(|x| x == "finger") {
@@ -476,6 +500,43 @@ mod tests {
             assert_eq!(by_name(name).unwrap_or_default(), role, "{name}");
         }
         assert_eq!(words("BustLeft01"), ["bust", "left", "01"]);
+    }
+
+    /// A small body of bare bones in the shape of a T, as recordings come: name, name of the one before, place.
+    fn bare(bones: &[(&str, &str, [f32; 3])]) -> Model {
+        let mut m = Model::load(&{ let p = std::env::temp_dir().join(format!("livebone-bare-{}-{}.glb", std::process::id(), bones[0].0)); crate::demo::write("person", &p).unwrap(); p }).unwrap();
+        m.meshes.clear();
+        let one = m.nodes[0].clone();
+        let place = |n: &str| bones.iter().find(|b| b.0 == n).map_or(Vec3::ZERO, |b| Vec3::from(b.2));
+        m.nodes = bones.iter().map(|(n, up, at)| { let mut x = one.clone(); x.name = (*n).into(); x.parent = bones.iter().position(|b| b.0 == *up); x.rest = crate::model::Trs { t: Vec3::from(*at) - place(up), r: glam::Quat::IDENTITY, s: Vec3::ONE }; x }).collect();
+        m.is_bone = vec![true; bones.len()];
+        m.order = (0..bones.len()).collect();
+        m.clips.clear();
+        m
+    }
+
+    #[test]
+    fn recordings_that_name_joints_keep_their_arms() {
+        for (hips, spine, neck, names) in [
+            ("root", "thorax", "lowerneck", ["clavicle", "humerus", "radius", "hand", "femur", "tibia", "foot", "toes"]),
+            ("Hips", "Chest", "Neck", ["Collar", "Shoulder", "Elbow", "Wrist", "Hip", "Knee", "Ankle", "Toe"]),
+            ("Hip", "Chest", "Neck", ["Clavicle", "Shoulder", "Forearm", "Hand", "Thigh", "Shin", "Foot", "Toe"]),
+        ] {
+            let at = [[0.05, 1.4, 0.0], [0.18, 1.4, 0.0], [0.45, 1.4, 0.0], [0.7, 1.4, 0.0], [0.1, 0.9, 0.0], [0.1, 0.5, 0.0], [0.1, 0.08, 0.0], [0.1, 0.02, 0.12]];
+            let mut own = Vec::new();
+            for (s, long, x) in [("l", "Left", 1.0), ("r", "Right", -1.0)] { for (k, n) in names.iter().enumerate() {
+                let call = |n: &str| if hips == "root" { format!("{s}{n}") } else if hips == "Hip" { format!("{}{n}", s.to_uppercase()) } else { format!("{long}{n}") };
+                own.push((call(n), match k { 0 => spine.to_owned(), 4 => hips.to_owned(), _ => call(names[k - 1]) }, [at[k][0] * x, at[k][1], at[k][2]]));
+            } }
+            let mut bones = vec![(hips, "", [0.0, 0.95, 0.0]), (spine, hips, [0.0, 1.25, 0.0]), (neck, spine, [0.0, 1.45, 0.0]), ("head", neck, [0.0, 1.55, 0.0])];
+            bones.extend(own.iter().map(|(a, b, c)| (a.as_str(), b.as_str(), *c)));
+            let m = bare(&bones);
+            let r = Rig::detect(&m).unwrap();
+            for (role, k) in [("clavicle", 0), ("arm", 1), ("forearm", 2), ("hand", 3), ("thigh", 4), ("shin", 5), ("foot", 6), ("toe", 7)] { for (s, off) in [("l", 4), ("r", 12)] {
+                assert_eq!(r.get(&format!("{role}.{s}")), Some(off + k), "{hips}: {role}.{s}");
+            } }
+            assert!((r.forward - Vec3::Z).length() < 0.01, "{hips} faces {:?}", r.forward);
+        }
     }
 
     #[test]

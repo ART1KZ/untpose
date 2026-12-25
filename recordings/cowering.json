@@ -1,0 +1,6 @@
+{
+  "recording": {"file": "people:cowering"},
+  "face": {"moods": [{"t": 0, "mood": "serious", "strength": 0.3}, {"t": 0.25, "mood": "flinch", "strength": 1}, {"t": 2.0, "mood": "scared", "strength": 1}]},
+  "breath": [{"t": 0, "breath": "calm", "strength": 1}, {"t": 0.25, "breath": "gasp", "strength": 1}, {"t": 0.7, "breath": "hold", "strength": 1}, {"t": 2.2, "breath": "pant", "strength": 1}],
+  "keys": []
+}

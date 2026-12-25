@@ -39,6 +39,7 @@ mod prop;
 mod record;
 mod render;
 mod rig;
+mod people;
 mod room;
 mod shape;
 mod soft;

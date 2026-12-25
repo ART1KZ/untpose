@@ -1,0 +1,6 @@
+{
+  "recording": {"file": "people:worried"},
+  "face": {"moods": [{"t": 0, "mood": "sad", "strength": 0.45}, {"t": 2.4, "mood": "serious", "strength": 0.8}]},
+  "breath": [{"t": 0, "breath": "deep", "strength": 0.7}, {"t": 1.0, "breath": "sigh", "strength": 1}],
+  "keys": []
+}

@@ -1,0 +1,6 @@
+{
+  "recording": {"file": "people:shrugging"},
+  "face": {"moods": [{"t": 0, "mood": "serious", "strength": 1}]},
+  "breath": [{"t": 0, "breath": "calm", "strength": 1}, {"t": 1.0, "breath": "out", "strength": 1}],
+  "keys": []
+}

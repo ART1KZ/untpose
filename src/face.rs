@@ -71,11 +71,13 @@ const INSTEAD: [Mix; 6] = [
 /// What people really feel is rarely one thing. Mixed from the shapes every model has: how much of which mood in the eyes and in
 /// the mouth, which vowel opens it, and how far the lids are down.
 type Mix = (&'static str, &'static [(&'static str, f32, f32)], &'static [(usize, f32)], f32);
-const MIXED: [Mix; 9] = [
+const MIXED: [Mix; 10] = [
     // The first third of a second of a real fright: eyes shut, brows down, lips pulled sideways. The wide eyes come after it.
     ("flinch", &[("angry", 0.45, 0.35)], &[(1, 0.45)], 1.0),
     ("scared", &[("surprised", 0.85, 0.45), ("sad", 0.5, 0.35)], &[(3, 0.2)], 0.0),
     ("shout", &[("angry", 1.0, 0.25)], &[(0, 0.95)], 0.0),
+    // The mouth as wide as it goes and the eyes shut: without it a hand before the face reads as shame.
+    ("yawn", &[("sad", 0.35, 0.0)], &[(0, 1.0)], 0.95),
     ("effort", &[("angry", 0.85, 1.0)], &[], 0.25),
     ("pain", &[("sad", 0.8, 0.2), ("angry", 0.2, 0.7)], &[], 0.6),
     ("shy", &[("sad", 0.4, 0.0), ("tired", 0.3, 0.0), ("smile", 0.0, 0.55)], &[], 0.0),

@@ -190,7 +190,7 @@ impl Body1 {
                 let sewn = (0..b.parts.len()).filter(|q| b.sewn[p][*q]).fold(0u128, |s, q| s | bit(q));
                 // How deep is still a touch: flesh gives way, hair gives way more, steel does not. A skirt stands off further than at
                 // rest as soon as a leg bends, so a hand stays on top of it.
-                limits.push((0..b.parts.len()).map(|q| unit * if fields.shells & bit(q) != 0 { if b.parts[q].kind == Kind::Hair { 0.02 } else { 0.004 } } else if prop { 0.003 } else if b.joined[p][q] { 0.028 } else { 0.006 } + if prop || fields.shells & bit(q) != 0 { 0.0 } else { b.parts[p].padding + b.parts[q].padding }).collect());
+                limits.push((0..b.parts.len()).map(|q| unit * if fields.shells & bit(q) != 0 { if b.parts[q].kind == Kind::Hair { 0.02 } else { 0.004 } } else if prop { 0.003 } else if b.joined[p][q] { 0.028 } else { 0.006 } + if prop || fields.shells & bit(q) != 0 { 0.0 } else { b.gives(p, q) }).collect());
                 let cell = r.height * if ci < arms && k == 2 { 0.008 } else { 0.012 };
                 let mut seen = std::collections::HashSet::new();
                 for v in &b.parts[p].verts {

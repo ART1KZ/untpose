@@ -108,9 +108,10 @@ impl Script {
     /// Takes the recording in. It lies in the folder of the keys or below it: a file of keys opens nothing else on this computer.
     pub fn record(&mut self, keys: &str) -> Res<Option<fill::Brain>> {
         let Some(w) = &mut self.recording else { return Ok(None) };
-        let inside = std::path::Path::new(&w.file).components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir));
-        if !inside || w.file.contains(':') { return Err(format!("the recording '{}' has to lie in the folder of the keys or below it", w.file).into()); }
-        w.file = std::path::Path::new(keys).parent().unwrap_or(std::path::Path::new("")).join(&w.file).to_string_lossy().into_owned();
+        let ours = w.file.starts_with(crate::people::INSIDE);
+        let inside = ours || std::path::Path::new(&w.file).components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir));
+        if !inside || !ours && w.file.contains(':') { return Err(format!("the recording '{}' has to lie in the folder of the keys or below it", w.file).into()); }
+        if !ours { w.file = std::path::Path::new(keys).parent().unwrap_or(std::path::Path::new("")).join(&w.file).to_string_lossy().into_owned(); }
         let mo = crate::record::read(w, fill::FPS)?;
         let end = (mo.root.len() - 1) as f32 / fill::FPS;
         // The keys lie on the time of the piece that was taken; its first and its last moment are keys that say nothing.

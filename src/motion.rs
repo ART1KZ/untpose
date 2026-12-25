@@ -82,7 +82,12 @@ pub fn even(x: &[f64], cut: f32) -> Vec<f64> {
 /// Which joint shows the direction of a bone.
 fn child(role: &str) -> Option<String> {
     let (r, side) = role.split_once('.').unwrap_or((role, ""));
-    let c = match r { "clavicle" => "arm", "arm" => "forearm", "forearm" => "hand", "thigh" => "shin", "shin" => "foot", "foot" => "toe", "neck" => "head", _ => return None };
+    let c = match r { "clavicle" => "arm", "arm" => "forearm", "forearm" => "hand", "thigh" => "shin", "shin" => "foot", "foot" => "toe", "neck" => "head", _ => {
+        // A finger points to its next joint.
+        let (name, k) = r.split_at_checked(r.len().checked_sub(1)?)?;
+        let next = k.parse::<u32>().ok().filter(|k| *k < 3)? + 1;
+        return ["thumb", "index", "middle", "ring", "little"].contains(&name).then(|| format!("{name}{next}.{side}"));
+    } };
     Some(format!("{c}.{side}").trim_end_matches('.').to_owned())
 }
 
@@ -102,18 +107,26 @@ pub fn apply_from(m: &Model, rig: &Rig, mo: &Motion, name: &str, start: Option<[
     let src: HashMap<&str, usize> = mo.roles.iter().enumerate().map(|(i, r)| (r.as_str(), i)).collect();
     // Difference between the rest poses: an A-pose model still gets the right arm direction.
     let mut fix: HashMap<usize, (usize, Quat)> = HashMap::new();
-    let arc = |role: &str| -> Option<Quat> {
+    let after = |role: &str, first: Quat| -> Option<Quat> {
         let c = child(role)?;
         let (j, cj) = (*src.get(role)?, *src.get(c.as_str())?);
         let (b, cb) = (rig.get(role)?, rig.get(&c)?);
         let x = turn * (Vec3::from(mo.rest[cj]) - Vec3::from(mo.rest[j])).normalize_or_zero();
         let y = (at(cb) - at(b)).normalize_or_zero();
-        (x != Vec3::ZERO && y != Vec3::ZERO).then(|| Quat::from_rotation_arc(y, x))
+        (x != Vec3::ZERO && y != Vec3::ZERO).then(|| Quat::from_rotation_arc(first * y, x) * first)
     };
+    let arc = |role: &str| after(role, Quat::IDENTITY);
     for (role, &bone) in &rig.roles {
         let Some(&j) = src.get(role.as_str()) else { continue };
         // A hand has no bone after it, so it takes the correction of its forearm.
-        let q = match role.split_once('.') { Some(("hand", s)) => arc(&format!("forearm.{s}")), Some(("foot" | "toe", _)) => None, _ => arc(role) }.unwrap_or(Quat::IDENTITY);
+        let q = match role.split_once('.') { Some(("hand", s)) => arc(&format!("forearm.{s}")), Some(("foot" | "toe", _)) => None,
+            // Fingers go along with their hand first. A recording that rests with hanging arms would leave them pointing sideways.
+            Some((f, s)) if ["thumb", "index", "middle", "ring", "little"].iter().any(|x| f.starts_with(x)) => {
+                let hand = arc(&format!("forearm.{s}")).unwrap_or(Quat::IDENTITY);
+                let last = f.ends_with('3').then(|| format!("{}2.{s}", &f[..f.len() - 1]));
+                Some(after(last.as_deref().unwrap_or(role), hand).unwrap_or(hand))
+            }
+            _ => arc(role) }.unwrap_or(Quat::IDENTITY);
         fix.insert(bone, (j, q));
     }
     // Extra bones of a long spine or neck share the turn of the bones around them.

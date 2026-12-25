@@ -30,7 +30,9 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
     let path = Path::new(&w.file);
     let bvh = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bvh"));
     let wrong = |e: &dyn std::fmt::Display| format!("{}: {e}", w.file);
-    let mut m = if bvh { from_bvh(&String::from_utf8(crate::files::text(std::fs::read(path).map_err(|e| wrong(&e))?).map_err(|e| wrong(&e))?).map_err(|e| wrong(&e))?).map_err(|e| wrong(&e))? } else { Model::load(path).map_err(|e| wrong(&e))? };
+    let mut m = if let Some(n) = w.file.strip_prefix(crate::people::INSIDE) {
+        Model::inside(crate::people::find(n).ok_or_else(|| format!("nobody was recorded {n}, there are: {}", crate::people::names()))?.glb)?
+    } else if bvh { from_bvh(&String::from_utf8(crate::files::text(std::fs::read(path).map_err(|e| wrong(&e))?).map_err(|e| wrong(&e))?).map_err(|e| wrong(&e))?).map_err(|e| wrong(&e))? } else { Model::load(path).map_err(|e| wrong(&e))? };
     m.join(&crate::rig::unjoined(&m));
     let r = Rig::detect(&m).map_err(|e| wrong(&e))?;
     let c = match &w.clip {
@@ -171,8 +173,17 @@ pub fn from_bvh(text: &str) -> Res<Model> {
     let step = after("Frame Time:")?;
     if count == 0 || !(1e-4..=1.0).contains(&step) || columns.is_empty() { return Err("there is no motion in it".into()); }
     if count.saturating_mul(nodes.len()) > 60_000_000 { return Err("this recording is too long to be read at once".into()); }
-    let order: Vec<usize> = (0..nodes.len()).collect();
-    let bones = vec![true; nodes.len()];
+    let mut order: Vec<usize> = (0..nodes.len()).collect();
+    let mut bones = vec![true; nodes.len()];
+    // Some programs write with z up. The way from the pelvis to the head tells it; a node that is no bone sets the body upright.
+    let to_head = nodes.iter().rposition(|n| n.name.to_lowercase().ends_with("head")).map(|i| { let (mut v, mut k) = (Vec3::ZERO, i); while let Some(p) = nodes[k].parent { v += nodes[k].rest.t; k = p; } v }).unwrap_or(Vec3::Y);
+    if to_head.z > 2.0 * to_head.y.abs().max(to_head.x.abs()) {
+        let up = nodes.len();
+        for n in nodes.iter_mut().filter(|n| n.parent.is_none()) { n.parent = Some(up); }
+        nodes.push(Node { name: "upright".into(), parent: None, rest: Trs { t: Vec3::ZERO, r: Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), s: Vec3::ONE } });
+        order.insert(0, up);
+        bones.push(false);
+    }
     let mut m = Model { nodes, order, is_bone: bones, meshes: Vec::new(), apart: Vec::new(), textures: Vec::new(), clips: Vec::new(), looks: Vec::new(), room: Vec::new(), follows: Vec::new() };
     let mut frames = Vec::with_capacity(count);
     for f in 0..count {
@@ -194,6 +205,16 @@ pub fn from_bvh(text: &str) -> Res<Model> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The smallest body with a head, the way from the pelvis to it along the axis named.
+    #[test]
+    fn a_recording_with_z_up_stands() {
+        for (far, up) in [("0 50 0", false), ("0 0 50", true)] {
+            let m = from_bvh(&format!("HIERARCHY ROOT Hips {{ OFFSET 0 0 0 CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation JOINT Head {{ OFFSET {far} CHANNELS 3 Zrotation Xrotation Yrotation End Site {{ OFFSET 0 1 0 }} }} }} MOTION Frames: 1 Frame Time: 0.0333 0 0 0 0 0 0 0 0 0")).unwrap();
+            let w = World::of(&m, &m.clips[0].frames[0]);
+            assert!((w.at(1) - w.at(0) - Vec3::Y * 50.0).length() < 1e-3, "{:?}", w.at(1));
+            assert_eq!(m.nodes.iter().any(|n| n.name == "upright"), up);
+        }
+    }
 
     fn person(name: &str) -> (Model, Rig) {
         let path = std::env::temp_dir().join(format!("livebone-record-{name}.glb"));

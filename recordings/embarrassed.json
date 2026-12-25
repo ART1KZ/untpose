@@ -1,0 +1,6 @@
+{
+  "recording": {"file": "people:embarrassed"},
+  "face": {"moods": [{"t": 0, "mood": "shy", "strength": 1}], "gaze": [{"t": 0, "to": [-6, -6]}, {"t": 1.6, "to": [9, -8]}, {"t": 3.2, "to": [0, 0]}, {"t": 3.7, "to": [8, -8]}]},
+  "breath": [{"t": 0, "breath": "fast", "strength": 0.4}],
+  "keys": [{"t": 1.2, "touch.r": "ear"}, {"t": 1.9, "touch.r": "ear"}, {"t": 2.7, "touch.r": "~cheek"}]
+}
