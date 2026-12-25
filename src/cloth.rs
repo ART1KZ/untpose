@@ -1,5 +1,5 @@
 //! Hair, skirts, tails and straps: every chain of bones nobody animates follows the body and stays out of it.
-use crate::{field::{Fields, Near, Placed, bit}, limb::World, model::{Clip, Model, Pose}, rig::Rig, touch::{self, Body, Kind, Poke}};
+use crate::{aside, field::{Fields, Near, Placed, bit}, limb::World, model::{Clip, Model, Pose}, rig::Rig, touch::{self, Body, Kind, Poke}};
 use glam::{Mat4, Quat, Vec3};
 use rayon::prelude::*;
 
@@ -649,7 +649,9 @@ pub fn dress(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &
         if pokes.iter().all(|x| x.is_empty()) { break; }
         wear.follow(c, looped, &mut last, &pokes);
     }
-    for _ in 0..2 { if !crate::aside::make_room(m, r, c, looped, b) { break; } wear.follow(c, looped, &mut last, &[]); }
+    if c.origin.both_hands { return wear.ch.len(); }
+    let room = aside::Room::of(m, r, b);
+    for _ in 0..2 { if !aside::make_room(m, &room, c, looped) { break; } wear.follow(c, looped, &mut last, &[]); }
     wear.ch.len()
 }
 
