@@ -14,7 +14,7 @@ pub struct Script { pub keys: Vec<Key>, pub thing: Option<prop::Prop>, pub mood:
 pub const FIELDS: [&str; 7] = ["keys", "prop", "face", "style", "breath", "recording", "about"];
 
 impl Script {
-    pub fn read(path: &str) -> Res<Script> { Script::parse(&std::fs::read(path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}; see `livebone guide`").into()) }
+    pub fn read(path: &str) -> Res<Script> { Script::parse(&crate::files::text(crate::files::read(std::path::Path::new(path))?).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}; see `livebone guide`").into()) }
 
     pub fn parse(text: &[u8]) -> Res<Script> {
         let raw: serde_json::Value = serde_json::from_slice(text)?;
@@ -31,6 +31,9 @@ impl Script {
         if keys.is_empty() && recording.is_none() { return Err("there are no keys".into()); }
         let thing: Option<prop::Prop> = thing.map(serde_json::from_value).transpose()?;
         if let Some(p) = &thing {
+            for (name, x, low, high) in [("length", p.length, 1.0, 400.0), ("radius", p.radius, 0.1, 15.0), ("handle", p.handle, 5.0, 200.0), ("second", p.second.unwrap_or(1.0), 1.0, p.handle.max(p.length))] {
+                if !(low..=high).contains(&x) { return Err(format!("prop: {name} is {x}, it goes from {low} to {high} centimetres").into()); }
+            }
             for k in &mut keys {
                 k.left_blade = p.hand == 'l';
                 let g = format!("grip:{}", p.radius);

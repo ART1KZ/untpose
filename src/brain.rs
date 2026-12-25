@@ -2,9 +2,30 @@
 use crate::mind::{self, Mind};
 use std::{path::{Path, PathBuf}, sync::OnceLock};
 
-const FROM: &str = "https://huggingface.co/nvidia/ARDY-SOMA-RP-30FPS-Horizon60/resolve/main/";
+/// One revision for ever: what is loaded tomorrow is what was tried today.
+const FROM: &str = "https://huggingface.co/nvidia/ARDY-SOMA-RP-30FPS-Horizon60/resolve/244215084b22fcd29ab743017330e87411fe168a/";
 const LICENSE: &str = "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-agreement/";
-const FILES: [&str; 8] = ["LICENSE", "README.md", "stats/motion/mean.npy", "stats/motion/std.npy", "stats/post_quantization/mean.npy", "stats/post_quantization/std.npy", "tokenizer.safetensors", "denoiser.safetensors"];
+/// Name, size and SHA-256.
+const FILES: [(&str, u64, &str); 8] = [
+    ("LICENSE", 10_229, "11ccdcb47db87ac30b63765b5e5154403026c4fbb52c19919d99d912ec454e19"),
+    ("README.md", 13_362, "a7c83d36ec2b2b02f895b56cc5a97263e724c160d4a8384e3b049bb5bbd01f91"),
+    ("stats/motion/mean.npy", 3_088, "802f79631ea88a1a920cf44725f5d0e9973a0c8d7adb5359b01bd7a5af57492d"),
+    ("stats/motion/std.npy", 3_088, "1a97818fea2a10e562de059013b081ecf7943d6815a36396f0d94f54ad26acb6"),
+    ("stats/post_quantization/mean.npy", 640, "9c59d489bad7476b4474632e0ccaf4ed6722730020a68e32b325d838653c44d5"),
+    ("stats/post_quantization/std.npy", 640, "f0a8c2f050ed3bbf1b0aed07ef2c961f948686697f6df0f94a56bda02c3fcca2"),
+    ("tokenizer.safetensors", 142_169_376, "68d0425ae89952123e3286cac4d29371c9c236af307f10923a3a79ff62958a11"),
+    ("denoiser.safetensors", 626_861_352, "f548632f58e9ea1d2f717a1415cae3c1b86dadb521a2549e3e7ea60780bd8dc5"),
+];
+
+/// The SHA-256 of a file, read piece by piece.
+fn hash(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let (mut h, mut part) = (Sha256::new(), vec![0u8; 1 << 20]);
+    loop { let n = f.read(&mut part)?; if n == 0 { break; } h.update(&part[..n]); }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
 
 /// `LIVEBONE_HOME`, or a folder of this program at the user's home.
 fn folder() -> Result<PathBuf, String> {
@@ -37,13 +58,24 @@ pub fn get(accepted: bool, from: Option<&Path>) -> Result<String, String> {
     std::fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
     let raw = from.map(Path::to_owned).unwrap_or_else(|| home.join("download"));
     if from.is_none() {
-        for f in FILES {
+        for (f, size, sum) in FILES {
             let to = raw.join(f);
             std::fs::create_dir_all(to.parent().unwrap_or(&raw)).map_err(|e| format!("{}: {e}", raw.display()))?;
             // Every system has curl, and it goes on where it was interrupted.
-            let done = std::process::Command::new("curl").args(["-fL", "--retry", "3", "-C", "-", "-o"]).arg(&to).arg(format!("{FROM}{f}")).status().map_err(|e| format!("curl: {e}; download {FROM} by hand and say livebone brain get --from <folder>"))?;
-            if !done.success() { return Err(format!("{f} did not arrive; say the same again, it goes on where it stopped")); }
+            for last in [false, true] {
+                let have = std::fs::metadata(&to).map_or(0, |m| m.len());
+                if have < size {
+                    let done = std::process::Command::new("curl").args(["-fL", "--retry", "3", "-C", "-", "-o"]).arg(&to).arg(format!("{FROM}{f}")).status().map_err(|e| format!("curl: {e}; download {FROM} by hand and say livebone brain get --from <folder>"))?;
+                    if !done.success() { return Err(format!("{f} did not arrive; say the same again, it goes on where it stopped")); }
+                }
+                if hash(&to).is_ok_and(|h| h == sum) { break; }
+                // The page of a hotel that wants a login looks like a file too. It is thrown away and fetched once more from the start.
+                let _ = std::fs::remove_file(&to);
+                if last { return Err(format!("{f} arrived, but it is not the file NVIDIA has published; is there a login page or a filter between this computer and huggingface.co?")); }
+            }
         }
+    } else {
+        for (f, _, sum) in FILES { if !hash(&raw.join(f)).is_ok_and(|h| h == sum) { return Err(format!("{}: this is not the file NVIDIA has published at {FROM}{f}", raw.join(f).display())); } }
     }
     // The new weights take the place of the old ones only when they have been read back and understood.
     let (to, new) = (home.join("ardy.bin"), home.join(format!("ardy-{}.new", std::process::id())));

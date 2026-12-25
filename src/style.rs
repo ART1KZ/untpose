@@ -56,7 +56,7 @@ impl Style {
     pub fn read(word: &str) -> Res<Style> {
         if word.trim_start().starts_with('{') { return Style::of(&serde_json::from_str(word).map_err(|e| format!("style: {e}"))?); }
         if !word.ends_with(".json") { return Style::of(&word.into()); }
-        Style::of(&serde_json::from_slice(&std::fs::read(word).map_err(|e| format!("{word}: {e}"))?).map_err(|e| format!("{word}: {e}"))?).map_err(|e| format!("{word}: {e}").into())
+        Style::of(&crate::files::json(std::path::Path::new(word))?).map_err(|e| format!("{word}: {e}").into())
     }
 }
 
