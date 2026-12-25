@@ -13,6 +13,8 @@ pub struct Rig {
     /// Chains that start in the body and stand on the ground.
     pub legs: Vec<Limb>,
     #[serde(skip)] pub forward: Vec3,
+    /// Where the ground is in the space of the model.
+    pub floor: f32,
     /// Height of the pelvis over the soles in the rest pose, in metres of the model.
     pub hip_height: f32,
     pub height: f32,
@@ -30,9 +32,15 @@ impl Rig {
         let world = m.world(&m.rest());
         let at = |i: usize| world[i].w_axis.truncate();
         let mut roles: BTreeMap<String, usize> = BTreeMap::new();
-        for &i in &m.order {
-            if let Some(r) = by_name(&m.nodes[i].name) { roles.entry(r).or_insert(i); }
+        // Bones that move skin come first: a mesh may be called "Head" too.
+        let any_bone = m.is_bone.iter().any(|b| *b);
+        for bones in [true, false] {
+            if !bones && any_bone { break; }
+            for &i in m.order.iter().filter(|i| m.is_bone[**i] == bones) {
+                if let Some(r) = by_name(&m.nodes[i].name) { roles.entry(r).or_insert(i); }
+            }
         }
+        backbone(m, &mut roles);
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
         let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
         let mut low: Vec<f32> = (0..m.nodes.len()).map(|i| at(i).y).collect();
@@ -55,8 +63,8 @@ impl Rig {
             if v.len() == 3 { legs.push(Limb { side, bones: v }); }
         }
         for i in 0..m.nodes.len() {
-            if !legs.is_empty() && roles.contains_key("thigh.l") { break; } // Named legs need no guessing.
-            if !m.is_bone[i] || !kids[i].is_empty() || low[i] - lo > height * 0.05 { continue; }
+            if roles.contains_key("arm.l") && legs.len() == 2 { break; } // A person: named legs need no guessing.
+            if !m.is_bone[i] || kids[i].iter().any(|c| m.is_bone[*c]) || low[i] - lo > height * 0.05 { continue; }
             let mut chain = vec![i];
             while let Some(p) = m.nodes[chain[chain.len() - 1]].parent {
                 if !m.is_bone[p] || m.nodes[p].parent.is_none_or(|q| !m.is_bone[q]) { break; }
@@ -66,7 +74,7 @@ impl Rig {
             }
             chain.reverse();
             let top = at(chain[0]);
-            if chain.len() >= 3 && top.y - lo > height * 0.25 && !legs.iter().any(|l: &Limb| l.bones[0] == chain[0]) {
+            if chain.len() >= 3 && top.y - lo > height * 0.25 && !legs.iter().any(|l: &Limb| l.bones.iter().any(|b| chain.contains(b))) {
                 legs.push(Limb { side: if top.x > 1e-3 { '+' } else if top.x < -1e-3 { '-' } else { '0' }, bones: chain });
             }
         }
@@ -81,14 +89,45 @@ impl Rig {
         let loose = (0..m.nodes.len()).filter(|i| m.is_bone[*i] && !used.contains(i)).collect();
         let center = if kind == "biped" || lo > hi { Vec3::new(0.0, lo + height * 0.48 - at(hips).y, 0.0) } else { (min + max) * 0.5 - at(hips) };
         let size = if kind == "biped" { height } else { (max - min).max_element().max(height) };
-        Ok(Rig { center, size, kind, hip_height: at(hips).y - lo, height, roles, legs, forward, loose })
+        Ok(Rig { floor: lo, center, size, kind, hip_height: at(hips).y - lo, height, roles, legs, forward, loose })
+    }
+}
+
+/// Everything between pelvis and head is spine or neck, however many bones there are and whatever they are called.
+fn backbone(m: &Model, roles: &mut BTreeMap<String, usize>) {
+    let up = |mut i: usize| { let mut v = vec![i]; while let Some(p) = m.nodes[i].parent { v.push(p); i = p; } v };
+    if !roles.contains_key("head") {
+        let Some(&n) = roles.get("neck") else { return };
+        let Some(h) = m.order.iter().find(|i| m.is_bone[**i] && m.nodes[**i].name.to_lowercase().contains("head") && up(**i).contains(&n)) else { return };
+        roles.insert("head".into(), *h);
+    }
+    let head = roles["head"];
+    let arms: Vec<usize> = ["clavicle.l", "arm.l"].iter().filter_map(|x| roles.get(*x).copied()).take(1).collect();
+    let line = up(head);
+    // The pelvis is the last bone the head shares with a leg.
+    if let Some(&t) = roles.get("thigh.l") {
+        let leg = up(t);
+        if let Some(h) = line.iter().find(|i| leg.contains(i) && m.is_bone[**i]) { roles.insert("hips".into(), *h); }
+    }
+    let Some(&hips) = roles.get("hips") else { return };
+    let Some(end) = line.iter().position(|i| *i == hips) else { return };
+    let mut mid: Vec<usize> = line[1..end].iter().rev().copied().filter(|i| m.is_bone[*i]).collect();
+    let split = arms.first().and_then(|a| { let v = up(*a); mid.iter().rposition(|i| v.contains(i)) }).map_or(mid.len().saturating_sub(1), |k| k + 1);
+    let necks = mid.split_off(split.min(mid.len()));
+    for r in ["spine", "chest", "upperchest", "neck"] { roles.remove(r); }
+    if let Some(n) = necks.first() { roles.insert("neck".into(), *n); }
+    for (k, n) in necks.iter().enumerate().skip(1) { roles.insert(format!("neck.{k}"), *n); }
+    let last = mid.len();
+    for (k, i) in mid.into_iter().enumerate() {
+        let r = if k == 0 && last > 1 { "spine".to_owned() } else if k + 1 == last { "chest".to_owned() } else { format!("spine.{k}") };
+        roles.insert(r, i);
     }
 }
 
 fn facing(m: &Model, roles: &BTreeMap<String, usize>, at: &dyn Fn(usize) -> Vec3) -> Vec3 {
     let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize_or_zero();
     // Left to right across the body gives the axis, the toes only choose nothing: up x left is forward.
-    for (l, r) in [("thigh.l", "thigh.r"), ("arm.l", "arm.r"), ("clavicle.l", "clavicle.r")] {
+    for (l, r) in [("arm.l", "arm.r"), ("thigh.l", "thigh.r"), ("clavicle.l", "clavicle.r")] {
         if let (Some(&l), Some(&r)) = (roles.get(l), roles.get(r)) {
             let left = flat(at(l) - at(r));
             if left != Vec3::ZERO { return left.cross(Vec3::Y).normalize(); }

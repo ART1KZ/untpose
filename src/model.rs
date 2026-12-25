@@ -1,6 +1,6 @@
 //! A rigged model loaded from GLB: bones, skinned meshes, face shapes and clips.
 use glam::{Mat4, Quat, Vec2, Vec3};
-use std::path::Path;
+use std::{path::{Component, Path}, sync::Arc};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Trs { pub t: Vec3, pub r: Quat, pub s: Vec3 }
@@ -22,6 +22,8 @@ pub struct Mesh {
     pub uv: Vec<Vec2>,
     /// Node index and weight, four per vertex. Empty for a mesh that is not skinned.
     pub skin: Vec<[(u32, f32); 4]>,
+    /// Inverse bind matrix of every node, as this mesh's own skin has it.
+    pub bind: Arc<Vec<Mat4>>,
     pub tris: Vec<[u32; 3]>,
     pub color: [f32; 3],
     pub texture: Option<usize>,
@@ -38,18 +40,72 @@ pub struct Model {
     pub nodes: Vec<Node>,
     /// Parents always come before their children in this order.
     pub order: Vec<usize>,
-    pub inverse_bind: Vec<Mat4>,
     pub is_bone: Vec<bool>,
     pub meshes: Vec<Mesh>,
     pub textures: Vec<Texture>,
     pub clips: Vec<Clip>,
 }
 
+/// The JSON of a file and its buffers, whether they sit inside the GLB or beside it.
+pub fn open(path: &Path) -> Res<(serde_json::Value, Vec<Vec<u8>>)> {
+    let raw = std::fs::read(path)?;
+    let (json, inner) = if raw.starts_with(b"glTF") {
+        let g = gltf::binary::Glb::from_slice(&raw)?;
+        (serde_json::from_slice::<serde_json::Value>(&g.json)?, g.bin.map(|b| b.into_owned()))
+    } else { (serde_json::from_slice(&raw).map_err(|_| "this is neither GLB nor glTF")?, None) };
+    let used: Vec<&str> = json["extensionsRequired"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+    if let Some(x) = used.iter().find(|x| x.contains("draco") || x.contains("meshopt") || x.contains("quantization")) {
+        return Err(format!("the file is compressed with {x}; save it without compression first").into());
+    }
+    let mut buffers = Vec::new();
+    for b in json["buffers"].as_array().into_iter().flatten() {
+        buffers.push(match b["uri"].as_str() {
+            None => inner.clone().ok_or("the file has no data inside")?,
+            Some(u) => fetch(path, u)?,
+        });
+    }
+    Ok((json, buffers))
+}
+
+/// Data beside the file or written into it. Nothing outside the folder of the file is ever read.
+fn fetch(path: &Path, uri: &str) -> Res<Vec<u8>> {
+    if let Some(d) = uri.strip_prefix("data:") { return unbase64(d.split_once("base64,").ok_or("unknown data address")?.1); }
+    let u = uri.replace("%20", " ");
+    let p = Path::new(&u);
+    if u.contains(':') || u.contains('%') || p.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) { return Err(format!("'{uri}' points outside the folder of the file").into()); }
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let full = dir.join(p).canonicalize().map_err(|_| format!("'{uri}' is missing"))?;
+    if !full.starts_with(dir.canonicalize()?) { return Err(format!("'{uri}' points outside the folder of the file").into()); }
+    Ok(std::fs::read(full)?)
+}
+
+fn unbase64(s: &str) -> Res<Vec<u8>> {
+    let (mut out, mut acc, mut bits) = (Vec::with_capacity(s.len() * 3 / 4), 0u32, 0);
+    for c in s.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=') {
+        let v = match c { b'A'..=b'Z' => c - b'A', b'a'..=b'z' => c - b'a' + 26, b'0'..=b'9' => c - b'0' + 52, b'+' => 62, b'/' => 63, _ => return Err("broken data inside the file".into()) };
+        acc = acc << 6 | v as u32;
+        bits += 6;
+        if bits >= 8 { bits -= 8; out.push((acc >> bits) as u8); }
+    }
+    Ok(out)
+}
+
+fn picture(path: &Path, doc: &gltf::Document, i: usize, buffers: &[Vec<u8>]) -> Res<Texture> {
+    let img = doc.images().nth(i).ok_or("no image")?;
+    let data = match img.source() {
+        gltf::image::Source::View { view, .. } => buffers.get(view.buffer().index()).and_then(|b| b.get(view.offset()..view.offset() + view.length())).ok_or("image outside its buffer")?.to_vec(),
+        gltf::image::Source::Uri { uri, .. } => fetch(path, uri)?,
+    };
+    let p = image::load_from_memory(&data)?.to_rgb8();
+    Ok(Texture { w: p.width() as usize, h: p.height() as usize, rgb: p.pixels().map(|x| x.0).collect() })
+}
+
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 impl Model {
     pub fn load(path: &Path) -> Res<Self> {
-        let (doc, buffers, images) = gltf::import(path)?;
+        let (json, buffers) = open(path)?;
+        let doc = gltf::Document::from_json_without_validation(gltf::json::Root::from_slice(&serde_json::to_vec(&json)?)?);
         let mut nodes: Vec<Node> = doc.nodes().map(|n| {
             let (t, r, s) = n.transform().decomposed();
             Node { name: n.name().map(str::to_owned).unwrap_or_else(|| format!("node{}", n.index())), parent: None,
@@ -57,23 +113,26 @@ impl Model {
         }).collect();
         for n in doc.nodes() { for c in n.children() { nodes[c.index()].parent = Some(n.index()); } }
         let order = topological(&nodes)?;
-        let mut inverse_bind = vec![Mat4::IDENTITY; nodes.len()];
         let mut is_bone = vec![false; nodes.len()];
-        for skin in doc.skins() {
-            let binds: Vec<Mat4> = skin.reader(|b| Some(&buffers[b.index()])).read_inverse_bind_matrices()
+        let still = Arc::new(vec![Mat4::IDENTITY; nodes.len()]);
+        let binds: Vec<Arc<Vec<Mat4>>> = doc.skins().map(|skin| {
+            let mut all = vec![Mat4::IDENTITY; nodes.len()];
+            let own: Vec<Mat4> = skin.reader(|b| buffers.get(b.index()).map(Vec::as_slice)).read_inverse_bind_matrices()
                 .map(|m| m.map(|m| Mat4::from_cols_array_2d(&m)).collect()).unwrap_or_default();
             for (i, j) in skin.joints().enumerate() {
                 is_bone[j.index()] = true;
-                if let Some(m) = binds.get(i) { inverse_bind[j.index()] = *m; }
+                if let Some(m) = own.get(i) { all[j.index()] = *m; }
             }
-        }
-        let textures = images.iter().map(to_rgb).collect();
+            Arc::new(all)
+        }).collect();
+        // A missing or unknown picture must not stop anyone from animating.
+        let textures = (0..doc.images().len()).map(|i| picture(path, &doc, i, &buffers).unwrap_or(Texture { w: 1, h: 1, rgb: vec![[170; 3]] })).collect();
         let mut meshes = Vec::new();
         for n in doc.nodes() {
             let Some(mesh) = n.mesh() else { continue };
             let joints: Option<Vec<u32>> = n.skin().map(|s| s.joints().map(|j| j.index() as u32).collect());
             for prim in mesh.primitives() {
-                let rd = prim.reader(|b| Some(&buffers[b.index()]));
+                let rd = prim.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
                 let Some(p) = rd.read_positions() else { continue };
                 let pos: Vec<Vec3> = p.map(Vec3::from).collect();
                 let tris = match rd.read_indices() {
@@ -98,12 +157,12 @@ impl Model {
                 meshes.push(Mesh {
                     name: n.name().or(mesh.name()).unwrap_or("mesh").to_owned(), node: n.index(),
                     uv: rd.read_tex_coords(0).map(|t| t.into_f32().map(Vec2::from).collect()).unwrap_or_else(|| vec![Vec2::ZERO; pos.len()]),
-                    pos, skin, tris, color: [c[0], c[1], c[2]],
+                    bind: n.skin().map_or_else(|| still.clone(), |s| binds[s.index()].clone()), pos, skin, tris, color: [c[0], c[1], c[2]],
                     texture: pbr.base_color_texture().map(|t| t.texture().source().index()), shapes,
                 });
             }
         }
-        let mut m = Model { nodes, order, inverse_bind, is_bone, meshes, textures, clips: Vec::new() };
+        let mut m = Model { nodes, order, is_bone, meshes, textures, clips: Vec::new() };
         for a in doc.animations() { let c = read_clip(&m, &a, &buffers); m.clips.push(c); }
         Ok(m)
     }
@@ -133,7 +192,7 @@ impl Model {
             for p in &mut pos { *p = world[mesh.node].transform_point3(*p); }
             return pos;
         }
-        let mats: Vec<Mat4> = world.iter().zip(&self.inverse_bind).map(|(w, b)| *w * *b).collect();
+        let mats: Vec<Mat4> = world.iter().zip(mesh.bind.iter()).map(|(w, b)| *w * *b).collect();
         for (p, sk) in pos.iter_mut().zip(&mesh.skin) {
             let mut q = Vec3::ZERO;
             for &(j, w) in sk { if w > 0.0 { q += mats[j as usize].transform_point3(*p) * w; } }
@@ -157,23 +216,14 @@ fn triples(it: impl Iterator<Item = u32>) -> Vec<[u32; 3]> {
     v.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()
 }
 
-fn to_rgb(img: &gltf::image::Data) -> Texture {
-    use gltf::image::Format::*;
-    let step = match img.format { R8 => 1, R8G8 => 2, R8G8B8 => 3, R8G8B8A8 => 4, _ => 0 };
-    let n = (img.width * img.height) as usize;
-    let rgb = if step == 0 { vec![[180; 3]; n] } else {
-        img.pixels.chunks_exact(step).map(|c| if step < 3 { [c[0]; 3] } else { [c[0], c[1], c[2]] }).collect()
-    };
-    Texture { w: img.width as usize, h: img.height as usize, rgb }
-}
 
-fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[gltf::buffer::Data]) -> Clip {
+fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Clip {
     use gltf::animation::util::ReadOutputs;
     struct Track { times: Vec<f32>, node: usize, out: Out, step: bool }
     enum Out { T(Vec<Vec3>), R(Vec<Quat>), S(Vec<Vec3>), W(Vec<f32>) }
     let mut tracks = Vec::new();
     for ch in a.channels() {
-        let rd = ch.reader(|b| Some(&buffers[b.index()]));
+        let rd = ch.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
         let (Some(i), Some(o)) = (rd.read_inputs(), rd.read_outputs()) else { continue };
         let mode = ch.sampler().interpolation();
         let cubic = mode == gltf::animation::Interpolation::CubicSpline;
@@ -184,7 +234,10 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[gltf::buffer::Data]) -> 
             ReadOutputs::Scales(v) => Out::S(mid(v.map(Vec3::from).collect(), cubic)),
             ReadOutputs::MorphTargetWeights(v) => Out::W(v.into_f32().collect()),
         };
-        tracks.push(Track { times: i.collect(), node: ch.target().node().index(), out, step: mode == gltf::animation::Interpolation::Step });
+        let times: Vec<f32> = i.collect();
+        let have = match &out { Out::T(v) | Out::S(v) => v.len(), Out::R(v) => v.len(), Out::W(v) => if v.is_empty() { 0 } else { times.len() } };
+        if times.is_empty() || have < times.len() { continue; }
+        tracks.push(Track { times, node: ch.target().node().index(), out, step: mode == gltf::animation::Interpolation::Step });
     }
     let end = tracks.iter().filter_map(|t| t.times.last().copied()).fold(0.0f32, f32::max);
     let gap = tracks.iter().flat_map(|t| t.times.windows(2).map(|w| w[1] - w[0])).filter(|d| *d > 1e-4).fold(1.0f32, f32::min);

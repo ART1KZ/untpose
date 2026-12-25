@@ -124,7 +124,7 @@ pub fn clear(m: &Model, r: &Rig, c: &mut Clip, caps: &[Capsule], fixed: &[char])
         let turn: Vec<f32> = (0..turn.len()).map(|f| { let (x, z) = (turn[f.saturating_sub(1)], turn[(f + 1).min(turn.len() - 1)]); x * 0.25 + turn[f] * 0.5 + z * 0.25 }).collect();
         for (p, g) in c.frames.iter_mut().zip(&turn) { if g.abs() > 1e-3 { *p = swivel(m, p, &arm, *g); } }
         if fixed.contains(&side) { continue; }
-        for _ in 0..3 {
+        for _ in 0..5 {
             let push: Vec<Vec3> = c.frames.par_iter().map(|p| { let (d, v) = depth(&World::of(m, p), r, caps, &arm); if d > limit { v * d } else { Vec3::ZERO } }).collect();
             if push.iter().all(|v| *v == Vec3::ZERO) { break; }
             let push = ease(&push, &|v: Vec3| v.length(), Vec3::ZERO, reach);

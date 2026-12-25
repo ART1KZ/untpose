@@ -24,9 +24,11 @@ fn right() -> char { 'r' }
 
 /// Adds the thing to the model as a child of the hand. +Y runs along the blade, the origin is in the main grip.
 pub fn attach(m: &mut Model, r: &Rig, p: &Prop) -> Result<usize, String> {
+    if let Some(old) = m.find("livebone-prop") { return Ok(old); }
     let h = Hand::of(m, r, p.hand).ok_or("this rig has no fingers to hold with")?;
     let rest = World::of(m, &m.rest());
     let inv = rest.rot(h.bone).inverse();
+    let big = rest.m[h.bone].to_scale_rotation_translation().0.x.abs().max(1e-6);
     let frame = Mat3::from_cols(h.along, h.side, h.along.cross(h.side));
     let (len, rad, handle) = (p.length / 100.0, p.radius / 100.0, p.handle / 100.0);
     let mut parts: Vec<Mesh> = Vec::new();
@@ -44,9 +46,8 @@ pub fn attach(m: &mut Model, r: &Rig, p: &Prop) -> Result<usize, String> {
         "stick" => parts.push(tube(&[(top, rad), (top + len, rad * 0.95)], 1.0, [0.3, 0.17, 0.08], node, "stick", &|_| 0.0)),
         k => return Err(format!("unknown prop '{k}', known: blade, stick")),
     }
-    m.nodes.push(Node { name: "prop".into(), parent: Some(h.bone), rest: Trs { t: inv * h.handle(rad), r: (inv * Quat::from_mat3(&frame)).normalize(), s: Vec3::ONE } });
+    m.nodes.push(Node { name: "livebone-prop".into(), parent: Some(h.bone), rest: Trs { t: inv * h.handle(rad) / big, r: (inv * Quat::from_mat3(&frame)).normalize(), s: Vec3::splat(1.0 / big) } });
     m.order.push(node);
-    m.inverse_bind.push(glam::Mat4::IDENTITY);
     m.is_bone.push(false);
     m.meshes.extend(parts);
     Ok(node)
@@ -76,7 +77,7 @@ fn tube(rings: &[(f32, f32)], flat: f32, color: [f32; 3], node: usize, name: &st
             tris.push(if flip { [a, c, b] } else { [a, b, c] });
         }
     }
-    Mesh { name: name.to_owned(), node, uv: vec![Vec2::ZERO; pos.len()], pos, skin: Vec::new(), tris, color, texture: None, shapes: Vec::new() }
+    Mesh { name: name.to_owned(), node, bind: Default::default(), uv: vec![Vec2::ZERO; pos.len()], pos, skin: Vec::new(), tris, color, texture: None, shapes: Vec::new() }
 }
 
 /// Puts the other hand on the handle in every frame. When it cannot reach, the main hand comes to meet it.

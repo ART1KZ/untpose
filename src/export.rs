@@ -4,10 +4,19 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box<dyn std::error::Error>> {
-    let raw = std::fs::read(src)?;
-    let glb = gltf::binary::Glb::from_slice(&raw)?;
-    let mut doc: Value = serde_json::from_slice(&glb.json)?;
-    let mut bin = glb.bin.map(|b| b.into_owned()).unwrap_or_default();
+    let (mut doc, parts) = crate::model::open(src)?;
+    // All data goes into one buffer inside the file, wherever it was before.
+    let mut bin: Vec<u8> = Vec::new();
+    let mut start = Vec::new();
+    for p in &parts { while !bin.len().is_multiple_of(8) { bin.push(0); } start.push(bin.len()); bin.extend_from_slice(p); }
+    for v in doc["bufferViews"].as_array_mut().into_iter().flatten() {
+        let k = v["buffer"].as_u64().unwrap_or(0) as usize;
+        v["byteOffset"] = json!(v["byteOffset"].as_u64().unwrap_or(0) as usize + start.get(k).copied().unwrap_or(0));
+        v["buffer"] = json!(0);
+    }
+    doc["buffers"] = json!([{"byteLength": bin.len()}]);
+    let written: Vec<String> = clips.iter().map(|c| format!("livebone:{}", c.name)).collect();
+    drop_old(&mut doc, &mut bin, &written);
     let known = doc["nodes"].as_array().map_or(0, Vec::len);
     for i in known..m.nodes.len() { add_node(&mut doc, &mut bin, m, i); }
     let rest = m.rest();
@@ -15,9 +24,11 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
     for clip in clips {
         let n = clip.frames.len();
         let times: Vec<f32> = (0..n).map(|f| f as f32 / clip.fps).collect();
+        let first = doc["bufferViews"].as_array().map_or(0, Vec::len);
         let time = push(&mut doc, &mut bin, &times, "SCALAR", Some((0.0, *times.last().unwrap_or(&0.0))));
         let (mut ch, mut sa) = (Vec::new(), Vec::new());
         let mut track = |doc: &mut Value, bin: &mut Vec<u8>, node: usize, path: &str, data: Vec<f32>, kind: &str| {
+            plain(&mut doc["nodes"][node], rest.local[node]);
             let out = push(doc, bin, &data, kind, None);
             ch.push(json!({"sampler": sa.len(), "target": {"node": node, "path": path}}));
             sa.push(json!({"input": time, "output": out, "interpolation": "LINEAR"}));
@@ -29,6 +40,9 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
                 let d = clip.frames.iter().flat_map(|p| { let q = if p.local[i].r.dot(prev) < 0.0 { -p.local[i].r } else { p.local[i].r }; prev = q; q.to_array() }).collect();
                 track(&mut doc, &mut bin, i, "rotation", d, "VEC4");
             }
+            if clip.frames.iter().any(|p| p.local[i].s.distance(r0.s) > 1e-4) {
+                track(&mut doc, &mut bin, i, "scale", clip.frames.iter().flat_map(|p| p.local[i].s.to_array()).collect(), "VEC3");
+            }
             if clip.frames.iter().any(|p| p.local[i].t.distance(r0.t) > 1e-5) {
                 track(&mut doc, &mut bin, i, "translation", clip.frames.iter().flat_map(|p| p.local[i].t.to_array()).collect(), "VEC3");
             }
@@ -39,9 +53,15 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
                 track(&mut doc, &mut bin, mesh.node, "weights", clip.frames.iter().flat_map(|p| p.shapes[k].clone()).collect(), "SCALAR");
             }
         }
-        anims.push(json!({"name": clip.name, "channels": ch, "samplers": sa}));
+        for v in doc["bufferViews"].as_array_mut().expect("array").iter_mut().skip(first) { v["name"] = json!(format!("livebone:{}", clip.name)); }
+        if !ch.is_empty() { anims.push(json!({"name": clip.name, "channels": ch, "samplers": sa})); }
     }
-    doc["animations"] = Value::Array(anims);
+    // Clips with the same name are replaced, all others stay.
+    if !doc["animations"].is_array() { doc["animations"] = json!([]); }
+    let list = doc["animations"].as_array_mut().expect("array");
+    list.retain(|a| !clips.iter().any(|c| a["name"].as_str().unwrap_or("clip") == c.name));
+    list.extend(anims);
+    if list.is_empty() { doc.as_object_mut().expect("object").remove("animations"); }
     doc["buffers"][0]["byteLength"] = json!(bin.len());
     let text = serde_json::to_vec(&doc)?;
     let out = gltf::binary::Glb {
@@ -50,6 +70,29 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
     };
     std::fs::write(dst, out.to_vec()?)?;
     Ok(())
+}
+
+/// Animated nodes may not carry a matrix, so it is written as move, turn and scale.
+fn plain(node: &mut Value, r: crate::model::Trs) {
+    let Some(o) = node.as_object_mut() else { return };
+    if o.remove("matrix").is_some() {
+        o.insert("translation".into(), json!(r.t.to_array()));
+        o.insert("rotation".into(), json!(r.r.to_array()));
+        o.insert("scale".into(), json!(r.s.to_array()));
+    }
+}
+
+/// Cuts off data this program wrote for the same clips earlier, as long as nothing else follows it.
+fn drop_old(doc: &mut Value, bin: &mut Vec<u8>, names: &[String]) {
+    let Some(views) = doc["bufferViews"].as_array() else { return };
+    let mine = |v: &Value| v["name"].as_str().is_some_and(|n| names.iter().any(|x| x == n));
+    let keep = views.len() - views.iter().rev().take_while(|v| mine(v)).count();
+    if keep == views.len() { return; }
+    let end = views[keep]["byteOffset"].as_u64().unwrap_or(0) as usize;
+    let acc = doc["accessors"].as_array().map_or(0, |a| a.iter().take_while(|x| x["bufferView"].as_u64().is_none_or(|v| (v as usize) < keep)).count());
+    if let Some(v) = doc["bufferViews"].as_array_mut() { v.truncate(keep); }
+    if let Some(a) = doc["accessors"].as_array_mut() { a.truncate(acc); }
+    bin.truncate(end);
 }
 
 fn push(doc: &mut Value, bin: &mut Vec<u8>, data: &[f32], kind: &str, range: Option<(f32, f32)>) -> usize {

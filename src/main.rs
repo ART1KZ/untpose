@@ -1,3 +1,6 @@
+/// Prints a line; a reader that went away is not an error.
+macro_rules! say { ($($x:tt)*) => {{ use std::io::Write; let _ = writeln!(std::io::stdout(), $($x)*); }} }
+
 mod arms;
 mod check;
 mod cloth;
@@ -49,9 +52,11 @@ fn script(path: &str) -> Res<(Vec<solve::Key>, Option<prop::Prop>, Option<face::
     // Parsed piece by piece so that a typo is named instead of "did not match any variant".
     let (keys, prop, face) = if raw.is_array() { (raw, None, None) } else { (raw["keys"].clone(), raw.get("prop").cloned(), raw.get("face").cloned()) };
     let mut keys: Vec<solve::Key> = serde_json::from_value(keys)?;
+    if keys.is_empty() { return Err("there are no keys".into()); }
     let prop: Option<prop::Prop> = prop.map(serde_json::from_value).transpose()?;
     if let Some(p) = &prop {
         for k in &mut keys {
+            k.left_blade = p.hand == 'l';
             let g = format!("grip:{}", p.radius);
             if p.hand == 'r' || p.second.is_some() { k.grip_r = Some(g.clone()); }
             if p.hand == 'l' || p.second.is_some() { k.grip_l = Some(g); }
@@ -69,7 +74,7 @@ fn view(m: &model::Model, r: &rig::Rig, p: &model::Pose, s: Shot) -> render::Can
     let w = m.world(p);
     let c = w[r.roles["hips"]].w_axis;
     let center = match s.at { Some(b) => w[b].w_axis.truncate(), None => { let rest = m.world(&m.rest())[r.roles["hips"]].w_axis; Vec3::new(c.x, rest.y, c.z) + r.center } };
-    render::draw(m, p, render::Camera { yaw: front + s.yaw, pitch: s.pitch, center, height: r.size * s.span }, s.w, s.h)
+    render::draw(m, p, render::Camera { yaw: front + s.yaw, pitch: s.pitch, center, height: r.size * s.span, floor: r.floor }, s.w, s.h)
 }
 
 fn pick<'a>(m: &'a model::Model, name: Option<&String>) -> Res<&'a model::Clip> {
@@ -79,8 +84,8 @@ fn pick<'a>(m: &'a model::Model, name: Option<&String>) -> Res<&'a model::Clip> 
 
 fn report(m: &model::Model, r: &rig::Rig, c: &model::Clip) {
     let p = check::run(m, r, c);
-    if p.is_empty() { println!("  check: clean"); }
-    for x in p { println!("  check: frame {:>3}  {} {} {:.1} {}  ({})", x.frame, x.part, x.what, x.amount, x.unit, x.hint); }
+    if p.is_empty() { say!("  check: clean"); }
+    for x in p { say!("  check: frame {:>3}  {} {} {:.1} {}  ({})", x.frame, x.part, x.what, x.amount, x.unit, x.hint); }
 }
 
 /// Hand shapes named in the keys, blended in between. Unnamed hands stay relaxed.
@@ -113,7 +118,7 @@ fn hands(m: &model::Model, r: &rig::Rig, c: &mut model::Clip, keys: &[solve::Key
 
 fn run() -> Res<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let [cmd, file, rest @ ..] = a.as_slice() else { println!("{HELP}"); return Ok(()) };
+    let [cmd, file, rest @ ..] = a.as_slice() else { say!("{HELP}"); return Ok(()) };
     if cmd == "mcp" { return mcp::serve(file); }
     if cmd == "demo" { demo::write(file, Path::new(rest.first().ok_or("demo needs <out.glb>")?))?; return Ok(()); }
     let t = Instant::now();
@@ -135,21 +140,21 @@ fn run() -> Res<()> {
             let shots: Vec<_> = [0.0, 45.0, 90.0, 180.0].iter().map(|&y| view(&m, &r, &m.rest(), Shot { yaw: y, pitch: 5.0, at: None, span: 1.25, w: 480, h: 560 })).collect();
             let out = rest.first().map(String::as_str).unwrap_or("look.png");
             render::save(&render::sheet(&shots, 4), Path::new(out))?;
-            println!("{out}: front, 45, left side, back; {} clips; {} ms", m.clips.len(), t.elapsed().as_millis());
+            say!("{out}: front, 45, left side, back; {} clips; {} ms", m.clips.len(), t.elapsed().as_millis());
         }
         "rig" => {
-            println!("{}: height {:.2} m, pelvis at {:.2} m, faces {:?}, {} legs", r.kind, r.height, r.hip_height, r.forward.to_array().map(|x| x.round()), r.legs.len());
-            for (role, i) in &r.roles { println!("  {role:<12} {}", m.nodes[*i].name); }
-            println!("  followers    {}", r.loose.iter().map(|i| m.nodes[*i].name.as_str()).collect::<Vec<_>>().join(" "));
+            say!("{}: height {:.2} m, pelvis at {:.2} m, faces {:?}, {} legs", r.kind, r.height, r.hip_height, r.forward.to_array().map(|x| x.round()), r.legs.len());
+            for (role, i) in &r.roles { say!("  {role:<12} {}", m.nodes[*i].name); }
+            say!("  followers    {}", r.loose.iter().map(|i| m.nodes[*i].name.as_str()).collect::<Vec<_>>().join(" "));
         }
         "apply" => {
             let [mo, out, ..] = rest else { return Err("apply needs <motion.json> <out.glb>".into()) };
             let motion: motion::Motion = serde_json::from_slice(&std::fs::read(mo)?)?;
             let name = Path::new(mo).file_stem().and_then(|s| s.to_str()).unwrap_or("motion").to_owned();
-            let clip = motion::apply(&m, &r, &motion, &name);
+            let clip = motion::apply(&m, &r, &motion, &name)?;
             let missing: Vec<_> = motion.roles.iter().filter(|x| r.get(x).is_none()).cloned().collect();
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
-            println!("{out}: '{}' {} frames at {} fps, {} ms{}", clip.name, clip.frames.len(), clip.fps, t.elapsed().as_millis(),
+            say!("{out}: '{}' {} frames at {} fps, {} ms{}", clip.name, clip.frames.len(), clip.fps, t.elapsed().as_millis(),
                 if missing.is_empty() { String::new() } else { format!("; this rig has no {}", missing.join(", ")) });
         }
         "pose" => {
@@ -161,17 +166,17 @@ fn run() -> Res<()> {
             let solved = fill::solve_keys(&keys);
             let spent = t1.elapsed();
             for (k, s) in keys.iter().zip(&solved) {
-                if !s.misses.is_empty() { println!("  t={}: cannot reach {}", k.t, s.misses.iter().map(|(r, e)| format!("{r} by {:.0} cm", e * 100.0)).collect::<Vec<_>>().join(", ")); }
+                if !s.misses.is_empty() { say!("  t={}: cannot reach {}", k.t, s.misses.iter().map(|(r, e)| format!("{r} by {:.0} cm", e * 100.0)).collect::<Vec<_>>().join(", ")); }
             }
             let mo = motion::Motion { fps: 1.0, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0,
                 root: solved.iter().map(|s| s.root.to_array()).collect(), rotations: solved.iter().map(|s| s.world.iter().map(|q| q.to_array()).collect()).collect(), contacts: Vec::new() };
-            let mut clip = motion::apply(&m, &r, &mo, "keys");
+            let mut clip = motion::apply(&m, &r, &mo, "keys")?;
             let mut timed = keys.clone();
             for (i, k) in timed.iter_mut().enumerate() { k.t = i as f32; }
             hands(&m, &r, &mut clip, &timed)?;
             if let (Some(p), Some(node)) = (&thing, held) { prop::second_hand(&m, &r, &mut clip, p, node)?; }
             export::save(Path::new(file), Path::new(out), &m, &[clip])?;
-            println!("{out}: {} poses solved in {} ms", keys.len(), spent.as_millis());
+            say!("{out}: {} poses solved in {} ms", keys.len(), spent.as_millis());
         }
         "move" => {
             let [keys, out, ..] = rest else { return Err("move needs <keys.json> <out.glb>".into()) };
@@ -179,12 +184,12 @@ fn run() -> Res<()> {
             let held = match &thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
             let poses = fill::solve_keys(&keys);
             for (k, s) in keys.iter().zip(&poses) {
-                if !s.misses.is_empty() { println!("  t={}: cannot reach {}", k.t, s.misses.iter().map(|(r, e)| format!("{r} by {:.0} cm", e * 100.0)).collect::<Vec<_>>().join(", ")); }
+                if !s.misses.is_empty() { say!("  t={}: cannot reach {}", k.t, s.misses.iter().map(|(r, e)| format!("{r} by {:.0} cm", e * 100.0)).collect::<Vec<_>>().join(", ")); }
             }
             let o = fill::Options { seed: opt("--seed").and_then(|x| x.parse().ok()).unwrap_or(1), steps: opt("--steps").and_then(|x| x.parse().ok()).unwrap_or(12),
                 follow: opt("--follow").and_then(|x| x.parse().ok()).unwrap_or(4.0), brain: opt("--brain").cloned() };
             let (mo, note) = fill::fill(&keys, &poses, &o)?;
-            let mut clip = motion::apply(&m, &r, &mo, "move");
+            let mut clip = motion::apply(&m, &r, &mo, "move")?;
             arms::unsnap(&m, &r, &mut clip);
             hands(&m, &r, &mut clip, &keys)?;
             let told = fill::told(&keys, clip.frames.len());
@@ -193,13 +198,13 @@ fn run() -> Res<()> {
             arms::clear(&m, &r, &mut clip, &caps, &[]);
             if let (Some(p), Some(node)) = (&thing, held) {
                 let far = prop::second_hand(&m, &r, &mut clip, p, node)?;
-                if far > 0.01 { println!("  the second hand misses the handle by up to {:.0} cm: bring the hands closer", far * 100.0); }
+                if far > 0.01 { say!("  the second hand misses the handle by up to {:.0} cm: bring the hands closer", far * 100.0); }
             }
             if thing.is_some() { arms::clear(&m, &r, &mut clip, &caps, &['l', 'r']); }
-            for n in face::act(&m, &r, &mut clip, &mood.unwrap_or_default())? { println!("  {n}"); }
+            for n in face::act(&m, &r, &mut clip, &mood.unwrap_or_default())? { say!("  {n}"); }
             let chains = cloth::follow(&m, &r, &mut clip, false);
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
-            println!("{out}: {:.2} s, {} frames; {note}; {chains} chains of hair and cloth; {} ms in all", clip.frames.len() as f32 / clip.fps, clip.frames.len(), t.elapsed().as_millis());
+            say!("{out}: {:.2} s, {} frames; {note}; {chains} chains of hair and cloth; {} ms in all", clip.frames.len() as f32 / clip.fps, clip.frames.len(), t.elapsed().as_millis());
             report(&m, &r, &clip);
         }
         "walk" => {
@@ -208,7 +213,7 @@ fn run() -> Res<()> {
             let mut clip = gait::walk(&m, &r, &o)?;
             let chains = cloth::follow(&m, &r, &mut clip, false);
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
-            println!("{out}: {} on {} legs, {} followers, {} ms", o.gait, r.legs.len(), chains, t.elapsed().as_millis());
+            say!("{out}: {} on {} legs, {} followers, {} ms", o.gait, r.legs.len(), chains, t.elapsed().as_millis());
         }
         "face" => {
             let [spec, out, ..] = rest else { return Err("face needs <face.json> <out.glb>".into()) };
@@ -217,9 +222,9 @@ fn run() -> Res<()> {
                 let n = (num("--time", 4.0) * 30.0) as usize;
                 model::Clip { name: "face".into(), fps: 30.0, frames: vec![m.rest(); n] }
             } else { let c = pick(&m, opt("--clip"))?; model::Clip { name: c.name.clone(), fps: c.fps, frames: c.frames.clone() } };
-            for n in face::act(&m, &r, &mut clip, &f)? { println!("  {n}"); }
+            for n in face::act(&m, &r, &mut clip, &f)? { say!("  {n}"); }
             export::save(Path::new(file), Path::new(out), &m, &[clip])?;
-            println!("{out}: {} ms", t.elapsed().as_millis());
+            say!("{out}: {} ms", t.elapsed().as_millis());
         }
         "fix" => {
             let out = rest.first().ok_or("fix needs <out.glb>")?;
@@ -238,13 +243,13 @@ fn run() -> Res<()> {
             cloth::follow(&m, &r, &mut clip, looped);
             if looped { limb::close_loop(&mut clip); }
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
-            println!("{out}: {before} problems before, {} after, {} ms{}", check::run(&m, &r, &clip).len(), t.elapsed().as_millis(), if looped { "; kept as a loop" } else { "" });
+            say!("{out}: {before} problems before, {} after, {} ms{}", check::run(&m, &r, &clip).len(), t.elapsed().as_millis(), if looped { "; kept as a loop" } else { "" });
             report(&m, &r, &clip);
         }
         "check" => {
             for c in m.clips.iter().filter(|c| opt("--clip").is_none_or(|n| *n == c.name)) {
-                if rest.iter().any(|x| x == "--json") { println!("{}", serde_json::json!({"clip": c.name, "problems": check::run(&m, &r, c)})); }
-                else { println!("{} ({} frames)", c.name, c.frames.len()); report(&m, &r, c); }
+                if rest.iter().any(|x| x == "--json") { say!("{}", serde_json::json!({"clip": c.name, "problems": check::run(&m, &r, c)})); }
+                else { say!("{} ({} frames)", c.name, c.frames.len()); report(&m, &r, c); }
             }
         }
         "sheet" => {
@@ -253,7 +258,7 @@ fn run() -> Res<()> {
             let n = (num("--count", 16.0) as usize).clamp(1, c.frames.len());
             let shots: Vec<_> = (0..n).into_par_iter().map(|i| view(&m, &r, &c.frames[i * (c.frames.len() - 1) / n.max(2).saturating_sub(1).max(1)], shot(250, 300))).collect();
             render::save(&render::sheet(&shots, 8), Path::new(out))?;
-            println!("{out}: {n} of {} frames, {} ms", c.frames.len(), t.elapsed().as_millis());
+            say!("{out}: {n} of {} frames, {} ms", c.frames.len(), t.elapsed().as_millis());
         }
         "film" => {
             let out = rest.first().ok_or("film needs <out.gif>")?;
@@ -267,7 +272,7 @@ fn run() -> Res<()> {
                 let img = image::RgbImage::from_raw(s.w as u32, s.h as u32, s.rgb).ok_or("frame size")?;
                 enc.encode_frame(image::Frame::from_parts(image::DynamicImage::ImageRgb8(img).to_rgba8(), 0, 0, delay))?;
             }
-            println!("{out}: {} ms", t.elapsed().as_millis());
+            say!("{out}: {} ms", t.elapsed().as_millis());
         }
         _ => return Err(format!("unknown command '{cmd}'\n{HELP}").into()),
     }

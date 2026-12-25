@@ -50,8 +50,9 @@ pub struct Key {
     /// Directions of the fingers and of the palm.
     #[serde(rename = "fingers.l")] pub fingers_l: Option<[f32; 3]>, #[serde(rename = "fingers.r")] pub fingers_r: Option<[f32; 3]>,
     #[serde(rename = "palm.l")] pub palm_l: Option<[f32; 3]>, #[serde(rename = "palm.r")] pub palm_r: Option<[f32; 3]>,
-    /// Where a held thing points.
+    /// Where a held thing points, and the hand that holds it.
     pub blade: Option<[f32; 3]>,
+    #[serde(skip)] pub left_blade: bool,
     #[serde(rename = "grip.l")] pub grip_l: Option<String>, #[serde(rename = "grip.r")] pub grip_r: Option<String>,
 }
 
@@ -82,7 +83,7 @@ fn goals(k: &Key) -> Vec<Goal> {
     if k.chest_yaw.is_some() || k.chest_lean.is_some() { g.push(Goal::Axis(id("chest"), Vec3::Z, aim(k.chest_yaw.or(k.hips_yaw).unwrap_or(0.0), k.chest_lean.unwrap_or(0.0)), 1.2)); }
     if let Some(s) = k.chest_side {
         let yaw = Quat::from_rotation_y(k.chest_yaw.or(k.hips_yaw).unwrap_or(0.0).to_radians());
-        g.push(Goal::Axis(id("chest"), Vec3::X, yaw * Quat::from_rotation_z(s.to_radians()) * Vec3::X, 0.8));
+        g.push(Goal::Axis(id("chest"), Vec3::X, yaw * Quat::from_rotation_z(-s.to_radians()) * Vec3::X, 0.8));
     }
     for (side, f) in [("l", k.foot_l), ("r", k.foot_r)] {
         let Some(f) = f else { continue };
@@ -99,7 +100,7 @@ fn goals(k: &Key) -> Vec<Goal> {
     for (side, s, fingers, palm) in [("l", 1.0, k.fingers_l, k.palm_l), ("r", -1.0, k.fingers_r, k.palm_r)] {
         let h = id(&format!("hand.{side}"));
         if let Some(d) = fingers { g.push(Goal::Axis(h, Vec3::X * s, Vec3::from(d).normalize_or_zero(), 0.8)); }
-        if let (Some(d), "r") = (k.blade, side) { g.push(Goal::Axis(h, Vec3::Z, Vec3::from(d).normalize_or_zero(), 0.6)); }
+        if let (Some(d), true) = (k.blade, (side == "l") == k.left_blade) { g.push(Goal::Axis(h, Vec3::Z, Vec3::from(d).normalize_or_zero(), 0.6)); }
         if let Some(d) = palm { g.push(Goal::Axis(h, Vec3::NEG_Y, Vec3::from(d).normalize_or_zero(), 0.6)); }
     }
     g
@@ -197,7 +198,7 @@ pub fn solve(k: &Key, start: Option<&Solved>) -> Solved {
     let mut misses = BTreeMap::new();
     for g in &goals { if let Goal::Point(j, t, _) = g { let e = t.distance(pos[*j]); if e > 0.02 { misses.insert(BODY[*j].0, e); } } }
     let mut free = [false; N];
-    for (s, turned, foot) in [("l", k.fingers_l.is_some() || k.palm_l.is_some(), k.foot_l.is_some()), ("r", k.fingers_r.is_some() || k.palm_r.is_some() || k.blade.is_some(), k.foot_r.is_some())] {
+    for (s, turned, foot) in [("l", k.fingers_l.is_some() || k.palm_l.is_some() || k.blade.is_some() && k.left_blade, k.foot_l.is_some()), ("r", k.fingers_r.is_some() || k.palm_r.is_some() || k.blade.is_some() && !k.left_blade, k.foot_r.is_some())] {
         free[id(&format!("hand.{s}"))] = !turned;
         for j in ["foot", "toe"] { free[id(&format!("{j}.{s}"))] = !foot; }
     }

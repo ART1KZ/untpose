@@ -12,16 +12,25 @@ pub fn run(m: &Model, r: &Rig, c: &Clip) -> Vec<Problem> {
     let mut out = Vec::new();
     let mut add = |what, part: String, frame, amount, unit, hint| out.push(Problem { what, part, frame, amount, unit, hint });
 
-    for (s, side) in feet::soles(m, r).iter().zip(["left foot", "right foot"]) {
-        let runs = feet::standing(m, r, c, s, None, None);
-        let mut slide = (0.0f32, 0);
-        for (a, b) in runs {
-            let from = s.ball_at(&w[a]);
-            for (f, x) in w.iter().enumerate().take(b + 1).skip(a) { let d = s.ball_at(x) - from; let d = Vec3::new(d.x, 0.0, d.z).length(); if d > slide.0 { slide = (d, f); } }
+    let low = |points: &[(usize, Vec3)], f: usize| points.iter().map(|(b, p)| w[f].m[*b].transform_point3(*p)).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or_default();
+    for (name, points) in touching(m, r) {
+        let at: Vec<Vec3> = (0..n).map(|f| low(&points, f)).collect();
+        let near = r.floor + r.hip_height * 0.022;
+        // A tip that rests on the ground for a while may roll, but not travel.
+        let (mut worst, mut f) = ((0.0f32, 0), 0);
+        while f < n {
+            if at[f].y > near { f += 1; continue; }
+            let a = f;
+            while f + 1 < n && at[f + 1].y <= near { f += 1; }
+            if (f - a) as f32 >= c.fps * 0.1 {
+                let way: f32 = (a..f).map(|k| { let bone = points[0].0; let p = points[0].1; let d = w[k + 1].m[bone].transform_point3(p) - w[k].m[bone].transform_point3(p); Vec3::new(d.x, 0.0, d.z).length() }).filter(|d| d * c.fps > r.hip_height * 0.12).sum();
+                if way > worst.0 { worst = (way, f); }
+            }
+            f += 1;
         }
-        if slide.0 > r.height * 0.02 { add("slides", side.into(), slide.1, slide.0 * 100.0, "cm", "run fix, or add a key where the foot lands"); }
-        let (f, low) = (0..n).map(|f| (f, s.lowest(&w[f]))).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
-        if low < -r.height * 0.008 { add("under the ground", side.into(), f, -low * 100.0, "cm", "run fix, or raise the foot"); }
+        if worst.0 > r.hip_height * 0.045 { add("slides", name.clone(), worst.1, worst.0 * 100.0, "cm", "run fix, or add a key where the foot lands"); }
+        let (f, y) = at.iter().enumerate().map(|(f, p)| (f, p.y - r.floor)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
+        if y < -r.height * 0.008 { add("under the ground", name, f, -y * 100.0, "cm", "run fix, or raise the foot"); }
     }
 
     // A jump is a turn far larger than what the bone does right before and after it.
@@ -50,6 +59,25 @@ pub fn run(m: &Model, r: &Rig, c: &Clip) -> Vec<Problem> {
     for (f, depth, bone) in cloth_depth(m, r, c, &w, &caps) { add("shows through the cloth", bone, f, depth * 100.0, "cm", "run fix; a larger miss means the cloth bones are too short for this pose"); }
     out.sort_by(|a, b| b.amount.total_cmp(&a.amount));
     out
+}
+
+/// Name of every foot or paw with the skin points that can touch the ground. The first point stands for the whole.
+fn touching(m: &Model, r: &Rig) -> Vec<(String, Vec<(usize, Vec3)>)> {
+    let soles = feet::soles(m, r);
+    if !soles.is_empty() {
+        return soles.iter().map(|s| { let mut v = vec![(s.limb[2], s.ball)]; v.extend(s.points()); (m.nodes[s.limb[2]].name.clone(), v) }).collect();
+    }
+    let w = World::of(m, &m.rest());
+    r.legs.iter().map(|l| {
+        let tip = l.bones[l.bones.len() - 1];
+        let mut v: Vec<(usize, Vec3)> = m.meshes.iter().enumerate().flat_map(|(k, mesh)| {
+            let pos = m.deform(mesh, k, &m.rest(), &w.m);
+            mesh.skin.iter().zip(pos).filter(|(s, _)| s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).is_some_and(|x| x.0 as usize == tip)).map(|x| x.1).collect::<Vec<_>>()
+        }).map(|p| (tip, w.m[tip].inverse().transform_point3(p))).collect();
+        v.sort_by(|a, b| w.m[tip].transform_point3(a.1).y.total_cmp(&w.m[tip].transform_point3(b.1).y));
+        if v.is_empty() { v.push((tip, Vec3::ZERO)); }
+        (format!("{} (leg)", m.nodes[tip].name), v)
+    }).collect()
 }
 
 fn between(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> f32 {

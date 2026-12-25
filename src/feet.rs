@@ -2,7 +2,7 @@
 use crate::{limb::{self, World}, model::{Clip, Model, Pose}, rig::Rig};
 use glam::{Quat, Vec3};
 
-pub struct Sole { pub limb: [usize; 3], pub toe: Option<usize>, pub ball: Vec3, pub heel: Vec3, points: Vec<(usize, Vec3)> }
+pub struct Sole { pub limb: [usize; 3], pub toe: Option<usize>, pub ball: Vec3, pub heel: Vec3, points: Vec<(usize, Vec3)>, floor: f32 }
 
 /// The underside of each foot, taken from the mesh so that thick boots and bare feet both work.
 pub fn soles(m: &Model, r: &Rig) -> Vec<Sole> {
@@ -34,12 +34,14 @@ pub fn soles(m: &Model, r: &Rig) -> Vec<Sole> {
         let ball = inv.transform_point3(mean(b - len * 0.45, b - len * 0.15));
         let heel = inv.transform_point3(mean(a, a + len * 0.25));
         let points = pts.iter().map(|(b, p)| (*b, w.m[*b].inverse().transform_point3(*p))).collect();
-        Some(Sole { limb: [thigh, shin, foot], toe, ball, heel, points })
+        Some(Sole { limb: [thigh, shin, foot], toe, ball, heel, points, floor: r.floor })
     }).collect()
 }
 
 impl Sole {
-    pub fn lowest(&self, w: &World) -> f32 { self.points.iter().map(|(b, p)| w.m[*b].transform_point3(*p).y).fold(f32::MAX, f32::min) }
+    pub fn points(&self) -> impl Iterator<Item = (usize, Vec3)> + '_ { self.points.iter().copied() }
+    /// Height of the lowest point over the ground.
+    pub fn lowest(&self, w: &World) -> f32 { -self.floor + self.points.iter().map(|(b, p)| w.m[*b].transform_point3(*p).y).fold(f32::MAX, f32::min) }
     pub fn ball_at(&self, w: &World) -> Vec3 { w.m[self.limb[2]].transform_point3(self.ball) }
     pub fn heel_at(&self, w: &World) -> Vec3 { w.m[self.limb[2]].transform_point3(self.heel) }
 }
@@ -56,7 +58,7 @@ pub fn standing(m: &Model, r: &Rig, c: &Clip, s: &Sole, hint: Option<&[bool]>, t
         let speed = Vec3::new(z.x - a.x, 0.0, z.z - a.z).length() * c.fps / span;
         let low = s.lowest(&w[f]);
         let slow = speed < unit * if hint.is_some_and(|h| h[f]) { 1.0 } else { 0.4 };
-        told.is_some_and(|t| t[f]) || slow && low < unit * 0.07 && b.y < unit * 0.12
+        told.is_some_and(|t| t[f]) || slow && low < unit * 0.07 && b.y - r.floor < unit * 0.12
     }).collect();
     let gap = (c.fps * 0.08) as usize;
     fill_gaps(&mut on, true, gap);
@@ -151,7 +153,17 @@ pub fn plant(m: &Model, r: &Rig, c: &mut Clip, contacts: &[[bool; 2]], told: &[[
                 shift[f] = Vec3::new(spot.x - p.x, -s.lowest(&w[f]), spot.z - p.z);
             }
         }
-        let moved = limb::spread(&runs, &|f| shift[f], n, fade);
+        let mut moved = limb::spread(&runs, &|f| shift[f], n, fade);
+        // A foot on its way somewhere else is carried, not dragged.
+        let stands = |f: usize| runs.iter().any(|x| f >= x.0 && f <= x.1);
+        let carry: Vec<f32> = (0..n).map(|f| {
+            if stands(f) { return 0.0; }
+            let (p, q) = (s.ball_at(&w[f.saturating_sub(1)]) + moved[f.saturating_sub(1)], s.ball_at(&w[(f + 1).min(n - 1)]) + moved[(f + 1).min(n - 1)]);
+            let speed = Vec3::new(q.x - p.x, 0.0, q.z - p.z).length() * c.fps * 0.5 / r.hip_height;
+            let want = r.hip_height * 0.05 * ((speed - 0.1) / 0.5).clamp(0.0, 1.0);
+            (want - s.lowest(&w[f]) - moved[f].y).max(0.0)
+        }).collect();
+        for (f, up) in crate::arms::ease(&carry, &|x| x, 0.0, ((c.fps * 0.05) as usize).max(1)).into_iter().enumerate() { if !stands(f) { moved[f].y += up; } }
         for f in 0..n {
             let mut d = moved[f];
             d.y = d.y.max(-s.lowest(&w[f]));

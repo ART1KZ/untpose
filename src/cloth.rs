@@ -85,7 +85,8 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool) -> usize {
     };
     let own: Vec<Vec<Vec<(Vec3, f32)>>> = ch.iter().map(|h| h.rest[1..].iter().map(|x| caps.iter().map(|k| side(*x, k)).collect()).collect()).collect();
     let mid: Vec<Vec<Vec<(Vec3, f32)>>> = ch.iter().map(|h| h.next.map_or(Vec::new(), |o| h.rest[1..].iter().zip(&ch[o].rest[1..]).map(|(x, y)| caps.iter().map(|k| side((*x + *y) * 0.5, k)).collect()).collect())).collect();
-    let local: Vec<(Vec3, Quat)> = (0..m.nodes.len()).map(|i| { let t = m.nodes[i].rest; (t.t, t.r) }).collect();
+    // Offsets in world size, whatever the scale of the root is.
+    let local: Vec<(Vec3, Quat)> = (0..m.nodes.len()).map(|i| { let t = m.nodes[i].rest; let s = m.nodes[i].parent.map_or(Vec3::ONE, |p| rest_w.m[p].to_scale_rotation_translation().0); (t.t * s, t.r) }).collect();
     let tip = |h: &Chain, k: usize| -> Vec3 { if k + 1 < h.bones.len() { local[h.bones[k + 1]].0 } else { rest_w.rot(h.bones[k]).inverse() * (h.rest[k + 1] - h.rest[k]) } };
     let unit = r.height / 1.65;
     let push = |x: Vec3, bars: &[Bar], sides: &[(Vec3, f32)], ring: bool, first: bool| {

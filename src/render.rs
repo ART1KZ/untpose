@@ -4,7 +4,7 @@ use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
-pub struct Camera { pub yaw: f32, pub pitch: f32, pub center: Vec3, pub height: f32 }
+pub struct Camera { pub yaw: f32, pub pitch: f32, pub center: Vec3, pub height: f32, pub floor: f32 }
 
 pub struct Canvas { pub w: usize, pub h: usize, pub rgb: Vec<u8> }
 
@@ -37,7 +37,7 @@ pub fn draw(model: &Model, pose: &Pose, cam: Camera, w: usize, h: usize) -> Canv
     }).collect();
 
     const BAND: usize = 24;
-    let floor = to_screen(Vec3::new(cam.center.x, 0.0, cam.center.z)).y;
+    let floor = to_screen(Vec3::new(cam.center.x, cam.floor, cam.center.z)).y;
     let mut rgb = vec![0u8; w * h * 3];
     rgb.par_chunks_mut(w * 3 * BAND).enumerate().for_each(|(b, out)| {
         let y0 = b * BAND;
