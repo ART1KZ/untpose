@@ -4,7 +4,7 @@ use glam::{Mat4, UVec3, Vec3};
 use rayon::prelude::*;
 
 /// Raised when the way of measuring changes, so that old files are not used.
-const FORMAT: u32 = 4;
+const FORMAT: u32 = 5;
 
 fn checksum(d: &[u8]) -> u64 { d.chunks(8).fold(0xcbf2_9ce4_8422_2325, |h: u64, c| { let mut b = [0u8; 8]; b[..c.len()].copy_from_slice(c); (h ^ u64::from_le_bytes(b)).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(23) }) }
 

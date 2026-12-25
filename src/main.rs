@@ -215,6 +215,7 @@ fn run() -> Res<()> {
             for (role, i) in &r.roles { say!("  {role:<12} {}", m.nodes[*i].name); }
             if r.legs.len() > 2 { for l in &r.legs { say!("  leg {}        {}", l.side, l.bones.iter().map(|b| m.nodes[*b].name.as_str()).collect::<Vec<_>>().join(" > ")); } }
             for t in &r.things { say!("  holds        {} in hand.{}: steer it with \"prop\": {{\"bone\": \"{}\", \"hand\": \"{}\"}} and \"blade\" in the keys", m.nodes[t.bone].name, t.side, m.nodes[t.bone].name, t.side); }
+            for t in places::things(&m, &r) { say!("  carries      {} ({:.2} m long, {} to {}): a hand goes on it with \"touch.l\": \"{}:0.5:front\", back, over or under", t.name, t.long / r.metre, t.from, t.to, t.name); }
             say!("  followers    {}", r.loose.iter().map(|i| m.nodes[*i].name.as_str()).collect::<Vec<_>>().join(" "));
             for c in &m.clips { say!("  clip         {} ({:.2} s, {} frames)", c.name, (c.frames.len() - 1) as f32 / c.fps, c.frames.len()); }
         }

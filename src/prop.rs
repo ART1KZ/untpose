@@ -105,7 +105,7 @@ fn point(m: &mut Model, r: &Rig, p: &Prop, name: &str) -> Result<usize, String> 
 }
 
 /// A closed tube along Y. `flat` squeezes it sideways, `bow` bends it towards the back of the blade.
-fn tube(rings: &[(f32, f32)], flat: f32, color: [f32; 3], node: usize, name: &str, bow: &dyn Fn(f32) -> f32) -> Mesh {
+pub fn tube(rings: &[(f32, f32)], flat: f32, color: [f32; 3], node: usize, name: &str, bow: &dyn Fn(f32) -> f32) -> Mesh {
     const K: usize = 10;
     let mut pos = Vec::new();
     let mut tris = Vec::new();

@@ -23,7 +23,11 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "style": "anime"}
   touch.l touch.r        a place on the own body the hand lies on: chest belly side hip thigh knee mouth chin cheek forehead ear nape throat,
                          and shoulder arm forearm hand of the other arm. The palm stays there however the body moves. People touch
                          themselves all the time; a hand that stops in the air in front of the belly looks like a puppet.
-                         "rest" lets the arm hang down. The trunk does not help a hand: lean yourself when it has far to go
+                         "rest" lets the arm hang down. The trunk does not help a hand: lean yourself when it has far to go.
+                         Or a thing the body carries, a guitar or a bag: "Name:0.7:under". `livebone rig` tells the names. The number is
+                         how far along its longest way, from the thick end; from the right or the bottom if both ends are alike.
+                         On "front" the hand lies flat, "back", "over" and "under" close around it: say how thick with grip:<cm>.
+                         Another number in the next key slides the hand along. Leave the elbows out, they find their own place
   shoulders [up,fwd]     -1 to 1: up in fear or cold, down in relief, forward to hide
   look [x,y,z]           the point the eyes are on; the head follows
   foot.l foot.r          {"at":[x,z], "yaw":deg, "heel":deg, "up":height}. "at" is the middle of the sole. heel + lifts the heel,

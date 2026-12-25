@@ -131,7 +131,7 @@ fn stiff(role: &str) -> Option<[f32; 3]> {
 fn chain_up(m: &Model, i: usize) -> impl Iterator<Item = usize> + '_ { std::iter::successors(Some(i), |k| m.nodes[*k].parent) }
 
 impl Body1 {
-    fn of(m: &Model, r: &Rig, b: &Body, fields: &Fields) -> Body1 {
+    fn of(m: &Model, r: &Rig, b: &Body, fields: &Fields, lays: &[(usize, usize, crate::places::Lay)]) -> Body1 {
         let rest = m.rest();
         let w = World::of(m, &rest);
         let unit = r.height / 1.65;
@@ -174,6 +174,8 @@ impl Body1 {
             // Legs live inside a skirt; only arms go around what hangs there.
             // A sleeve is part of the arm that wears it.
             let worn = fields.holders.iter().filter(|h| c.contains(&h.1)).fold(0u128, |x, h| x | bit(h.0));
+            // A hand may close around the neck of a guitar; one that lies on its strings has to come over the top.
+            let carried = b.parts.iter().enumerate().filter(|(_, p)| p.carried).fold(0u128, |x, (i, _)| x | bit(i));
             let mine: u128 = own.iter().fold(if ci < arms { worn } else { fields.shells }, |x, p| x | bit(*p));
             let (root, bend) = (w.at(c[0]), w.at(c[1]));
             let mut skin = Vec::new();
@@ -193,7 +195,7 @@ impl Body1 {
                     if !seen.insert((key.x, key.y, key.z)) { continue; }
                     let mesh = &m.meshes[v.0 as usize];
                     let bone = mesh.skin.get(v.1 as usize).map_or(mesh.node, |s| s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(mesh.node, |x| x.0 as usize));
-                    skin.push(Skin { bone, at: w.m[bone].inverse().transform_point3(x), skip: fields.held_at_rest(&placed, x, mine | sewn), limits: limits.len() - 1, part: p });
+                    skin.push(Skin { bone, at: w.m[bone].inverse().transform_point3(x), skip: fields.held_at_rest(&placed, x, mine | sewn | if ci < arms && lays.iter().any(|l| l.2.around && b.parts[p].bones.contains(&l.2.hand)) { carried } else { 0 }), limits: limits.len() - 1, part: p });
                 }
             }
             Some(Limb { skin })
@@ -444,7 +446,7 @@ pub fn solve_loop(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields
 
 /// Bends the motion as little and as smoothly as it takes to fulfil the plan. Returns what could not be fulfilled.
 pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, plan: &Plan) -> Vec<String> {
-    let b = Body1::of(m, r, body, fields);
+    let b = Body1::of(m, r, body, fields, &plan.lays);
     let (n, size, unit) = (c.frames.len(), b.size(), b.unit);
     if n < 2 && !plan.apart { return Vec::new(); }
     let source = c.frames.clone();
@@ -470,6 +472,29 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         let worlds: Vec<World> = (0..fine).into_par_iter().map(|i| { let (f, k) = (i / FINE, i % FINE); if k == 0 { World::of(m, &c.frames[f]) } else { World::of(m, &between(&c.frames[f], &c.frames[f + 1], k as f32 / FINE as f32)) } }).collect();
         let placed: Vec<Placed> = worlds.par_iter().map(|w| fields.place(w)).collect();
         if !plan.apart { sides = choose_sides(&b, &worlds, &placed, c.fps * FINE as f32, &sides); }
+        // A hand on a thing is on the side it was told, and the forearm comes from there too: there is nothing to choose.
+        let way_in = (0.3 * c.fps) as usize;
+        for (from, to, l) in &plan.lays {
+            let Some(thing) = l.thing.and_then(|t| body.parts.iter().position(|p| p.bones.contains(&t))) else { continue };
+            for bone in [l.hand, l.arm[1]] {
+                let Some(part) = body.parts.iter().position(|p| p.bones.contains(&bone)) else { continue };
+                let way = sides.entry((part, thing)).or_insert_with(|| vec![None; fine]);
+                // On the way there and back it is so already, unless another place comes first.
+                let near = |f: usize| plan.lays.iter().filter(|x| x.2.hand == l.hand).map(|x| x.0.saturating_sub(f).max(f.saturating_sub(x.1))).min().unwrap_or(0);
+                for i in from.saturating_sub(way_in) * FINE..=((to + way_in) * FINE).min(fine - 1) {
+                    let f = i / FINE;
+                    if from.saturating_sub(f).max(f.saturating_sub(*to)) == near(f) {
+                        let w = &worlds[i];
+                        let out = w.rot(l.bone) * l.out;
+                        // The forearm comes over the edge that is nearer to the shoulder, so its way out is aslant.
+                        let to = w.at(l.arm[0]) - w.m[l.bone].transform_point3(l.spot);
+                        let along = w.rot(l.bone) * l.axis;
+                        let edge = (to - along * to.dot(along) - out * to.dot(out)).normalize_or_zero();
+                        way[i] = Some(if bone == l.hand { out } else { (out + edge).normalize() });
+                    }
+                }
+            }
+        }
         if round % 3 == 0 && round < ROUNDS - 3 && !plan.apart {
             // Where the weight has to be: on a parabola in the air, over the feet on the ground.
             let (fly, told) = air::flight(m, r, c);
@@ -602,8 +627,9 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     for a in AXES {
                         let mut row = st.row();
                         st.point(&mut row, l.hand, x, a);
-                        // Only the arm that touches moves: nobody turns the head to suit a palm or folds the back to help it down.
-                        st.point(&mut row, both, y, -a);
+                        // Only the arm that touches moves: nobody turns the head to suit a palm or folds the back to help it down. What
+                        // the trunk does is taken away where the hand is now; taken away where it goes, a far hand would rock the back.
+                        st.point(&mut row, both, x, -a);
                         sum.add(&row, (y - x).dot(a), 32.0 / unit, 0.0);
                         if a == Vec3::Y { if let Some(e) = m.nodes[l.hand].parent.filter(|e| b.shoulder[*e].is_some()) {
                             // The elbow hangs as low as it can: held up it is work for the shoulder.
@@ -667,16 +693,20 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
             }
         }
         let Some(x) = s.solve() else { notes.push(format!("the calculation gave up in round {round}: the clip or the keys hold something impossible")); break };
+        // A step too long for the equations is made shorter as a whole: cut joint by joint, the shoulder would stop half way while the
+        // elbow goes all of it, and the hand would land anywhere. Neighbours go together, or the motion would tear between them.
+        let share: Vec<f64> = (0..n).map(|f| (STEP / x[f * size + 3..(f + 1) * size].chunks(3).map(|v| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()).fold(1e-9, f64::max)).min(1.0)).collect();
+        let share: Vec<f64> = (0..n).map(|f| { let near = &share[f.saturating_sub(4)..(f + 5).min(n)]; near.iter().sum::<f64>() / near.len() as f64 }).collect();
         let mut big = 0.0f32;
         for (f, p) in c.frames.iter_mut().enumerate() {
-            let x = &x[f * size..(f + 1) * size];
+            let x: Vec<f64> = x[f * size..(f + 1) * size].iter().map(|v| v * share[f]).collect();
             let v = |i: usize| Vec3::new(x[i] as f32, x[i + 1] as f32, x[i + 2] as f32);
             let w = &worlds[f * FINE];
             let by = v(0).clamp_length_max(0.3 * unit);
             big = big.max(by.length() / unit);
             p.local[b.hips].t = parent(w, b.hips).inverse().transform_point3(w.at(b.hips) + by);
             for (j, joint) in b.joints.iter().enumerate() {
-                let u = v(3 + j * 3).clamp_length_max(0.5);
+                let u = v(3 + j * 3).clamp_length_max(STEP as f32);
                 big = big.max(u.length());
                 p.local[joint.node].r = (Quat::from_scaled_axis(u) * p.local[joint.node].r).normalize();
             }
@@ -688,21 +718,25 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         when.dedup();
         notes.push(format!("the arms of this body are too short for {} by up to {:.0} cm ({}): they reach that way as far as they can", if plan.short.iter().all(|x| x.0 == far.0) { &far.0 } else { "the hands" }, far.2 / r.metre * 100.0, when.join(", ")));
     }
+    let mut told: Vec<usize> = Vec::new();
     for (from, _, l) in &plan.lays {
+        if told.contains(&l.hand) { continue; }
         let w = World::of(m, &c.frames[*from]);
         let far = l.goal(&w).distance(w.m[l.bone].transform_point3(l.spot)) / r.metre * 100.0;
-        if far > 4.0 && !l.hangs { notes.push(format!("the arm is {far:.0} cm too short for the place it should touch {}: lean that way", if plan.apart { format!("in pose {from}") } else { format!("at {:.2} s", *from as f32 / c.fps) })); }
+        if far > 4.0 && !l.hangs { told.push(l.hand); notes.push(format!("the arm is {far:.0} cm too short for the place it should touch {}: lean that way", if plan.apart { format!("in pose {from}") } else { format!("at {:.2} s", *from as f32 / c.fps) })); }
     }
     for p in &plan.points {
         let when = if plan.apart { format!("in pose {}", p.frame) } else { format!("at {:.2} s", p.frame as f32 / c.fps) };
         let far = World::of(m, &c.frames[p.frame]).m[p.bone].transform_point3(p.at).distance(p.to);
         // An elbow or a knee is a hint about the side, a hand or a foot is a promise.
         let most = if p.name.starts_with("elbow") || p.name.starts_with("knee") { 0.12 } else { 0.03 };
-        if far > most * unit && !p.name.is_empty() { notes.push(format!("{} {when} stays {:.0} cm away from where it was asked: out of reach, or the body is in the way", p.name, far / r.metre * 100.0)); }
+        if far > most * unit && !p.name.is_empty() { notes.push(format!("{} {when} stays {:.0} cm away from where it was asked: {}", p.name, far / r.metre * 100.0, if most > 0.1 { "it fights the hand or the foot of that limb and spoils the motion around it, so leave it out or move it" } else { "out of reach, or the body is in the way" })); }
     }
     notes
 }
 const ROUNDS: usize = 16;
+/// The most a joint turns in one round, in radians.
+const STEP: f64 = 0.6;
 const PROX: f64 = 6.0;
 /// How firmly the chest keeps its turn in the room; keys that speak about it are three times as strong.
 const UPRIGHT: f32 = 1.3;
@@ -961,6 +995,78 @@ mod tests {
         let h = r.get("hand.r").unwrap();
         let at: Vec<Vec3> = c.frames[..=24].iter().map(|p| World::of(&m, p).at(h)).collect();
         assert!(at.iter().all(|x| x.distance(at[0]) < 0.03), "{:?}", at.iter().map(|x| x.distance(at[0])).fold(0.0, f32::max));
+    }
+
+    /// Hangs a thing on the belly: rings of height and width, thick end first, tilted by degrees to the left.
+    fn carry(m: &mut Model, r: &Rig, rings: &[(f32, f32)], tilt: f32, at: Vec3) {
+        let hips = r.roles["hips"];
+        let node = m.nodes.len();
+        let w = World::of(m, &m.rest());
+        let rest = crate::model::Trs { t: w.m[hips].inverse().transform_point3(w.at(hips) + at), r: w.rot(hips).inverse() * Quat::from_rotation_z(-tilt.to_radians()), s: Vec3::ONE };
+        m.nodes.push(crate::model::Node { name: "Thing".into(), parent: Some(hips), rest });
+        m.order.push(node);
+        m.is_bone.push(false);
+        m.meshes.push(crate::prop::tube(rings, 0.2, [0.4, 0.1, 0.1], node, "Thing", &|_| 0.0));
+    }
+
+    /// Plays keys on a thing and says how far each hand is from its place at worst, in centimetres, and how deep an arm is in it.
+    fn hold(m: &Model, r: &Rig, keys: &str) -> (f32, f32, Vec<String>) {
+        let mut k = make::Script::parse(keys.as_bytes()).unwrap().keys;
+        crate::places::find(m, r, &mut k).unwrap();
+        let poses = crate::fill::solve_keys(&k);
+        let (mo, _) = crate::fill::fill(&k, &poses, &crate::fill::Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain: crate::fill::Brain::Nobody }).unwrap();
+        let mut c = crate::motion::apply(m, r, &mo[0], "move").unwrap();
+        let body = Body::of(m, r);
+        let fields = Fields::of(m, r, &body);
+        let marks: Vec<usize> = k.iter().map(|x| ((x.t - k[0].t) * 30.0).round() as usize).collect();
+        let mut p = plan(m, r, &k, &marks, Vec3::from(mo[0].root[0]), None, false);
+        p.lays = lays(m, r, &body, &k, &marks);
+        p.stand(feet::stands(m, r, &c, &[], &crate::fill::told(&k, c.frames.len())), r.floor, r.height / 1.65);
+        solve(m, r, &mut c, &body, &fields, &p);
+        let (far, when) = p.lays.iter().flat_map(|(a, z, l)| { let c = &c; (*a..=*z).map(move |f| { let w = World::of(m, &c.frames[f]); let (x, y) = (w.m[l.hand].transform_point3(l.at), l.goal(&w)); (x.distance(y), format!("frame {f} {} at {x:.2} not {y:.2}, elbow {:.2}, shoulder {:.2}", m.nodes[l.hand].name, w.at(l.arm[1]), w.at(l.arm[0]))) }) }).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        let bad: Vec<_> = check::run(m, r, &c, &body).into_iter().filter(|p| p.unit == "cm" && (p.part.contains("Thing") && p.into.as_ref().is_some_and(|x| x.contains("arm")) || p.into.as_deref() == Some("Thing"))).collect();
+        (far * 100.0, bad.iter().map(|p| p.amount).fold(0.0, f32::max), std::iter::once(when).chain(bad.iter().map(|p| format!("frame {} {} in {:?} {:.1}", p.frame, p.part, p.into, p.amount))).collect())
+    }
+
+    /// Eighteen things and tilts; half a minute, so only when asked: cargo test --release any_thing -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn any_thing_can_be_held() {
+        use rayon::prelude::*;
+        let lute: &[(f32, f32)] = &[(-0.2, 0.05), (-0.12, 0.17), (0.12, 0.13), (0.18, 0.025), (0.8, 0.025)];
+        let bar: &[(f32, f32)] = &[(-0.4, 0.05), (0.4, 0.05)];
+        let club: &[(f32, f32)] = &[(-0.4, 0.09), (0.0, 0.05), (0.5, 0.02)];
+        let mut all = Vec::new();
+        for (n, rings, mid) in [("lute", lute, 0.12), ("bar", bar, 0.0), ("club", club, 0.05)] { for tilt in [62.0f32, 90.0, 40.0] { for side in [1.0f32, -1.0] { all.push((n, rings, tilt * side, -mid * side, side)); } } }
+        let out: Vec<String> = all.par_iter().map(|(n, rings, tilt, x, side)| {
+            let (mut m, r) = person(&format!("grid{n}{tilt}{}", std::process::id()));
+            carry(&mut m, &r, rings, *tilt, Vec3::new(*x, 0.08, 0.2));
+            let r = Rig::detect(&m).unwrap();
+            let (h, l) = if *side > 0.0 { ("l", "r") } else { ("r", "l") };
+            let swap = *n == "bar" && *side < 0.0;
+            let (near, far, lie) = if swap { (0.4, 0.25, 0.75) } else { (0.6, 0.78, 0.25) };
+            let key = |t: f32, sway: f32, u: f32| format!(r#"{{"t":{t},"hips":[{sway},0.98,0],"touch.{h}":"Thing:{u}:under","touch.{l}":"Thing:{lie}:front","foot.l":{{"at":[0.13,0.04]}},"foot.r":{{"at":[-0.13,-0.02]}}}}"#);
+            let (off, deep, said) = hold(&m, &r, &format!("[{},{},{}]", key(0.0, 0.0, far), key(1.0, 0.03, near), key(2.0, -0.03, far)));
+            if off > 4.0 { eprintln!("BAD {n}{tilt:.0} {}", said[0]); }
+            format!("{n}{tilt:.0}:{off:.1}/{deep:.1}")
+        }).collect();
+        eprintln!("GRID {}", out.join(" "));
+        assert!(out.iter().all(|x| x.split([':', '/']).nth(1).unwrap().parse::<f32>().unwrap() < 4.0));
+    }
+
+    #[test]
+    fn hands_stay_on_a_thing_whatever_it_is_and_whoever_plays_it() {
+        // A thing with a neck to the left, the same one for a left-handed player, and a plain thick bar carried level.
+        let lute: &[(f32, f32)] = &[(-0.2, 0.05), (-0.12, 0.17), (0.12, 0.13), (0.18, 0.025), (0.8, 0.025)];
+        let bar: &[(f32, f32)] = &[(-0.4, 0.05), (0.4, 0.05)];
+        for (name, rings, tilt, x, near, far, hold_, lie) in [("lute", lute, 62.0, -0.12, 0.6, 0.78, "l", "r"), ("lute of a left-handed player", lute, -62.0, 0.12, 0.6, 0.78, "r", "l"), ("bar", bar, 90.0, 0.0, 0.7, 0.85, "l", "r")] {
+            let (mut m, r) = person(&format!("thing{tilt}{x}"));
+            carry(&mut m, &r, rings, tilt, Vec3::new(x, 0.08, 0.2));
+            let r = Rig::detect(&m).unwrap();
+            let key = |t: f32, sway: f32, u: f32| format!(r#"{{"t":{t},"hips":[{sway},0.98,0],"touch.{hold_}":"Thing:{u}:under","touch.{lie}":"Thing:0.25:front","foot.l":{{"at":[0.13,0.04]}},"foot.r":{{"at":[-0.13,-0.02]}}}}"#);
+            let (off, deep, bad) = hold(&m, &r, &format!("[{},{},{},{}]", key(0.0, 0.0, far), key(1.0, 0.03, near), key(2.0, -0.03, near), key(3.0, 0.02, far)));
+            assert!(off < 4.0 && deep < 2.5, "{name}: a hand is {off:.1} cm off its place, an arm {deep:.1} cm in it {bad:?}");
+        }
     }
 
     #[test]
