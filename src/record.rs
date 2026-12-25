@@ -47,9 +47,34 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
     if !(w.from >= 0.0 && to - w.from >= 0.1) { return Err(wrong(&format!("this clip is {long:.2} s long, there is nothing from {:.2} to {to:.2} s", w.from)).into()); }
     crate::memory::frames(to - w.from, fps, m.nodes.len())?;
     let mut mo = of(&m, &r, c, w.from, to, fps);
+    steady(&mut mo);
     if w.mirror { mirror(&mut mo); }
     if !w.head { own_head(&mut mo); }
     Ok(mo)
+}
+
+/// Some recordings tremble all the time: set by hand in too few keys, or filmed and never cleaned. On a body with hair every bit of it shows. A calm person
+/// changes the speed of an arm by a fifth of a degree from one frame to the next, a lively one by one; what is far beyond that is smoothed until it is not.
+fn steady(mo: &mut Motion) {
+    let arms: Vec<usize> = mo.roles.iter().enumerate().filter(|(_, r)| r.starts_with("arm.") || r.starts_with("forearm.") || *r == "chest").map(|x| x.0).collect();
+    let q = |f: &Vec<[f32; 4]>, j: usize| Quat::from_array(f[j]);
+    let trembles = |mo: &Motion| {
+        let mut all: Vec<f32> = mo.rotations.windows(3).flat_map(|w| arms.iter().map(|j| (q(&w[1], *j) * q(&w[0], *j).inverse()).angle_between(q(&w[2], *j) * q(&w[1], *j).inverse()).to_degrees()).collect::<Vec<_>>()).collect();
+        all.sort_by(f32::total_cmp);
+        all.get(all.len() / 2).copied().unwrap_or(0.0) * (mo.fps / 30.0).powi(2)
+    };
+    for _ in 0..12 {
+        if trembles(mo) < 1.2 { return; }
+        let (was, root) = (mo.rotations.clone(), mo.root.clone());
+        for f in 1..was.len().saturating_sub(1) {
+            for j in 0..mo.roles.len() {
+                let (a, b, c) = (q(&was[f - 1], j), q(&was[f], j), q(&was[f + 1], j));
+                let near = |x: Quat| if x.dot(b) < 0.0 { -x } else { x };
+                mo.rotations[f][j] = (near(a) + b * 2.0 + near(c)).normalize().to_array();
+            }
+            for k in 0..3 { mo.root[f][k] = (root[f - 1][k] + root[f][k] * 2.0 + root[f + 1][k]) * 0.25; }
+        }
+    }
 }
 
 /// How a clip moves its body, told for a body that faces +Z.

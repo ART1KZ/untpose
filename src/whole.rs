@@ -968,10 +968,11 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
             for (f, pace) in pace.iter_mut().enumerate() {
                 let (pq, pp, qq) = x[f * size..(f + 1) * size].iter().zip(&last[f * size..(f + 1) * size]).fold((0.0, 1e-18, 1e-18), |s, (p, q)| (s.0 + p * q, s.1 + p * p, s.2 + q * q));
                 let same = pq / (pp * qq).sqrt();
-                *pace = if same < -0.1 { (*pace * CALM).max(0.25) } else if same > 0.3 { (*pace * 1.25).min(1.0) } else { *pace };
+                *pace = if same < -0.1 { (*pace * CALM).max(if round < 24 { 0.25 } else { 0.06 }) } else if same > 0.3 { (*pace * 1.25).min(1.0) } else { *pace };
             }
         }
-        let share: Vec<f64> = (0..n).map(|f| { let near = &pace[f.saturating_sub(2)..(f + 3).min(n)]; share[f] * near.iter().sum::<f64>() / near.len() as f64 }).collect();
+        let calm: Vec<f64> = (0..n).map(|f| { let near = &pace[f.saturating_sub(2)..(f + 3).min(n)]; near.iter().sum::<f64>() / near.len() as f64 }).collect();
+        let share: Vec<f64> = share.iter().zip(&calm).map(|(s, c)| s * c).collect();
         last.clear();
         last.extend_from_slice(x);
         let share: Vec<f64> = (0..n).map(|f| { let near = &share[f.saturating_sub(4)..(f + 5).min(n)]; near.iter().sum::<f64>() / near.len() as f64 }).collect();
@@ -990,8 +991,10 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 most = most.max(u.length());
                 p.local[joint.node].r = (Quat::from_scaled_axis(u) * p.local[joint.node].r).normalize();
             }
-            big = big.max(most);
-            moving += usize::from(most > 0.004);
+            // A small step only counts as rest if a small one was wanted.
+            let wanted = most / calm[f] as f32;
+            big = big.max(wanted);
+            moving += usize::from(wanted > 0.004);
         }
         for x in &carried { x.go(m, c, plan, unit, 0.5); }
         if let Some((bone, f)) = plan.why.filter(|x| x.1 < n) { notes_why.push(why(m, r, &b, fields, plan, &World::of(m, &c.frames[f]), &sides, (bone, f), round, &x[f * size..(f + 1) * size])); }

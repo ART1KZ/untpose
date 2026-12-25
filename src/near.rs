@@ -1,6 +1,6 @@
 //! What the hand of a recorded person was near to, the hand of this body is near to as well. Angles alone do not carry that over: on a body
 //! with short arms and a large head the palm that lay on a cheek ends up inside of the skull, or hangs in the air before it.
-use crate::{field::{Fields, bit}, check::Problem, limb::{self, World}, model::{Clip, Model}, rig::Rig, touch::Body};
+use crate::{field::{Fields, bit}, check::Problem, limb::{self, World}, model::{Clip, Model}, rig::Rig, touch::{Body, Kind}};
 use glam::{Quat, Vec3};
 use rayon::prelude::*;
 
@@ -33,7 +33,7 @@ impl Part {
     /// How thick a person is there: to the side, up, forward. Nobody films the skin of a recorded person.
     fn thick(self) -> Vec3 { match self { Part::Head => Vec3::new(0.082, 0.12, 0.102), Part::Trunk => Vec3::new(0.165, 1.0, 0.12), Part::Thigh(_) => Vec3::splat(0.08), Part::Upper(_) => Vec3::splat(0.05), Part::Fore(_) => Vec3::splat(0.04), Part::Hand => Vec3::ZERO } }
     /// Beyond this a hand has nothing to do with it. Everybody's hands hang close to the hips, and mean nothing by it.
-    fn far(self) -> f32 { match self { Part::Head => 0.11, Part::Hand => 0.1, Part::Upper(_) | Part::Fore(_) => 0.07, Part::Trunk | Part::Thigh(_) => 0.05 } }
+    fn far(self) -> f32 { match self { Part::Head => 0.13, Part::Hand => 0.1, Part::Upper(_) | Part::Fore(_) => 0.07, Part::Trunk | Part::Thigh(_) => 0.05 } }
     fn bones(self) -> [String; 2] {
         let two = |a: &str, b: &str, s: usize| [format!("{a}.{}", SIDES[s]), format!("{b}.{}", SIDES[s])];
         match self { Part::Head => ["head".into(), "head".into()], Part::Trunk => ["hips".into(), "neck".into()], Part::Thigh(s) => two("thigh", "shin", s), Part::Upper(s) => two("arm", "forearm", s), Part::Fore(s) => two("forearm", "hand", s), Part::Hand => ["hand.l".into(), "hand.r".into()] }
@@ -83,7 +83,8 @@ pub fn seen(m: &Model, r: &Rig, worlds: &[World]) -> Vec<Vec<Near>> {
                 let along = if line == Vec3::ZERO { 0.0 } else { ((x - a).dot(line) / line.length_squared()).clamp(0.0, 1.0) };
                 let off = q.inverse() * (x - a - line * along) / s.k;
                 let way = off.normalize_or(Vec3::Z);
-                let gap = (off.length() - 1.0 / (way / to.thick()).length()).max(0.0);
+                // How thick the hair of a recorded person is and where the skull begins nobody has measured: so close to a head means on it.
+                let gap = (off.length() - 1.0 / (way / to.thick()).length() - if to == Part::Head { 0.03 } else { 0.0 }).max(0.0);
                 push(&mut out, Near { hand, tip, to, along, way, gap, weight: near(gap, to) });
             }
         } }
@@ -102,6 +103,7 @@ pub fn keep(m: &Model, r: &Rig, c: &mut Clip, all: &[Vec<Near>], body: &Body, fi
     let rest = World::of(m, &m.rest());
     let face = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
     let part = |b: Option<usize>| b.and_then(|b| body.parts.iter().position(|p| p.bones.contains(&b)));
+    let hair = body.parts.iter().enumerate().filter(|(_, p)| p.kind == Kind::Hair).fold(0u128, |s, (i, _)| s | bit(i));
     let limbs: Vec<Option<[usize; 3]>> = SIDES.iter().map(|s| Some([r.get(&format!("arm.{s}"))?, r.get(&format!("forearm.{s}"))?, r.get(&format!("hand.{s}"))?])).collect();
     // Drawn heads have their joint anywhere, so the middle is taken from the skin.
     let shape = body.shape(m, &m.rest());
@@ -132,6 +134,9 @@ pub fn keep(m: &Model, r: &Rig, c: &mut Clip, all: &[Vec<Near>], body: &Body, fi
                     // From outside in, to where the skin of this body begins.
                     let skin = placed.near(from, 0.45 * s.k, !bit(k));
                     let far = (0..90).rev().map(|i| i as f32 * 0.005 * s.k).find(|d| skin.holds(from + way * *d, |_| 0.0)).unwrap_or(0.0);
+                    // A hand on a head lies on the hair and presses it down, it does not go through it.
+                    let locks = if n.to == Part::Head && hair != 0 { let hair = placed.near(from, 0.45 * s.k, !hair); (0..90).rev().map(|i| i as f32 * 0.005 * s.k).find(|d| hair.holds(from + way * *d, |_| 0.0)).unwrap_or(0.0) } else { 0.0 };
+                    let far = far + ((locks - far).max(0.0) * 0.6).min(0.05 * s.k);
                     from + way * (far + n.gap * s.k)
                 };
                 let weight = n.weight * n.weight;

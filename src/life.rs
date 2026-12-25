@@ -89,7 +89,9 @@ fn lungs(all: &[Breath], n: usize, fps: f32) -> Vec<f32> {
 pub fn lips(all: &[Breath], n: usize, fps: f32) -> Vec<[f32; 2]> {
     let full = lungs(all, n, fps);
     let ramp = |x: f32| { let x = x.clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) };
-    (0..n).map(|f| { let (a, z) = (f.saturating_sub(2), (f + 2).min(n - 1)); let flow = (full[z] - full[a]) * fps / (z - a).max(1) as f32; [ramp((flow - 0.55) / 0.8), ramp((-flow - 0.42) / 0.35)] }).collect()
+    // Who laughs keeps the mouth open: shut and opened again with every push of air it would clap.
+    let laughs = |f: usize| all.iter().rev().find(|b| b.t <= f as f32 / fps).is_some_and(|b| b.breath == "laugh");
+    (0..n).map(|f| { if laughs(f) { return [0.0; 2]; } let (a, z) = (f.saturating_sub(2), (f + 2).min(n - 1)); let flow = (full[z] - full[a]) * fps / (z - a).max(1) as f32; [ramp((flow - 0.55) / 0.8), ramp((-flow - 0.42) / 0.35)] }).collect()
 }
 
 /// Breath and shoulders on top of a motion. Tells how the chest was turned in every frame. The head stays where it looks and the arms keep their turn in the room; only what

@@ -3,7 +3,7 @@
 pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
   untpose demo man hero.vrm                 no character at hand? here is one with a face; person, dog and spider are plain figures
   untpose look hero.glb look.png            see the model
-  untpose example punch > my.json           start from a motion that works: punch, kick, cut, jump, wave, laugh, startle, tired, bow, walk
+  untpose example punch > my.json           start from a motion that works: punch, kick, cut, jump, wave, laugh, startle, tired, bow, walk, lift, sit, step, hug, wait
   untpose example laughing > my.json        a feeling: take a person who was recorded, no pose anybody thinks up is half as alive. There are:
                                              laughing cheering greeting relieved stretching thinking explaining presenting shrugging refusing
                                              embarrassed surprised worried afraid cowering hurt crying grieving angry
@@ -106,7 +106,7 @@ LOOK CLOSER
 A CLIP YOU ALREADY HAVE
   untpose fix clip.glb clean.glb                       feet, hair, cloth, nothing through anything; loops stay loops"#;
 
-pub const EXAMPLES: [(&str, &str); 10] = [
+pub const EXAMPLES: [(&str, &str); 15] = [
     ("punch", include_str!("../examples/punch.json")),
     ("kick", include_str!("../examples/kick.json")),
     ("cut", include_str!("../examples/cut.json")),
@@ -115,6 +115,8 @@ pub const EXAMPLES: [(&str, &str); 10] = [
     ("laugh", include_str!("../examples/laugh.json")), ("startle", include_str!("../examples/startle.json")), ("tired", include_str!("../examples/tired.json")),
     ("bow", include_str!("../examples/bow.json")),
     ("walk", include_str!("../examples/walk.json")),
+    ("lift", include_str!("../examples/lift.json")), ("sit", include_str!("../examples/sit.json")), ("step", include_str!("../examples/step.json")),
+    ("hug", include_str!("../examples/hug.json")), ("wait", include_str!("../examples/wait.json")),
 ];
 
 pub fn example(name: &str) -> Result<&'static str, String> {
