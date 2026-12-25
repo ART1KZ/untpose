@@ -49,7 +49,13 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
             }
             f += 1;
         }
-        if worst.0 > r.hip_height * 0.045 { add(&mut out, "slides", name.clone(), worst.1, worst.0 * cm, "cm", "run fix, or add a key where the foot lands", at[worst.1.min(n - 1)]); }
+        if worst.0 > r.hip_height * 0.045 {
+            // Somebody has to stand while a foot moves; two moving feet are a jump, or one of them is dragged.
+            let f = worst.1.min(n - 1);
+            let speed = |s: &feet::Sole| s.ball_at(&w[f]).distance(s.ball_at(&w[f.saturating_sub(2)])) * c.fps / 2.0;
+            let both = soles.iter().any(|s| m.nodes[s.limb[2]].name == name) && soles.iter().filter(|s| m.nodes[s.limb[2]].name != name).any(|s| speed(s) > r.hip_height * 0.5);
+            add(&mut out, "slides", name.clone(), f, worst.0 * cm, "cm", if both { "run fix; if it stays, both feet move at once here: keep one of them on its spot in both keys" } else { "run fix, or add a key where the foot lands" }, at[f]);
+        }
         let (f, y) = at.iter().enumerate().map(|(f, p)| (f, p.y - r.floor)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
         if y < -r.height * 0.008 { add(&mut out, "under the ground", name, f, -y * cm, "cm", "run fix, or raise the foot", at[f]); }
     }

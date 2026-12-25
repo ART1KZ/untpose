@@ -47,9 +47,15 @@ LOOK CLOSER
 A CLIP YOU ALREADY HAVE
   livebone fix clip.glb clean.glb                       feet, hair, cloth, nothing through anything; loops stay loops"#;
 
-pub const EXAMPLES: [(&str, &str); 4] = [
-    ("punch", include_str!("../examples/punch.json")), ("cut", include_str!("../examples/cut.json")),
-    ("jump", include_str!("../examples/jump.json")), ("laugh", include_str!("../examples/laugh.json")),
+pub const EXAMPLES: [(&str, &str); 8] = [
+    ("punch", include_str!("../examples/punch.json")),
+    ("kick", include_str!("../examples/kick.json")),
+    ("cut", include_str!("../examples/cut.json")),
+    ("jump", include_str!("../examples/jump.json")),
+    ("wave", include_str!("../examples/wave.json")),
+    ("laugh", include_str!("../examples/laugh.json")),
+    ("bow", include_str!("../examples/bow.json")),
+    ("walk", include_str!("../examples/walk.json")),
 ];
 
 pub fn example(name: &str) -> Result<&'static str, String> {
@@ -62,7 +68,7 @@ mod tests {
     fn every_example_can_be_read() {
         for (name, text) in super::EXAMPLES {
             let s = crate::make::Script::parse(text.as_bytes()).unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert!(s.keys.len() >= 4 && s.keys.windows(2).all(|k| k[1].t > k[0].t), "{name}");
+            assert!(s.keys.len() >= 3 && s.keys.windows(2).all(|k| k[1].t > k[0].t), "{name}");
         }
     }
 }

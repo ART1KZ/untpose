@@ -1,0 +1,10 @@
+{
+  "about": "A deep bow, held for a moment, and a smile on the way up. Almost everything is left to the brain.",
+  "face": {"moods": [{"t": 0, "mood": "serious"}, {"t": 1.8, "mood": "smile"}]},
+  "keys": [
+    {"t": 0, "hips": [0, 0.98, 0], "look": [0, 1.5, 4]},
+    {"t": 0.8, "hips": [0, 0.97, -0.08], "chest_lean": 55, "look": [0, 0.2, 1.2]},
+    {"t": 1.3, "hips": [0, 0.97, -0.08], "chest_lean": 55, "look": [0, 0.2, 1.2]},
+    {"t": 2.2, "hips": [0, 0.98, 0], "look": [0, 1.5, 4]}
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "about": "Sees a friend far away: the head comes up, a small dip, up on the toes, waves from the elbow, comes down.",
+  "face": {"moods": [{"t": 0, "mood": "serious", "strength": 0.3}, {"t": 0.35, "mood": "surprised", "strength": 0.6}, {"t": 0.8, "mood": "smile"}], "say": [{"t": 0.95, "text": "hey, over here!"}]},
+  "keys": [
+    {"t": 0, "hips": [0.02, 0.98, 0], "look": [0.5, 1.35, 4], "hand.l": [0.25, 0.93, 0.07], "hand.r": [-0.25, 0.93, 0.07], "grip.r": "relaxed", "foot.l": {"at": [0.1, 0.14], "yaw": 10}, "foot.r": {"at": [-0.12, 0.08], "yaw": -14}},
+    {"t": 0.4, "hips": [0.02, 0.98, 0.01], "chest_lean": 0, "look": [-0.4, 1.6, 12], "foot.l": {"at": [0.1, 0.14], "yaw": 10}, "foot.r": {"at": [-0.12, 0.08], "yaw": -14}},
+    {"t": 0.64, "hips": [0.02, 0.945, 0.01], "chest_lean": 6, "look": [-0.4, 1.6, 12], "hand.r": [-0.3, 1.08, 0.27], "foot.l": {"at": [0.1, 0.14], "yaw": 10}, "foot.r": {"at": [-0.12, 0.08], "yaw": -14}},
+    {"t": 0.95, "hips": [0.05, 1.0, 0.05], "chest_lean": -2, "chest_side": 5, "look": [-0.4, 1.6, 12], "hand.r": [-0.34, 1.84, 0.14], "palm.r": [0, 0, 1], "grip.r": "spread", "foot.l": {"at": [0.1, 0.14], "yaw": 10, "heel": 15}, "foot.r": {"at": [-0.12, 0.08], "yaw": -14, "heel": 25}},
+    {"t": 1.17, "hand.r": [-0.57, 1.75, 0.14], "palm.r": [0, 0, 1], "look": [-0.4, 1.6, 12], "foot.l": {"at": [0.1, 0.14], "yaw": 10, "heel": 6}},
+    {"t": 1.39, "hand.r": [-0.32, 1.8, 0.14], "palm.r": [0, 0, 1], "look": [-0.4, 1.6, 12], "foot.l": {"at": [0.1, 0.14], "yaw": 10}},
+    {"t": 1.61, "hand.r": [-0.57, 1.73, 0.14], "palm.r": [0, 0, 1], "look": [-0.4, 1.6, 12], "foot.l": {"at": [0.1, 0.14], "yaw": 10}},
+    {"t": 1.85, "hips": [0.04, 0.98, 0.03], "hand.r": [-0.33, 1.77, 0.15], "palm.r": [0, 0, 1], "look": [-0.4, 1.6, 12], "foot.l": {"at": [0.1, 0.14], "yaw": 10}, "foot.r": {"at": [-0.12, 0.08], "yaw": -14, "heel": 8}},
+    {"t": 2.7, "hips": [0.02, 0.98, 0.01], "look": [-0.4, 1.6, 12], "hand.r": [-0.26, 0.93, 0.09], "grip.r": "relaxed", "foot.l": {"at": [0.1, 0.14], "yaw": 10}, "foot.r": {"at": [-0.12, 0.08], "yaw": -14}}
+  ]
+}

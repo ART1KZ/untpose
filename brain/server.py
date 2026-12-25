@@ -3,9 +3,11 @@
 Runs NVIDIA Kimodo (code Apache-2.0, weights under the NVIDIA Open Model License) on the processor.
   python server.py --kimodo <repo> --weights <folder> [--port 8791]
 POST /fill {"frames": n, "roles": [...], "seed": 1, "takes": 1, "steps": 12, "follow": 1.0, "keys": [{"frame": f, "root": [x,y,z],
-            "rotations": [[x,y,z,w]...], "points": [roles to pin], "turns": [roles whose turn is pinned], "heading": true}]}
+            "rotations": [[x,y,z,w]...], "points": [roles to pin], "turns": [roles whose turn is pinned], "heading": true, "whole": false}]}
+             whole: all joints of this pose; otherwise only the pelvis and the hands and feet named, which is what the model learned
+POST /sleep stops the server.
 """
-import argparse, json, sys, time, types
+import argparse, json, os, sys, time, types
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import numpy as np
@@ -43,7 +45,23 @@ def load(repo, weights):
     conf["text_encoder"] = None
     model = instantiate_from_dict(conf, overrides={"device": "cpu"})
     model.text_encoder = NoText()
-    return model.eval()
+    model.eval()
+    if HALF:
+        for part in model.modules():
+            if isinstance(part, torch.nn.TransformerEncoder):
+                halved(part)
+    return model
+
+
+def halved(part):
+    """Half precision for the heavy layers only: poses and constraints around them stay exact."""
+    whole = part.forward
+
+    def forward(*args, **kwargs):
+        with torch.autocast("cpu", dtype=torch.bfloat16):
+            return whole(*args, **kwargs).float()
+
+    part.forward = forward
 
 
 def matrices(q):
@@ -58,9 +76,12 @@ def quaternions(m):
     return Rotation.from_matrix(m.reshape(-1, 3, 3)).as_quat().reshape(*m.shape[:-2], 4)
 
 
+# Only where the processor has instructions for it, elsewhere it would be slower.
 try:
     HALF = bool(torch.cpu._is_avx512_bf16_supported())
 except AttributeError:
+    HALF = False
+if "LIVEBONE_FULL" in os.environ:  # to compare
     HALF = False
 
 # The joint that shows where the end of a chain points.
@@ -68,7 +89,7 @@ ENDS = {"hand.l": "LeftHandMiddleEnd", "hand.r": "RightHandMiddleEnd", "foot.l":
 
 
 def constraint(sk, keys, pos, world):
-    """Pins only what was asked for. Whole poses would force joints nobody spoke about, and the model snaps to reach them."""
+    """Pins only what the model was trained to follow: pelvis, hands and feet, or a whole pose. Other sets of joints are ignored by it."""
     from kimodo.constraints import FullBodyConstraintSet
 
     index = sk.bone_index
@@ -78,15 +99,19 @@ def constraint(sk, keys, pos, world):
         def update_constraints(self, data, idx):
             points, turns, roots, heads = [], [], [], []
             for i, k in enumerate(keys):
+                roots.append(i)
+                if k.get("whole"):  # places of all joints, no turns: that is how whole poses were learned
+                    points += [(i, j) for j in range(sk.nbjoints)]
+                    heads.append(i)
+                    continue
                 points += [(i, index[NAMES[r]]) for r in k["points"]]
                 turns += [(i, index[NAMES[r]]) for r in k["turns"]]
                 points += [(i, index[ENDS[r]]) for r in k["turns"] if r in ENDS]
-                if "hips" in k["points"]:
-                    roots.append(i)
                 if k["heading"]:
                     heads.append(i)
             at = lambda v: torch.tensor([[int(self.frame_indices[i]), j] for i, j in v])
             if points:
+                points = list(dict.fromkeys(points))
                 data["global_joints_positions"].append(torch.stack([self.global_joints_positions[i, j] for i, j in points]))
                 idx["global_joints_positions"].append(at(points))
             if turns:
@@ -125,8 +150,7 @@ def fill(model, job):
     takes, follow = int(job.get("takes", 1)), float(job.get("follow", 1.0))
     # Plain sampling follows the keys softly and stays human; guidance above 1 costs three times as much and starts to snap.
     guide = {"cfg_type": "nocfg"} if follow <= 1.0 else {"cfg_weight": [1.0, follow]}
-    # Half precision is only used where the processor has instructions for it, elsewhere it would be slower.
-    with torch.inference_mode(), torch.autocast("cpu", dtype=torch.bfloat16, enabled=HALF):
+    with torch.inference_mode():
         out = model([""] * takes, [int(job["frames"])] * takes, int(job.get("steps", 12)), constraint_lst=[[lock]] * takes, return_numpy=True,
                     progress_bar=lambda x: x, first_heading_angle=torch.tensor([float(np.arctan2(face[0], face[2]))] * takes), **guide)
     part = sk.get_skel_slice(sk.somaskel77) if hasattr(sk, "somaskel77") else slice(None)
@@ -158,9 +182,15 @@ def main():
     class Handler(BaseHTTPRequestHandler):
         timeout = 10  # A client that stops talking must not block the others.
         last = time.time()
+        awake = True
 
         def do_POST(self):
             t = time.time()
+            if self.path == "/sleep":  # a newer livebone brings a newer server
+                Handler.awake = False
+                self.send_response(200)
+                self.end_headers()
+                return
             try:
                 size = int(self.headers.get("Content-Length", 0))
                 if not 0 < size < 50_000_000:
@@ -188,7 +218,7 @@ def main():
     print("ready", flush=True)
     # One request at a time; between them it only waits, and with --idle not forever.
     server.timeout = 5
-    while not a.idle or time.time() - Handler.last < a.idle:
+    while Handler.awake and (not a.idle or time.time() - Handler.last < a.idle):
         server.handle_request()
 
 

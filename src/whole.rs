@@ -391,7 +391,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
             Vec3::new(q.x - p.x, 0.0, q.z - p.z).length() * c.fps * 0.5 / r.hip_height
         }).collect()).collect();
         let carry: Vec<Vec<f32>> = (0..b.soles.len()).map(|k| (0..n).map(|f| {
-            if plan.apart || plan.stands.iter().any(|x| x.foot == b.soles[k].side && f + 1 >= x.from && f <= x.to + 1) { return 0.0; }
+            if plan.apart || plan.stands.iter().any(|x| x.foot == b.soles[k].side && f >= x.from && f <= x.to) { return 0.0; }
             let other = plan.stands.iter().any(|x| x.foot != b.soles[k].side && f >= x.from && f <= x.to);
             // With nothing standing the slower foot stays down.
             if !flies[f] && !other && speed.iter().enumerate().any(|(j, s)| j != k && s[f] * 1.3 > speed[k][f]) { return 0.0; }

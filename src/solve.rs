@@ -56,6 +56,15 @@ pub struct Key {
     #[serde(rename = "grip.l")] pub grip_l: Option<String>, #[serde(rename = "grip.r")] pub grip_r: Option<String>,
 }
 
+impl Key {
+    pub fn trunk(&self) -> bool { self.chest_yaw.is_some() || self.chest_lean.is_some() || self.chest_side.is_some() }
+    /// Does it speak about more of the body than the pelvis, the hands and the feet?
+    pub fn whole(&self) -> bool { self.trunk() || self.hips_lean.is_some() || self.head.is_some() || self.elbow_l.is_some() || self.elbow_r.is_some() || self.knee_l.is_some() || self.knee_r.is_some() }
+}
+
+/// A trunk may lean so far without being asked, in radians.
+pub const UNASKED: f32 = 0.55;
+
 enum Goal { Point(usize, Vec3, f32), Axis(usize, Vec3, Vec3, f32) }
 
 pub struct Solved { pub root: Vec3, pub world: [Quat; N], #[cfg_attr(not(test), allow(dead_code))] pub pos: [Vec3; N], #[cfg_attr(not(test), allow(dead_code))] pub misses: BTreeMap<&'static str, f32>,
@@ -116,10 +125,11 @@ fn forward(root: Vec3, local: &[Quat; N]) -> ([Quat; N], [Vec3; N]) {
     (w, p)
 }
 
-/// Damped least squares over all joints at once, so the whole body takes part in every reach.
-pub fn solve(k: &Key, start: Option<&Solved>) -> Solved {
+/// Damped least squares over all joints at once, so the whole body takes part in every reach. With `from`, a pose that was
+/// already thought of, it changes only what the key wants different; without it the rest of the body stands at ease.
+pub fn solve(k: &Key, from: Option<(Vec3, &[Quat])>) -> Solved {
     let mut goals = goals(k);
-    let mut root = k.hips.map(Vec3::from).or(start.map(|s| s.root)).unwrap_or(Vec3::Y);
+    let mut root = k.hips.map(Vec3::from).or(from.map(|s| s.0)).unwrap_or(Vec3::Y);
     let look = k.look.map(Vec3::from);
     let yaw = k.hips_yaw.or(k.chest_yaw).unwrap_or(0.0).to_radians();
     let mut local = [Quat::IDENTITY; N];
@@ -137,8 +147,13 @@ pub fn solve(k: &Key, start: Option<&Solved>) -> Solved {
         ease[id(&format!("thigh.{side}"))] = Quat::from_rotation_x(-0.07);
         ease[id(&format!("shin.{side}"))] = Quat::from_rotation_x(0.14);
     }
+    if let Some((_, w)) = from {
+        for i in 0..N { local[i] = if i == 0 { w[0] } else { w[BODY[i].1].inverse() * w[i] }; }
+        ease = local;
+        if k.hips.is_none() { goals.push(Goal::Point(id("hips"), root, 2.0)); }
+    }
     // What nobody asked about stays natural: weight over the feet, back upright.
-    if k.hips.is_none() {
+    if k.hips.is_none() && from.is_none() {
         let feet: Vec<[f32; 2]> = [k.foot_l, k.foot_r].iter().flatten().filter(|f| f.up < 0.05).map(|f| f.at).collect();
         if !feet.is_empty() {
             let n = feet.len() as f32;
@@ -147,9 +162,13 @@ pub fn solve(k: &Key, start: Option<&Solved>) -> Solved {
             root = Vec3::new(x, 0.975, z);
         }
     }
-    if k.chest_yaw.is_none() && k.chest_lean.is_none() && k.chest_side.is_none() { goals.push(Goal::Axis(id("chest"), Vec3::Y, Vec3::Y, 0.25)); }
-    // Nobody stands on their head unless told to.
-    if k.hips_lean.is_none() { goals.push(Goal::Axis(id("hips"), Vec3::Y, Vec3::Y, 0.35)); }
+    // Nobody bends double or stands on their head unless told to.
+    let mut upright = |r: &str, weight: f32| {
+        let up = from.map_or(Vec3::Y, |(_, w)| { let v = w[id(r)] * Vec3::Y; Vec3::Y.slerp(v, (UNASKED / v.angle_between(Vec3::Y).max(1e-3)).min(1.0)) });
+        goals.push(Goal::Axis(id(r), Vec3::Y, up, weight));
+    };
+    if !k.trunk() { upright("chest", if from.is_some() { 1.0 } else { 0.25 }); }
+    if k.hips_lean.is_none() { upright("hips", if from.is_some() { 1.0 } else { 0.35 }); }
     let fixed = goals.len();
     for step in 0..80 {
         let (w, p) = forward(root, &local);
@@ -188,7 +207,7 @@ pub fn solve(k: &Key, start: Option<&Solved>) -> Solved {
             let off = (local[i] * ease[i].inverse()).normalize();
             let v = if off.w < 0.0 { -off } else { off }.to_scaled_axis();
             let parent = if i == 0 { Quat::IDENTITY } else { w[BODY[i].1] };
-            let s = Vec3::from(BODY[i].3) * 0.16;
+            let s = Vec3::from(BODY[i].3) * if from.is_some() { 0.3 } else { 0.16 };
             let wr = Mat3::from_quat(parent);
             let k3 = wr * Mat3::from_diagonal(s * s) * wr.transpose();
             let r = k3 * (parent * -v);
@@ -218,22 +237,14 @@ pub fn solve(k: &Key, start: Option<&Solved>) -> Solved {
     Solved { root, world, pos, misses, points, turns, heading: k.hips_yaw.is_some() }
 }
 
-/// What a key says, and nothing that was only filled in around it.
+/// The hands and feet a key speaks about, by place and by turn: the motion brain learned these, together with the pelvis,
+/// and whole poses. Everything else a key may say reaches it only as part of a whole pose.
 pub fn asked(k: &Key) -> (Vec<&'static str>, Vec<&'static str>) {
-    let (mut points, mut turns) = (Vec::new(), Vec::new());
-    let mut say = |on: bool, r: &'static str| if on { points.push(r) };
-    say(k.hips.is_some(), "hips");
-    say(k.head.is_some(), "head");
-    say(k.hand_l.is_some(), "hand.l"); say(k.hand_r.is_some(), "hand.r");
-    say(k.elbow_l.is_some(), "forearm.l"); say(k.elbow_r.is_some(), "forearm.r");
-    say(k.knee_l.is_some(), "shin.l"); say(k.knee_r.is_some(), "shin.r");
-    say(k.foot_l.is_some(), "foot.l"); say(k.foot_r.is_some(), "foot.r");
-    // The turn of a chest is where its shoulders are.
-    if k.hips.is_some() && (k.chest_yaw.is_some() || k.chest_lean.is_some() || k.chest_side.is_some()) { for r in ["chest", "neck", "arm.l", "arm.r"] { say(true, r); } }
-    let mut turn = |on: bool, r: &'static str| if on { turns.push(r) };
-    turn(k.foot_l.is_some(), "foot.l"); turn(k.foot_r.is_some(), "foot.r");
-    turn(k.hand_l.is_some() && (k.fingers_l.is_some() || k.palm_l.is_some() || k.blade.is_some() && k.left_blade), "hand.l");
-    turn(k.hand_r.is_some() && (k.fingers_r.is_some() || k.palm_r.is_some() || k.blade.is_some() && !k.left_blade), "hand.r");
+    let (mut points, mut turns) = (vec!["hips"], Vec::new());
+    for (on, r) in [(k.hand_l.is_some(), "hand.l"), (k.hand_r.is_some(), "hand.r"), (k.foot_l.is_some(), "foot.l"), (k.foot_r.is_some(), "foot.r")] { if on { points.push(r); } }
+    for (on, r) in [(k.foot_l.is_some(), "foot.l"), (k.foot_r.is_some(), "foot.r"),
+        (k.hand_l.is_some() && (k.fingers_l.is_some() || k.palm_l.is_some() || k.blade.is_some() && k.left_blade), "hand.l"),
+        (k.hand_r.is_some() && (k.fingers_r.is_some() || k.palm_r.is_some() || k.blade.is_some() && !k.left_blade), "hand.r")] { if on { turns.push(r); } }
     (points, turns)
 }
 

@@ -48,25 +48,29 @@ fn main() {
 
 /// What the camera follows: the whole body, or one part of it close up. `height` is what it sees, in units of the model.
 #[derive(Clone, Copy)]
-struct Shot { yaw: f32, pitch: f32, at: Option<usize>, height: f32, middle: f32, w: usize, h: usize }
+struct Shot { yaw: f32, pitch: f32, at: Option<usize>, height: f32, middle: f32, aside: f32, w: usize, h: usize }
 
 impl Shot {
-    /// The whole body in every one of these poses, with whatever it raises, swings or holds.
-    fn whole<'a>(m: &model::Model, r: &rig::Rig, poses: impl Iterator<Item = &'a model::Pose>, w: usize, h: usize) -> Shot {
+    /// The whole body in every one of these poses, seen from this side, with whatever it raises, swings or holds.
+    fn whole<'a>(m: &model::Model, r: &rig::Rig, poses: impl Iterator<Item = &'a model::Pose>, yaw: f32, w: usize, h: usize) -> Shot {
         let poses: Vec<_> = poses.collect();
         let step = poses.len().div_ceil(40).max(1);
         let hips = r.roles["hips"];
-        let (lo, hi, wide) = poses.par_iter().step_by(step).map(|p| {
+        let (s, k) = (front(r) + yaw).to_radians().sin_cos();
+        let start = [r.floor, r.floor, 0.0, 0.0f32];
+        let grow = |a: [f32; 4], b: [f32; 4]| [a[0].min(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].max(b[3])];
+        let [lo, hi, left, right] = poses.par_iter().step_by(step).map(|p| {
             let at = m.world(p);
             let c = at[hips].w_axis.truncate();
-            let mut b = (r.floor, r.floor, 0.0f32);
+            let mut b = start;
             for (i, mesh) in m.meshes.iter().enumerate() { for v in m.deform(mesh, i, p, &at).iter().step_by(1 + mesh.uv.len() / 2000) {
-                if (v.y - c.y).abs() < 4.0 * r.size { b = (b.0.min(v.y), b.1.max(v.y), b.2.max(Vec3::new(v.x - c.x, 0.0, v.z - c.z).length())); }
+                let x = (v.x - c.x) * k - (v.z - c.z) * s;
+                if (v.y - c.y).abs() < 4.0 * r.size && x.abs() < 4.0 * r.size { b = grow(b, [v.y, v.y, x, x]); }
             } }
             b
-        }).reduce(|| (r.floor, r.floor, 0.0), |a, b| (a.0.min(b.0), a.1.max(b.1), a.2.max(b.2)));
-        let height = ((hi - lo) * 1.12).max(2.0 * wide * h as f32 / w as f32 * 1.02).max(r.size * 0.5);
-        Shot { yaw: 60.0, pitch: 5.0, at: None, height, middle: (lo + hi) * 0.5, w, h }
+        }).reduce(|| start, grow);
+        let height = ((hi - lo) * 1.14).max((right - left) * h as f32 / w as f32 * 1.04).max(r.size * 0.5);
+        Shot { yaw, pitch: 5.0, at: None, height, middle: (lo + hi) * 0.5, aside: (left + right) * 0.5, w, h }
     }
 }
 
@@ -75,7 +79,8 @@ fn front(r: &rig::Rig) -> f32 { r.forward.x.atan2(r.forward.z).to_degrees() }
 fn view(m: &model::Model, r: &rig::Rig, p: &model::Pose, s: Shot) -> render::Canvas {
     let w = m.world(p);
     let c = w[r.roles["hips"]].w_axis;
-    let center = match s.at { Some(b) => w[b].w_axis.truncate(), None => Vec3::new(c.x, s.middle, c.z) };
+    let (sin, cos) = (front(r) + s.yaw).to_radians().sin_cos();
+    let center = match s.at { Some(b) => w[b].w_axis.truncate(), None => Vec3::new(c.x + cos * s.aside, s.middle, c.z - sin * s.aside) };
     render::draw(m, p, render::Camera { yaw: front(r) + s.yaw, pitch: s.pitch, center, height: s.height, floor: r.floor, tile: r.size * 0.15 }, s.w, s.h)
 }
 
@@ -104,13 +109,13 @@ fn overview(m: &model::Model, r: &rig::Rig, c: &model::Clip, keys: &[f32], found
     let mut frames: Vec<usize> = (0..n).map(|i| i * last / (n - 1).max(1)).collect();
     for k in &marks { if let Some(f) = (0..n).min_by_key(|i| frames[*i].abs_diff(*k)) { if !marks.contains(&frames[f]) { frames[f] = *k; } } }
     frames.sort();
-    let whole = Shot::whole(m, r, c.frames.iter(), 260, 300);
-    let one = |f: &usize, yaw: f32| { let mut s = view(m, r, &c.frames[*f], Shot { yaw, ..whole }); render::label(&mut s, &format!("{:.2}s", *f as f32 / c.fps), marks.contains(f)); s };
-    let mut shots: Vec<_> = frames.par_iter().map(|f| one(f, 50.0)).collect();
+    let (side, face) = (Shot::whole(m, r, c.frames.iter(), 50.0, 260, 300), Shot::whole(m, r, c.frames.iter(), 0.0, 260, 300));
+    let one = |f: &usize, shot: Shot| { let mut s = view(m, r, &c.frames[*f], shot); render::label(&mut s, &format!("{:.2}s", *f as f32 / c.fps), marks.contains(f)); s };
+    let mut shots: Vec<_> = frames.par_iter().map(|f| one(f, side)).collect();
     shots.resize_with(shots.len().next_multiple_of(6), || render::blank(260, 300));
     let k = marks.len();
     let some: Vec<usize> = if k <= 6 { marks.clone() } else { (0..6).map(|i| marks[i * (k - 1) / 5]).collect() };
-    shots.par_extend(some.par_iter().map(|f| one(f, 0.0)));
+    shots.par_extend(some.par_iter().map(|f| one(f, face)));
     shots.resize_with(shots.len().next_multiple_of(6), || render::blank(260, 300));
     shots.extend(worst(m, r, c, found, 3, 0.24, 260).into_iter().map(|s| render::pad(s, 300)));
     Ok(render::save(&render::sheet(&shots, 6), out)?)
@@ -127,14 +132,15 @@ fn pick<'a>(m: &'a model::Model, name: Option<&String>) -> Res<&'a model::Clip> 
 }
 
 /// With --trace every step says how long it took and what is the sharpest turn after it.
-struct Trace { on: bool, at: std::cell::Cell<Instant> }
+struct Trace { on: bool, at: std::sync::Mutex<Instant> }
 impl Trace {
     fn step(&self, what: &str, m: &model::Model, r: &rig::Rig, c: Option<&model::Clip>) {
         if !self.on { return; }
-        let ms = self.at.get().elapsed().as_millis();
+        let mut at = self.at.lock().unwrap_or_else(|e| e.into_inner());
+        let ms = at.elapsed().as_millis();
         let sharp = c.and_then(|c| check::sharpest(m, r, c)).map_or(String::new(), |(role, f, d)| format!("sharpest {role} {d:.0} deg at frame {f}"));
         say!("  trace: {what:<14} {ms:>5} ms   {sharp}");
-        self.at.set(Instant::now());
+        *at = Instant::now();
     }
 }
 
@@ -166,7 +172,7 @@ fn run() -> Res<()> {
         "demo" => { demo::write(file(0), Path::new(file(1)))?; say!("{}: {} ms", file(1), t.elapsed().as_millis()); return Ok(()); }
         _ => {}
     }
-    let trace = Trace { on: a.maybe("trace").is_some(), at: std::cell::Cell::new(t) };
+    let trace = Trace { on: a.maybe("trace").is_some(), at: std::sync::Mutex::new(t) };
     let model = Path::new(file(0));
     let mut m = model::Model::load(model).map_err(|e| format!("{}: {e}", file(0)))?;
     let r = match rig::Rig::detect(&m) { Ok(r) => r, Err(_) if cmd == "look" => rig::Rig::none(&m), Err(e) => return Err(e.into()) };
@@ -183,15 +189,14 @@ fn run() -> Res<()> {
     let camera = |c: &model::Clip, w: usize, h: usize| -> Res<Shot> {
         let at = a.text("at").map(|n| part(&m, &r, n)).transpose()?;
         let high = a.text("size").map_or(h, |_| a.num("size", 0.0) as usize);
-        let s = Shot::whole(&m, &r, c.frames.iter(), w * high / h, high);
+        let s = Shot::whole(&m, &r, c.frames.iter(), a.num("yaw", 60.0), w * high / h, high);
         let height = match (a.text("span"), at) { (Some(_), _) => r.size * a.num("span", 1.0), (None, Some(_)) => r.size * 0.3, (None, None) => s.height };
-        Ok(Shot { yaw: a.num("yaw", 60.0), pitch: a.num("pitch", 5.0), at, height, ..s })
+        Ok(Shot { pitch: a.num("pitch", 5.0), at, height, ..s })
     };
     match cmd {
         "look" => {
             let rest = m.rest();
-            let whole = Shot::whole(&m, &r, std::iter::once(&rest), 480, 560);
-            let shots: Vec<_> = [0.0, 45.0, 90.0, 180.0].iter().map(|&yaw| view(&m, &r, &rest, Shot { yaw, ..whole })).collect();
+            let shots: Vec<_> = [0.0, 45.0, 90.0, 180.0].iter().map(|&yaw| view(&m, &r, &rest, Shot::whole(&m, &r, std::iter::once(&rest), yaw, 480, 560))).collect();
             let out = a.files.get(1).map_or("look.png", String::as_str);
             render::save(&render::sheet(&shots, 4), Path::new(out))?;
             say!("{out}: front, 45, left side, back; {} clips; {} ms", m.clips.len(), t.elapsed().as_millis());
@@ -247,10 +252,10 @@ fn run() -> Res<()> {
                 if !found.is_empty() { say!("pose {i}"); report(&found, 1.0); }
             }
             if let Some(p) = a.text("show") {
-                let whole = Shot::whole(&m, &r, clip.frames.iter(), 300, 360);
                 let mut shots: Vec<_> = Vec::new();
                 for part in clip.frames.chunks(6).take(8).enumerate() { for yaw in [0.0, 60.0] {
-                    shots.extend(part.1.iter().enumerate().map(|(i, p)| { let mut s = view(&m, &r, p, Shot { yaw, ..whole }); render::label(&mut s, &format!("{}", part.0 * 6 + i), true); s }));
+                    let whole = Shot::whole(&m, &r, clip.frames.iter(), yaw, 300, 360);
+                    shots.extend(part.1.iter().enumerate().map(|(i, p)| { let mut s = view(&m, &r, p, whole); render::label(&mut s, &format!("{}", part.0 * 6 + i), true); s }));
                     shots.resize_with(shots.len().next_multiple_of(clip.frames.len().min(6)), || render::blank(300, 360));
                 } }
                 render::save(&render::sheet(&shots, clip.frames.len().min(6)), Path::new(p))?;

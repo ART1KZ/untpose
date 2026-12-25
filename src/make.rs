@@ -1,6 +1,7 @@
 //! From keys to a finished motion on one model: the brain invents, one calculation fits it to the body, hair and cloth follow, the check chooses.
 use crate::{arms, check, cloth, face, feet, field::Fields, fill, hand::Hand, model::{Clip, Model, Origin}, motion, prop, rhythm, rig::Rig, solve::Key, touch::Body, whole, Res, Trace};
 use glam::Vec3;
+use rayon::prelude::*;
 
 /// What an agent wrote down: keys, a thing in the hands, a face.
 pub struct Script { pub keys: Vec<Key>, pub thing: Option<prop::Prop>, pub mood: Option<face::Face> }
@@ -45,18 +46,16 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
     let poses = fill::solve_keys(keys);
     let (takes, source) = fill::fill(keys, &poses, &w.fill)?;
     trace.step("brain", m, r, None);
-    // Several takes of one idea: the one with the fewest and smallest problems wins.
-    let mut best: Option<Made> = None;
-    let mut scores = Vec::new();
-    for (i, mo) in takes.into_iter().enumerate() {
-        let mut clip = motion::apply(m, r, &mo, "move")?;
+    // Several takes of one idea: the one with the fewest and smallest problems wins. They do not know of each other, so all are made at once.
+    let one = |mo: &motion::Motion| -> Result<Made, String> {
+        let mut clip = motion::apply(m, r, mo, "move")?;
         clip.origin = Origin { by: "move".into(), both_hands: s.thing.as_ref().is_some_and(|p| p.second.is_some()) };
         arms::unsnap(r, &mut clip);
-        hands(m, r, &mut clip, keys)?;
+        hands(m, r, &mut clip, keys).map_err(|e| e.to_string())?;
         let mut told = fill::told(keys, clip.frames.len());
         let marks: Vec<usize> = keys.iter().map(|k| (((k.t - keys[0].t) * fill::FPS).round() as usize).min(clip.frames.len() - 1)).collect();
         feet::steps(m, r, &clip, &marks, &mut told);
-        if let (Some(p), Some(node)) = (&s.thing, held) { prop::second_hand(m, r, &mut clip, p, node)?; }
+        if let (Some(p), Some(node)) = (&s.thing, held) { prop::second_hand(m, r, &mut clip, p, node).map_err(|e| e.to_string())?; }
         let mut plan = whole::plan(m, r, keys, &marks, Vec3::from(mo.root[0]), held, false);
         plan.stand(feet::stands(m, r, &clip, &mo.contacts, &told), r.floor, r.height / 1.65);
         if let (Some(p), Some(node)) = (&s.thing, held) { plan.second = whole::Second::of(m, r, p, node); }
@@ -75,12 +74,14 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         trace.step("face, cloth", m, r, Some(&clip));
         let found = check::run(m, r, &clip, body);
         trace.step("check", m, r, None);
-        let score: f32 = found.iter().map(|p| p.weight()).sum();
-        scores.push(score);
-        if best.as_ref().is_none_or(|b| score < b.score) { best = Some(Made { clip, chains, found, notes, score, take: i + 1, takes: Vec::new(), source: String::new(), keys: when }); }
-    }
-    let mut best = best.ok_or("no take was made")?;
-    (best.takes, best.source) = (scores, source);
+        let score = found.iter().map(|p| p.weight()).sum();
+        Ok(Made { clip, chains, found, notes, score, take: 0, takes: Vec::new(), source: String::new(), keys: when })
+    };
+    // Measured one after another, so that the times mean something.
+    let made: Vec<Made> = if trace.on { takes.iter().map(one).collect::<Result<_, _>>()? } else { takes.par_iter().map(one).collect::<Result<_, _>>()? };
+    let scores: Vec<f32> = made.iter().map(|x| x.score).collect();
+    let (i, mut best) = made.into_iter().enumerate().min_by(|a, b| a.1.score.total_cmp(&b.1.score)).ok_or("no take was made")?;
+    (best.take, best.takes, best.source) = (i + 1, scores, source);
     Ok(best)
 }
 

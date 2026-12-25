@@ -1,0 +1,8 @@
+{
+  "about": "A few steps forward: only the way of the hips is told.",
+  "keys": [
+    {"t": 0, "hips": [0, 0.97, 0], "hips_yaw": 0},
+    {"t": 1.5, "hips": [0, 0.97, 1.9]},
+    {"t": 3, "hips": [0, 0.97, 3.8], "hips_yaw": 0}
+  ]
+}

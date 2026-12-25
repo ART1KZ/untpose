@@ -14,18 +14,30 @@ fn answers(at: &str) -> bool { at.parse().ok().is_some_and(|a| TcpStream::connec
 /// The address to ask, or why there is nobody to ask. `LIVEBONE_BRAIN` names another place.
 pub fn find() -> Result<String, String> {
     if let Ok(b) = std::env::var("LIVEBONE_BRAIN") { return Ok(b); }
-    if answers(HOME) { return Ok(HOME.to_owned()); }
     let home = folder().ok_or("no home folder")?;
+    let same = std::fs::read(home.join("server.py")).is_ok_and(|s| s == SERVER.as_bytes());
+    if answers(HOME) {
+        // One that was started by hand, or by this version, is taken as it is; an older one is asked to make room.
+        if same || !home.join("server.py").exists() { return Ok(HOME.to_owned()); }
+        sleep();
+    }
     let Ok(text) = std::fs::read(home.join("brain.json")) else { return Err("it is not installed: python brain/setup.py".into()) };
     let c: serde_json::Value = serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", home.join("brain.json").display()))?;
     let get = |k: &str| c[k].as_str().map(str::to_owned).ok_or_else(|| format!("{} has no '{k}'", home.join("brain.json").display()));
     wake(&home, &get("python")?, &get("kimodo")?, &get("weights")?)
 }
 
+/// Sends the server of an older version to sleep.
+fn sleep() {
+    if let Ok(mut s) = TcpStream::connect(HOME) { let _ = write!(s, "POST /sleep HTTP/1.0\r\nContent-Length: 0\r\n\r\n"); let _ = std::io::Read::read_to_end(&mut s, &mut Vec::new()); }
+    let start = Instant::now();
+    while answers(HOME) && start.elapsed() < Duration::from_secs(20) { std::thread::sleep(Duration::from_millis(200)); }
+}
+
 /// Starts the server on its own and waits until it can think. It goes to sleep again after half an hour without work.
 fn wake(home: &std::path::Path, python: &str, kimodo: &str, weights: &str) -> Result<String, String> {
     let server = home.join("server.py");
-    if std::fs::read(&server).ok().as_deref() != Some(SERVER.as_bytes()) { std::fs::write(&server, SERVER).map_err(|e| format!("{}: {e}", server.display()))?; }
+    std::fs::write(&server, SERVER).map_err(|e| format!("{}: {e}", server.display()))?;
     let log = std::fs::File::create(home.join("brain.log")).map_err(|e| e.to_string())?;
     let mut run = Command::new(python);
     run.args(["-X", "utf8"]).arg(&server).args(["--kimodo", kimodo, "--weights", weights, "--idle", "1800"])
