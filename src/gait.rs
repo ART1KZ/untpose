@@ -51,7 +51,8 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
     let beat = 0.42 * (9.8 / long).sqrt() * match o.gait.as_str() { "walk" => 0.62, "trot" => 0.92, _ => 1.12 } * (0.75 + 0.25 * o.speed);
     let stride = long * match o.gait.as_str() { "walk" => if n == 2 { 1.05 } else { 0.95 }, "trot" => 1.35, _ => 2.6 } * o.speed;
     let fps = 30.0;
-    let frames = (o.time * fps) as usize + 1;
+    let frames = crate::memory::frames(o.time, fps, m.nodes.len())?;
+    if !(0.05..=5.0).contains(&o.speed) { return Err(format!("speed {} is outside 0.05..5", o.speed)); }
     let hips = r.roles["hips"];
     let spine: Vec<usize> = ["spine", "chest"].iter().filter_map(|x| r.get(x)).collect();
     let noise = |t: f32, k: f32| ((t * 1.3 + k + o.seed as f32).sin() + (t * 2.17 + k * 1.7 + o.seed as f32 * 0.7).sin()) * 0.5;

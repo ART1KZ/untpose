@@ -15,6 +15,7 @@ mod gait;
 mod hand;
 mod limb;
 mod mcp;
+mod memory;
 mod model;
 mod motion;
 mod prop;
@@ -43,9 +44,13 @@ const HELP: &str = "livebone <command>
   film  <model.glb> <out.gif>                       the clip as a moving picture
         both take --clip <name>  --yaw 60  --pitch 5  --at <bone or role>  --span <share of the height>
         check, sheet and film also take --from and --to in seconds";
+#[global_allocator]
+static HEAP: memory::Capped = memory::Capped;
+
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn main() {
+    memory::read_limit();
     if let Err(e) = run() { eprintln!("error: {e}"); std::process::exit(1); }
 }
 
@@ -103,7 +108,7 @@ fn hands(m: &model::Model, r: &rig::Rig, c: &mut model::Clip, keys: &[solve::Key
             if let Some(g) = if s == 'l' { &k.grip_l } else { &k.grip_r } { last = g.clone(); }
             let mut p = m.rest();
             match last.strip_prefix("grip:") {
-                Some(cm) => h.grip(m, &mut p, cm.parse::<f32>().map_err(|_| format!("grip radius '{cm}' is not a number"))? / 100.0),
+                Some(cm) => h.grip(m, &mut p, cm.parse::<f32>().ok().filter(|r| (0.1..=15.0).contains(r)).ok_or_else(|| format!("grip radius '{cm}' must be a number of cm from 0.1 to 15"))? / 100.0),
                 None => h.shape(m, &mut p, &last)?,
             }
             shapes.push(p);
@@ -247,7 +252,7 @@ fn run() -> Res<()> {
             let [spec, out, ..] = rest else { return Err("face needs <face.json> <out.glb>".into()) };
             let f: face::Face = serde_json::from_slice(&std::fs::read(spec)?)?;
             let mut clip = if m.clips.is_empty() {
-                let n = (num("--time", 4.0) * 30.0) as usize;
+                let n = memory::frames(num("--time", 4.0), 30.0, m.nodes.len())?;
                 model::Clip { name: "face".into(), fps: 30.0, frames: vec![m.rest(); n] }
             } else { let c = pick(&m, opt("--clip"))?; model::Clip { name: c.name.clone(), fps: c.fps, frames: c.frames.clone() } };
             for n in face::act(&m, &r, &mut clip, &f)? { say!("  {n}"); }
@@ -284,7 +289,7 @@ fn run() -> Res<()> {
         "sheet" => {
             let out = rest.first().ok_or("sheet needs <out.jpg>")?;
             let c = pick(&m, opt("--clip"))?;
-            let n = (num("--count", 16.0) as usize).clamp(1, c.frames.len());
+            let n = (num("--count", 16.0) as usize).clamp(1, c.frames.len().min(240));
             let shots: Vec<_> = (0..n).into_par_iter().map(|i| view(&m, &r, &c.frames[i * (c.frames.len() - 1) / n.max(2).saturating_sub(1).max(1)], shot(250, 300))).collect();
             render::save(&render::sheet(&shots, 8), Path::new(out))?;
             say!("{out}: {n} of {} frames, {} ms", c.frames.len(), t.elapsed().as_millis());
@@ -293,13 +298,17 @@ fn run() -> Res<()> {
             let out = rest.first().ok_or("film needs <out.gif>")?;
             let c = pick(&m, opt("--clip"))?;
             let step = (c.fps / 30.0).round().max(1.0) as usize;
-            let shots: Vec<_> = c.frames.par_iter().step_by(step).map(|p| view(&m, &r, p, shot(400, 480))).collect();
+            let picked: Vec<&model::Pose> = c.frames.iter().step_by(step).collect();
+            if picked.len() > 1800 { return Err("a film may have 1800 frames: cut it with --from and --to".into()); }
             let mut enc = image::codecs::gif::GifEncoder::new_with_speed(std::fs::File::create(out)?, 20);
             enc.set_repeat(image::codecs::gif::Repeat::Infinite)?;
             let delay = image::Delay::from_numer_denom_ms((1000.0 * step as f32 / c.fps) as u32, 1);
-            for s in shots {
-                let img = image::RgbImage::from_raw(s.w as u32, s.h as u32, s.rgb).ok_or("frame size")?;
-                enc.encode_frame(image::Frame::from_parts(image::DynamicImage::ImageRgb8(img).to_rgba8(), 0, 0, delay))?;
+            for part in picked.chunks(64) {
+                let shots: Vec<_> = part.par_iter().map(|p| view(&m, &r, p, shot(400, 480))).collect();
+                for s in shots {
+                    let img = image::RgbImage::from_raw(s.w as u32, s.h as u32, s.rgb).ok_or("frame size")?;
+                    enc.encode_frame(image::Frame::from_parts(image::DynamicImage::ImageRgb8(img).to_rgba8(), 0, 0, delay))?;
+                }
             }
             say!("{out}: {} ms", t.elapsed().as_millis());
         }

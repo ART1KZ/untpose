@@ -57,6 +57,7 @@ pub fn open(path: &Path) -> Res<(serde_json::Value, Vec<Vec<u8>>)> {
     if let Some(x) = used.iter().find(|x| x.contains("draco") || x.contains("meshopt") || x.contains("quantization")) {
         return Err(format!("the file is compressed with {x}; save it without compression first").into());
     }
+    if json["accessors"].as_array().into_iter().flatten().any(|a| a["count"].as_u64().unwrap_or(0) > 20_000_000) { return Err("the file claims more data than any model needs".into()); }
     let mut buffers = Vec::new();
     for b in json["buffers"].as_array().into_iter().flatten() {
         buffers.push(match b["uri"].as_str() {
@@ -170,7 +171,7 @@ impl Model {
             }
         }
         let mut m = Model { nodes, order, is_bone, meshes, textures, clips: Vec::new() };
-        for a in doc.animations() { let c = read_clip(&m, &a, &buffers); m.clips.push(c); }
+        for a in doc.animations() { let c = read_clip(&m, &a, &buffers)?; m.clips.push(c); }
         Ok(m)
     }
 
@@ -224,7 +225,7 @@ fn triples(it: impl Iterator<Item = u32>) -> Vec<[u32; 3]> {
 }
 
 
-fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Clip {
+fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
     use gltf::animation::util::ReadOutputs;
     struct Track { times: Vec<f32>, node: usize, out: Out, step: bool }
     enum Out { T(Vec<Vec3>), R(Vec<Quat>), S(Vec<Vec3>), W(Vec<f32>) }
@@ -249,7 +250,7 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Clip {
     let end = tracks.iter().filter_map(|t| t.times.last().copied()).fold(0.0f32, f32::max);
     let gap = tracks.iter().flat_map(|t| t.times.windows(2).map(|w| w[1] - w[0])).filter(|d| *d > 1e-4).fold(1.0f32, f32::min);
     let fps = [24.0, 25.0, 30.0, 50.0, 60.0, 120.0].into_iter().min_by(|a: &f32, b: &f32| (a - 1.0 / gap).abs().total_cmp(&(b - 1.0 / gap).abs())).unwrap_or(30.0);
-    let n = (end * fps).round() as usize + 1;
+    let n = crate::memory::frames(end, fps, m.nodes.len()).map_err(|e| format!("clip '{}': {e}", a.name().unwrap_or("clip")))?;
     let frames = (0..n).map(|f| {
         let t = f as f32 / fps;
         let mut pose = m.rest();
@@ -270,5 +271,5 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Clip {
         }
         pose
     }).collect();
-    Clip { name: a.name().unwrap_or("clip").to_owned(), fps, frames }
+    Ok(Clip { name: a.name().unwrap_or("clip").to_owned(), fps, frames })
 }

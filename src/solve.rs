@@ -132,7 +132,23 @@ pub fn solve(k: &Key, start: Option<&Solved>) -> Solved {
         local[id(&format!("thigh.{side}"))] = Quat::from_rotation_x(-0.5);
         local[id(&format!("shin.{side}"))] = Quat::from_rotation_x(0.9);
     }
-    let ease = local;
+    // The search starts with bent knees, but a leg at rest is nearly straight.
+    let mut ease = local;
+    for side in ["l", "r"] {
+        ease[id(&format!("thigh.{side}"))] = Quat::from_rotation_x(-0.07);
+        ease[id(&format!("shin.{side}"))] = Quat::from_rotation_x(0.14);
+    }
+    // What nobody asked about stays natural: weight over the feet, back upright.
+    if k.hips.is_none() {
+        let feet: Vec<[f32; 2]> = [k.foot_l, k.foot_r].iter().flatten().filter(|f| f.up < 0.05).map(|f| f.at).collect();
+        if !feet.is_empty() {
+            let n = feet.len() as f32;
+            let (x, z) = feet.iter().fold((0.0, 0.0), |s, p| (s.0 + p[0] / n, s.1 + p[1] / n));
+            goals.push(Goal::Point(id("hips"), Vec3::new(x, 0.975, z), 0.8));
+            root = Vec3::new(x, 0.975, z);
+        }
+    }
+    if k.chest_yaw.is_none() && k.chest_lean.is_none() && k.chest_side.is_none() { goals.push(Goal::Axis(id("chest"), Vec3::Y, Vec3::Y, 0.25)); }
     let fixed = goals.len();
     for step in 0..80 {
         let (w, p) = forward(root, &local);
@@ -196,7 +212,7 @@ pub fn solve(k: &Key, start: Option<&Solved>) -> Solved {
     }
     let (world, pos) = forward(root, &local);
     let mut misses = BTreeMap::new();
-    for g in &goals { if let Goal::Point(j, t, _) = g { let e = t.distance(pos[*j]); if e > 0.02 { misses.insert(BODY[*j].0, e); } } }
+    for g in &goals { if let Goal::Point(j, t, 1.0..) = g { let e = t.distance(pos[*j]); if e > 0.02 { misses.insert(BODY[*j].0, e); } } }
     let mut free = [false; N];
     for (s, turned, foot) in [("l", k.fingers_l.is_some() || k.palm_l.is_some() || k.blade.is_some() && k.left_blade, k.foot_l.is_some()), ("r", k.fingers_r.is_some() || k.palm_r.is_some() || k.blade.is_some() && !k.left_blade, k.foot_r.is_some())] {
         free[id(&format!("hand.{s}"))] = !turned;
@@ -260,6 +276,15 @@ mod tests {
         let k = Key { hips: Some([0.0, 0.6, 0.0]), foot_l: Some(Foot { at: [0.1, 0.0], yaw: 0.0, heel: 0.0, up: 0.0 }), foot_r: Some(Foot { at: [-0.1, 0.0], yaw: 0.0, heel: 0.0, up: 0.0 }), ..Key::default() };
         let s = solve(&k, None);
         for side in ["l", "r"] { assert!(s.pos[id(&format!("shin.{side}"))].z > s.pos[id(&format!("foot.{side}"))].z); }
+    }
+
+    #[test]
+    fn with_no_wishes_it_stands_upright_over_its_feet() {
+        let foot = |x| Some(Foot { at: [x, 0.02], yaw: 0.0, heel: 0.0, up: 0.0 });
+        let s = solve(&Key { foot_l: foot(0.1), foot_r: foot(-0.1), ..Key::default() }, None);
+        assert!(s.root.y > 0.95, "sits at {}", s.root.y);
+        assert!((s.root.z - 0.02).abs() < 0.05, "hips are {} m behind the feet", 0.02 - s.root.z);
+        assert!((s.pos[id("head")].z - s.root.z).abs() < 0.12);
     }
 
     #[test]

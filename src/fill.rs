@@ -30,6 +30,8 @@ pub fn solve_keys(keys: &[Key]) -> Vec<Solved> {
 pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Motion, String), Box<dyn std::error::Error>> {
     if keys.len() < 2 { return Err("a motion needs at least two keys".into()); }
     if keys.windows(2).any(|w| w[1].t <= w[0].t) { return Err("key times must grow".into()); }
+    if keys.iter().any(|k| !k.t.is_finite()) { return Err("a key time is not a number".into()); }
+    crate::memory::frames(keys[keys.len() - 1].t - keys[0].t, FPS, 200)?;
     let at: Vec<usize> = keys.iter().map(|k| ((k.t - keys[0].t) * FPS).round() as usize).collect();
     let n = at[at.len() - 1] + 1;
     if at.windows(2).any(|w| w[1] == w[0]) { return Err("two keys fall on one frame, move them at least 0.034 s apart".into()); }
