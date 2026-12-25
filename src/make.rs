@@ -129,6 +129,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         for b in &mut breath { b.t -= keys[0].t; }
         let shoulders = life::shoulders(keys, &marks, clip.frames.len(), clip.fps);
         let chest = life::act(m, r, &mut clip, &breath, &shoulders);
+        let lips = life::lips(&breath, clip.frames.len(), clip.fps);
         let mut plan = whole::plan(m, r, keys, &marks, Vec3::from(mo.root[0]), held, false);
         if let (Some(p), Some(node)) = (&s.thing, held) { plan.second = whole::Second::of(m, r, p, node); }
         for a in plan.axes.iter_mut().filter(|a| Some(a.bone) == r.get("chest")) { if let Some(q) = chest.get(a.frame) { a.to = *q * a.to; } }
@@ -152,7 +153,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         notes.extend(odd);
         notes.extend(styled.map(|x| x.1));
         let when: Vec<f32> = marks.iter().map(|k| *k as f32 / clip.fps).collect();
-        notes.extend({ let mut f = mood.unwrap_or_default(); f.shift(-keys[0].t); face::act(m, r, &mut clip, &f)? });
+        notes.extend({ let mut f = mood.unwrap_or_default(); f.shift(-keys[0].t); face::act(m, r, &mut clip, &f, &lips)? });
         let chains = cloth::dress(m, r, &mut clip, false, body, fields);
         if clip.frames.iter().any(|p| p.local.iter().any(|x| !(x.t.is_finite() && x.r.is_finite()))) { return Err("these keys lead to no motion at all: something in them contradicts itself".into()); }
         trace.step("face, cloth", m, r, Some(&clip));

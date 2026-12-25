@@ -32,7 +32,8 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "style": "anime"}
                          "Name:0.7:front:0.5" is half way to its upper edge, -0.5 to the lower one.
                          Another number in the next key slides the hand along. Leave the elbows out, they find their own place
   shoulders [up,fwd]     -1 to 1: [0.8,0] up in fear or cold, [-0.6,0] down when tired or relieved, [0,0.6] forward to hide
-  look [x,y,z]           the point the eyes are on; the head follows
+  look [x,y,z]           the point the eyes are on; the neck and the head follow, not the chest. Or something that moves with her:
+                         "ahead", "down", "hand.l", "Guitar:0.8". With a recording take these: a point of the room is soon beside her
   foot.l foot.r          {"at":[x,z], "yaw":deg, "heel":deg, "up":height}. "at" is the middle of the sole. heel + lifts the heel,
                          - lifts the toes; up lifts the whole foot. The same spot in two keys keeps the foot planted, two spots
                          make a step. Let one foot stand while the other steps. In the air leave both out

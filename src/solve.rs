@@ -31,6 +31,11 @@ pub struct Foot {
     #[serde(default)] pub up: f32,
 }
 
+/// Where the eyes go: a point of the room, or something that moves along: a hand, a thing on the body, ahead or down.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum Look { Point([f32; 3]), At(String) }
+
 /// Everything is optional: what is left out is filled in.
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
@@ -46,7 +51,9 @@ pub struct Key {
     /// Shoulders up and forward, -1 to 1: up in fear or cold, down in relief, forward to hide.
     pub shoulders: Option<[f32; 2]>,
     /// A point the eyes look at.
-    pub look: Option<[f32; 3]>,
+    pub look: Option<Look>,
+    /// The bone the thing they look at hangs on, and where from it.
+    #[serde(skip)] pub look_on: Option<(usize, Vec3)>,
     #[serde(rename = "hand.l")] pub hand_l: Option<[f32; 3]>, #[serde(rename = "hand.r")] pub hand_r: Option<[f32; 3]>,
     /// A place on the own body the hand lies on: it wins over a point in the room.
     #[serde(rename = "touch.l")] pub touch_l: Option<String>, #[serde(rename = "touch.r")] pub touch_r: Option<String>,
@@ -148,7 +155,7 @@ fn forward(root: Vec3, local: &[Quat; N]) -> ([Quat; N], [Vec3; N]) {
 pub fn solve(k: &Key, from: Option<(Vec3, &[Quat])>) -> Solved {
     let mut goals = goals(k);
     let mut root = k.hips.map(Vec3::from).or(from.map(|s| s.0)).unwrap_or(Vec3::Y);
-    let look = k.look.map(Vec3::from);
+    let look = match &k.look { Some(Look::Point(p)) => Some(Vec3::from(*p)), _ => None };
     let yaw = k.heading().or(k.chest_yaw).unwrap_or(0.0).to_radians();
     // What the feet tell is weaker than what the key says.
     if let (None, Some(h)) = (k.hips_yaw, k.heading()) { goals.push(Goal::Axis(id("hips"), Vec3::Z, aim(h, k.hips_lean.unwrap_or(0.0)), 0.7)); }

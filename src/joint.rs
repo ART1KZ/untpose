@@ -15,7 +15,7 @@ impl Range {
 /// Wrists, neck, waist, ankles and shoulders turn only so far, whatever the source or a wish says.
 pub fn ranges(m: &Model, r: &Rig) -> Vec<Range> {
     let w = World::of(m, &m.rest());
-    [("hand.l", "forearm.l", 62.0f32, "the left wrist"), ("hand.r", "forearm.r", 62.0, "the right wrist"), ("head", "chest", 68.0, "the neck"), ("chest", "hips", 62.0, "the waist"), ("foot.l", "shin.l", 48.0, "the left ankle"), ("foot.r", "shin.r", 48.0, "the right ankle")].iter().filter_map(|(a, z, most, name)| {
+    [("hand.l", "forearm.l", 62.0f32, "the left wrist"), ("hand.r", "forearm.r", 62.0, "the right wrist"), ("head", "chest", 68.0, "the neck"), ("chest", "hips", 48.0, "the waist"), ("foot.l", "shin.l", 48.0, "the left ankle"), ("foot.r", "shin.r", 48.0, "the right ankle")].iter().filter_map(|(a, z, most, name)| {
         let (bone, base) = (r.get(a)?, r.get(z)?);
         // A hand is watched along its length, the trunk and the feet by where they face.
         let dir = if a.starts_with("hand") { (w.at(bone) - w.at(base)).normalize_or(Vec3::Y) } else { r.forward };

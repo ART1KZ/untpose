@@ -349,7 +349,7 @@ fn run() -> Res<()> {
                 let n = memory::frames(a.num("time", 4.0), 30.0, m.nodes.len())?;
                 model::Clip::new("face", 30.0, vec![m.rest(); n])
             } else { pick(&m, a.text("clip"))?.clone() };
-            for n in face::act(&m, &r, &mut clip, &f)? { say!("  {n}"); }
+            for n in face::act(&m, &r, &mut clip, &f, &[])? { say!("  {n}"); }
             export::save(model, Path::new(out), &m, &[clip])?;
             say!("{out}: {} ms", t.elapsed().as_millis());
         }

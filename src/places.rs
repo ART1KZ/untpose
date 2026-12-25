@@ -6,8 +6,8 @@ use glam::Vec3;
 /// out of the body, and where the fingers point. The left hand has everything mirrored. `+` is the side of the hand, `-` the other one.
 type Spot = (&'static str, &'static [&'static str], [f32; 3], [f32; 3], [f32; 3]);
 const PLACES: [Spot; 18] = [
-    // Not a place but its absence: the arm hangs down, the palm to the thigh.
-    (REST, &["hips"], [-0.17, -0.14, 0.03], [-1.0, 0.0, 0.2], [0.0, -0.97, 0.22]),
+    // Not a place but its absence: the arm hangs from the shoulder, see `Lay::hang`. Here it is where the hand of the plain body ends up.
+    (REST, &["hips"], [-0.27, -0.17, 0.114], [-1.0, 0.0, 0.2], [0.0, -0.97, 0.22]),
     ("chest", &["chest", "upperchest", "spine"], [0.0, 0.145, 0.1], [0.0, 0.15, 1.0], [0.6, 0.8, 0.0]),
     ("belly", &["spine"], [-0.02, 0.03, 0.1], [0.0, 0.0, 1.0], [0.95, 0.15, 0.0]),
     ("mouth", &["head"], [-0.01, 0.0, 0.1], [0.0, 0.0, 1.0], [0.55, 0.8, 0.0]),
@@ -15,7 +15,7 @@ const PLACES: [Spot; 18] = [
     ("cheek", &["head"], [-0.06, 0.02, 0.06], [-0.85, 0.0, 0.5], [0.1, 0.95, -0.2]),
     ("forehead", &["head"], [-0.01, 0.12, 0.09], [0.0, 0.2, 1.0], [0.9, 0.4, 0.0]),
     ("ear", &["head"], [-0.08, 0.05, 0.0], [-1.0, 0.0, 0.1], [0.0, 0.9, -0.3]),
-    ("nape", &["neck", "head"], [-0.02, 0.06, -0.06], [0.0, 0.1, -1.0], [0.8, 0.3, 0.0]),
+    ("nape", &["neck", "head"], [-0.03, 0.06, -0.057], [-0.18, 0.1, -0.98], [0.9, 0.3, -0.13]),
     ("throat", &["neck"], [-0.01, 0.05, 0.05], [0.0, -0.1, 1.0], [0.8, 0.45, 0.0]),
     ("shoulder", &["arm.-"], [-0.02, 0.05, 0.02], [0.0, 0.8, 0.6], [0.6, 0.0, -0.75]),
     ("arm", &["arm.-"], [0.13, 0.0, 0.05], [0.0, 0.35, 0.95], [0.0, 0.95, -0.3]),
@@ -28,6 +28,8 @@ const PLACES: [Spot; 18] = [
 ];
 
 pub const REST: &str = "rest";
+/// How far the wrist of a hanging arm is from the shoulder, as a share of the stretched arm.
+const HANGS: f32 = 0.9925;
 
 /// A place on a thing that hangs on the body, a guitar on its strap for example: the bone that carries it, and in its space where the
 /// hand goes, the way out of the thing and where the fingers point.
@@ -49,6 +51,30 @@ fn longest(r: &Rig, tris: &[[Vec3; 3]]) -> (Vec3, Vec3, f32) {
     // Where both ends are alike it begins on the right of the body, and at the bottom if it stands upright.
     let side = axis.dot(Vec3::Y.cross(r.forward));
     if !alike || if side.abs() > 0.3 { side > 0.0 } else { axis.y >= 0.0 } { (a, axis, long) } else { (a + axis * long, -axis, long) }
+}
+
+/// What eyes can rest on, as a bone and a place from it.
+fn eyes_on(m: &Model, r: &Rig, rest: &World, name: &str) -> Result<(usize, Vec3), String> {
+    let (hips, k) = (r.roles["hips"], r.hip_height);
+    let from = |bone: usize, x: Vec3| (bone, rest.m[bone].inverse().transform_point3(x));
+    let floor = Vec3::new(rest.at(hips).x, r.floor, rest.at(hips).z);
+    match name {
+        "ahead" => return Ok(from(hips, floor + r.forward * 2.5 * k + Vec3::Y * r.get("head").map_or(1.6 * k, |h| rest.at(h).y - r.floor))),
+        "down" => return Ok(from(hips, floor + r.forward * 0.9 * k + Vec3::Y * 0.2 * k)),
+        _ => {}
+    }
+    if let Some(b) = r.get(name) { return Ok((b, Vec3::ZERO)); }
+    let (n, along) = name.split_once(':').map_or((name, Some(0.5)), |(n, a)| (n, a.parse::<f32>().ok().filter(|a| (0.0..=1.0).contains(a))));
+    let node = things(m, r).into_iter().find(|t| t.name == n).and_then(|_| m.find(n));
+    match (node, along) {
+        (Some(node), Some(a)) => {
+            let (start, axis, long) = longest(r, &shape_of(m, rest, node));
+            let mut bone = m.nodes[node].parent;
+            while let Some(b) = bone { if r.roles.values().any(|x| *x == b) { break; } bone = m.nodes[b].parent; }
+            Ok(from(bone.unwrap_or(hips), start + axis * long * a))
+        }
+        _ => Err(format!("nothing called '{name}' to look at: say [x,y,z], ahead, down, a part like hand.l, or a thing the body carries like Name:0.7")),
+    }
 }
 
 /// Every triangle of a thing, whatever number of nodes it is made of.
@@ -88,6 +114,7 @@ pub fn things(m: &Model, r: &Rig) -> Vec<Thing> {
 /// Finds every place on a thing that the keys speak of.
 pub fn find(m: &Model, r: &Rig, keys: &mut [Key]) -> Result<(), String> {
     let rest = World::of(m, &m.rest());
+    for k in keys.iter_mut() { if let Some(crate::solve::Look::At(n)) = &k.look { k.look_on = Some(eyes_on(m, r, &rest, n)?); } }
     for k in keys { for (s, touch, spot) in [('l', &k.touch_l, &mut k.spot_l), ('r', &k.touch_r, &mut k.spot_r)] {
         let Some((name, along, side, across)) = touch.as_deref().and_then(on_thing) else { continue };
         let things = || match things(m, r) { t if t.is_empty() => "nothing; `livebone carry` puts a thing on it".to_owned(), t => t.into_iter().map(|t| t.name).collect::<Vec<_>>().join(", ") };
@@ -138,7 +165,7 @@ pub fn sketch(k: &Key, s: char) -> Option<(String, Vec3, Vec3, Vec3)> {
 
 /// A hand on a place of the real body, in the spaces of the two bones: it stays there however both move.
 #[derive(Clone, Debug)]
-pub struct Lay { /** The upper and the lower bone of the arm. */ pub arm: [usize; 2], pub hangs: bool, /** It closes around a thing instead of lying on it. */ pub around: bool, /** The thing it is on, if that is no flesh. */ pub thing: Option<usize>, /** The long way of that thing. */ pub axis: Vec3, pub hand: usize, pub at: Vec3, pub palm: Vec3, pub along: Vec3, pub bone: usize, pub spot: Vec3, pub out: Vec3, pub fingers: Vec3 }
+pub struct Lay { /** The fingers close until each of them lies on something. */ pub soft: bool, /** The upper and the lower bone of the arm. */ pub arm: [usize; 2], /** The arm only hangs; which way is ahead, in the space of the bone. */ pub hangs: Option<Vec3>, /** It closes around a thing instead of lying on it. */ pub around: bool, /** The thing it is on, if that is no flesh. */ pub thing: Option<usize>, /** The long way of that thing. */ pub axis: Vec3, pub hand: usize, pub at: Vec3, pub palm: Vec3, pub along: Vec3, pub bone: usize, pub spot: Vec3, pub out: Vec3, pub fingers: Vec3 }
 
 impl Lay {
     /// A hand on a place of a thing.
@@ -146,7 +173,7 @@ impl Lay {
         let h = Hand::of(m, r, s)?;
         let rest = World::of(m, &m.rest());
         let hq = rest.rot(h.bone).inverse();
-        Some(Lay { thing: Some(f.node), axis: f.axis, around: f.around, hangs: false, arm: [r.get(&format!("arm.{s}"))?, r.get(&format!("forearm.{s}"))?], hand: h.bone, at: rest.m[h.bone].inverse().transform_vector3(h.face()), palm: hq * h.palm, along: hq * h.along, bone: f.bone, spot: f.spot, out: f.out, fingers: f.fingers })
+        Some(Lay { soft: false, thing: Some(f.node), axis: f.axis, around: f.around, hangs: None, arm: [r.get(&format!("arm.{s}"))?, r.get(&format!("forearm.{s}"))?], hand: h.bone, at: rest.m[h.bone].inverse().transform_vector3(h.face()), palm: hq * h.palm, along: hq * h.along, bone: f.bone, spot: f.spot, out: f.out, fingers: f.fingers })
     }
 
     /// On the way from here to another place of the same thing.
@@ -154,11 +181,34 @@ impl Lay {
 
     /// Where the palm goes now. An arm that is too short goes as far as it can: pulled straight with force it would only thrash about.
     pub fn goal(&self, w: &World) -> Vec3 {
+        if let Some(ahead) = self.hangs { return self.hang(w, ahead); }
         let (a, e, h) = (w.at(self.arm[0]), w.at(self.arm[1]), w.at(self.hand));
         let long = (a.distance(e) + e.distance(h)) * 0.97;
         let (x, y) = (w.m[self.hand].transform_point3(self.at), w.m[self.bone].transform_point3(self.spot));
         let wrist = y + h - x - a;
         a + wrist.clamp_length_max(long) + x - h
+    }
+
+    /// Where a hand is that does nothing. The numbers are those of fourteen recorded people: the elbow is bent by 14 degrees, the arm is
+    /// 13 degrees off the body and 12 ahead of the plumb line; when the trunk leans, the arm goes with it only by four tenths. On a body that lies
+    /// the arm lies along it. Clothes push the hand out, but never up.
+    fn hang(&self, w: &World, ahead: Vec3) -> Vec3 {
+        let (a, e, h) = (w.at(self.arm[0]), w.at(self.arm[1]), w.at(self.hand));
+        let long = (a.distance(e) + e.distance(h)) * HANGS;
+        let palm = w.m[self.hand].transform_point3(self.at) - h;
+        let (q, up) = (w.rot(self.bone), a - w.at(self.bone));
+        let side = q * self.out;
+        let trunk = (up - side * up.dot(side)).normalize_or(Vec3::Y);
+        let stands = ((trunk.y - 0.3) / 0.4).clamp(0.0, 1.0);
+        let down = (Vec3::NEG_Y * stands - trunk * (1.0 - stands)).normalize_or(Vec3::NEG_Y);
+        let out = side.reject_from_normalized(down).normalize_or(side);
+        let front = (q * ahead).reject_from_normalized(down).reject_from_normalized(out).normalize_or_zero();
+        let lean = trunk.dot(front).clamp(-1.0, 1.0).asin().to_degrees() * stands;
+        let v = (down + out * 0.23 + front * (12.0 - 0.4 * lean).clamp(-8.0, 20.0).to_radians().tan()).normalize() * long;
+        let more = (w.m[self.bone].transform_point3(self.spot) - (a + v + palm)).dot(out).max(0.0);
+        let level = v.reject_from_normalized(down) + out * more;
+        let level = level.clamp_length_max(long * 0.8);
+        a + level + down * (long * long - level.length_squared()).max(0.0).sqrt() + palm
     }
 
     pub fn of(m: &Model, r: &Rig, body: &Body, name: &str, s: char) -> Option<Lay> {
@@ -173,6 +223,9 @@ impl Lay {
         let arm = joints[0].contains("arm") || joints[0].starts_with("hand");
         let lean = if arm { let next = m.nodes.iter().enumerate().find(|(i, n)| n.parent == Some(bone) && m.is_bone[*i]).map(|x| x.0); next.map_or(glam::Quat::IDENTITY, |n| { let v = turn.inverse() * (rest.at(n) - rest.at(bone)); glam::Quat::from_rotation_arc(Vec3::X * v.x.signum(), v.normalize_or(Vec3::X)) }) } else { glam::Quat::IDENTITY };
         let (at, out, fingers) = (turn * lean * at * k, turn * lean * out, turn * lean * fingers);
+        // A hand that hangs is as low as this arm is long.
+        let arms = [r.get(&format!("arm.{s}"))?, r.get(&format!("forearm.{s}"))?];
+        let at = if name == REST { let (a, e, w) = (rest.at(arms[0]), rest.at(arms[1]), rest.at(h.bone)); at.with_y(a.y - rest.at(bone).y - (a.distance(e) + e.distance(w)) * HANGS * 0.95 - 0.083 * k) } else { at };
         let around = rest.at(bone) + at;
         // The skin or the cloth over it that a hand from outside meets first.
         let mine = body.parts.iter().position(|p| p.bones.contains(&bone));
@@ -183,6 +236,6 @@ impl Lay {
         // An arm that hangs does not press against the clothes.
         let spot = if name == REST { spot + out * 0.02 * k } else { spot };
         let (hq, bq) = (rest.rot(h.bone).inverse(), rest.rot(bone).inverse());
-        Some(Lay { thing: None, axis: Vec3::ZERO, around: false, hangs: name == REST, arm: [r.get(&format!("arm.{s}"))?, r.get(&format!("forearm.{s}"))?], hand: h.bone, at: rest.m[h.bone].inverse().transform_vector3(h.face()), palm: hq * h.palm, along: hq * h.along, bone, spot: rest.m[bone].inverse().transform_point3(spot + out * 0.002 * k), out: bq * out, fingers: bq * fingers })
+        Some(Lay { soft: false, thing: None, axis: Vec3::ZERO, around: false, hangs: (name == REST).then(|| bq * r.forward), arm: arms, hand: h.bone, at: rest.m[h.bone].inverse().transform_vector3(h.face()), palm: hq * h.palm, along: hq * h.along, bone, spot: rest.m[bone].inverse().transform_point3(spot + out * 0.002 * k), out: bq * out, fingers: bq * fingers })
     }
 }

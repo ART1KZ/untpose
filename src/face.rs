@@ -147,15 +147,16 @@ fn sounds(text: &str) -> Vec<(Sound, f32)> {
 #[derive(Default)]
 struct Feeling { parts: Vec<(usize, f32, f32)>, vowels: &'static [(usize, f32)], lids: f32 }
 
-/// Returns a note about what this model cannot show.
-pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face) -> Result<Vec<String>, String> {
+/// `lips` is what the breath does with them, see `life::lips`. Returns a note about what this model cannot show.
+pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face, lips: &[[f32; 2]]) -> Result<Vec<String>, String> {
     let shapes = Shapes::of(m);
     let mut notes = Vec::new();
     let mut moods = Vec::new();
     for x in &f.moods {
         let of = |name: &str| MOODS.iter().position(|q| q.0 == name);
         let feeling = if x.mood == "calm" { Feeling::default() }
-            else if let Some(k) = of(&x.mood) { Feeling { parts: vec![(k, 1.0, 1.0)], ..Default::default() } }
+            else if let Some(k) = of(&x.mood) { // The corners of a tired mouth hardly sink: pulled all the way down it is grief.
+                Feeling { parts: vec![(k, 1.0, if x.mood == "tired" { 0.35 } else { 1.0 })], ..Default::default() } }
             else if let Some(q) = MIXED.iter().find(|q| q.0 == x.mood) { Feeling { parts: q.1.iter().filter_map(|p| Some((of(p.0)?, p.1, p.2))).collect(), vowels: q.2, lids: q.3 } }
             else { return Err(format!("unknown mood '{}', known: calm, {}, {}", x.mood, MOODS.map(|q| q.0).join(", "), MIXED.map(|q| q.0).join(", "))); };
         for (k, ..) in &feeling.parts { if shapes.moods[*k].is_empty() { let n = format!("this face has no shape for '{}'", MOODS[*k].0); if !notes.contains(&n) { notes.push(n); } } }
@@ -210,6 +211,8 @@ pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face) -> Result<Vec<String>, St
 
         let talk = speech.iter().filter(|s| t > s.0 - 0.05 && t < s.1 + 0.05).count() > 0;
         let (mut lids, mut sunk) = (0.0f32, 0.0f32);
+        // Lips that blow or gasp cannot smile or sulk.
+        let [gulp, blow] = if talk { [0.0; 2] } else { lips.get(i).copied().unwrap_or_default() };
         for (n, x) in moods.iter().enumerate() {
             let next = moods.get(n + 1).map_or(f32::MAX, |y| y.0);
             // The eyes know first, the mouth follows.
@@ -220,7 +223,7 @@ pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face) -> Result<Vec<String>, St
             let force = |mouth: bool| {
                 let lag = if mouth { 0.07 * (1.0 - 0.5 * f.anime) } else { 0.0 };
                 let on = life(t - x.0 - lag, rise, f.anime, n as f32 * 2.3 + if mouth { 1.0 } else { 0.0 });
-                on * (1.0 - ease((t - next - lag) / fall)) * x.2 * big * if mouth && talk { 0.45 } else { 1.0 }
+                on * (1.0 - ease((t - next - lag) / fall)) * x.2 * big * if mouth && talk { 0.45 } else if mouth { 1.0 - 0.8 * gulp.max(blow) } else { 1.0 }
             };
             let (eyes, mouth) = (force(false), force(true));
             for &(k, by_eyes, by_mouth) in &x.1.parts {
@@ -243,6 +246,8 @@ pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face) -> Result<Vec<String>, St
         }
         let close = (close * (1.0 - lids).max(0.0)).max(sunk);
         if shapes.blink.is_empty() { for x in shapes.left.iter().chain(&shapes.right) { set(*x, close); } } else { for x in &shapes.blink { set(*x, close); } }
+
+        for (v, w) in [(0, 0.35 * gulp), (2, 0.5 * blow), (4, 0.3 * blow)] { for x in &shapes.vowels[v] { set(*x, w); } }
 
         // Neighbouring sounds melt into each other, closed lips always win.
         let mut open = [0.0f32; 5];

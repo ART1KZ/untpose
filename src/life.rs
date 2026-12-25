@@ -80,6 +80,14 @@ fn lungs(all: &[Breath], n: usize, fps: f32) -> Vec<f32> {
     out
 }
 
+/// What the lips do with the air, frame by frame: how far they open for a strong breath in, and how far they are pursed for a long one out.
+/// A quiet breath goes through the nose.
+pub fn lips(all: &[Breath], n: usize, fps: f32) -> Vec<[f32; 2]> {
+    let full = lungs(all, n, fps);
+    let ramp = |x: f32| { let x = x.clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) };
+    (0..n).map(|f| { let (a, z) = (f.saturating_sub(2), (f + 2).min(n - 1)); let flow = (full[z] - full[a]) * fps / (z - a).max(1) as f32; [ramp((flow - 0.55) / 0.8), ramp((-flow - 0.42) / 0.35)] }).collect()
+}
+
 /// Breath and shoulders on top of a motion. Tells how the chest was turned in every frame. The head stays where it looks and the arms keep their turn in the room; only what
 /// they hang on moves. `shoulders` are up and forward, from -1 to 1, one for every frame.
 pub fn act(m: &Model, r: &Rig, c: &mut Clip, breath: &[Breath], shoulders: &[[f32; 2]]) -> Vec<Quat> {
@@ -202,6 +210,14 @@ mod tests {
         assert!(v[140] < -0.2, "a sigh leaves nothing: {}", v[140]);
         // Nothing jumps, not even from one kind to the next.
         assert!(v.windows(2).all(|x| (x[0] - x[1]).abs() < 0.45));
+    }
+
+    #[test]
+    fn only_a_strong_breath_opens_the_lips() {
+        let most = |all: &[Breath], k: usize| lips(all, 120, 30.0).iter().map(|x| x[k]).fold(0.0, f32::max);
+        assert!(most(&[], 0) < 0.05 && most(&[], 1) < 0.05, "quiet breath goes through the nose: {} {}", most(&[], 0), most(&[], 1));
+        assert!(most(&[b(1.0, "sigh")], 1) > 0.8, "nobody sees the sigh: {}", most(&[b(1.0, "sigh")], 1));
+        assert!(most(&[b(1.0, "gasp")], 0) > 0.8, "nobody sees the gasp: {}", most(&[b(1.0, "gasp")], 0));
     }
 
     #[test]

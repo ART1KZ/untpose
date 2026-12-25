@@ -254,11 +254,21 @@ impl Hand {
                 if *k == 2 { for y in fingers.iter().step_by(3) { c += ((thin * 0.55 - x.distance(*y)).max(0.0) / self.size).powi(2) * 6.0; } }
             }
             let end = place(&q, 2, tip);
+            // Between the palm and the handle there is no room for it: it goes around, or it stays beside a handle too thick for that.
+            for x in [end, place(&q, 2, joints[2])] {
+                let d = x - centre;
+                if d.dot(self.palm) < radius * 0.4 { c += ((d.dot(self.along) + radius * 0.9 * OVAL).max(0.0) / self.size).powi(2) * 2.0; }
+            }
             c + end.distance_squared(goal + self.palm * thin) / (self.size * self.size) * 0.26 + (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * 0.006 + (v[3] - 0.35).powi(2) * 0.003 + (v[4] - 0.4).powi(2) * 0.003
         };
         let limit = [0.9f32, 0.8, 0.8, 0.0, 0.0];
         let mut best = ([0.0, 0.0, 0.0, 0.3, 0.3], f32::MAX);
-        let starts = match was { Some(v) => vec![*v], None => vec![[0.0, 0.0, 0.0, 0.3, 0.3], [0.5, 0.0, 0.0, 0.3, 0.3], [-0.5, 0.0, 0.0, 0.3, 0.3], [0.0, 0.5, 0.3, 0.5, 0.5], [0.0, -0.5, -0.3, 0.5, 0.5]] };
+        // The way around the handle and the way into the palm are both dead ends for a search that only goes downhill: it has to begin
+        // on every side.
+        let starts = match was {
+            Some(v) => vec![*v],
+            None => [-0.8, 0.0, 0.8].iter().flat_map(|a| [-0.5, 0.0, 0.5].iter().flat_map(move |b| [-0.4, 0.4].iter().map(move |c| [*a, *b, *c, 0.5, 0.7]))).collect(),
+        };
         for start in starts {
             let mut v: [f32; 5] = start;
             let mut now = price(&v);
@@ -325,5 +335,24 @@ mod tests {
             let far = tips(&m, &open).iter().zip(tips(&k, &hung)).map(|(a, b)| a.distance(b)).fold(0.0, f32::max);
             assert!(far < 0.12 * open.size, "{wish}: a finger is {:.0} % of the palm away from where it should be", far / open.size * 100.0);
         }
+    }
+
+    #[test]
+    fn the_thumb_goes_around_the_handle_and_not_into_the_palm() {
+        let path = std::env::temp_dir().join("livebone-thumb.glb");
+        crate::demo::write("person", &path).unwrap();
+        // MODEL=body.glb asks the same of any other body.
+        let m = Model::load(&std::env::var("MODEL").map_or(path, Into::into)).unwrap();
+        let r = Rig::detect(&m).unwrap();
+        for s in ['l', 'r'] { let h = Hand::of(&m, &r, s).unwrap(); for cm in [1.4f32, 1.8, 2.2, 2.7, 3.2] {
+            let radius = cm / 100.0 * r.metre;
+            let centre = h.rest.at(h.bone) + h.handle(radius);
+            let mut p = m.rest();
+            h.take_after(&m, &mut p, &format!("grip:{cm}"), r.metre, &mut None).unwrap();
+            let w = World::of(&m, &p);
+            let t = h.thumb.unwrap();
+            let tip = w.at(t[2]) + (w.at(t[2]) - w.at(t[1])) * 0.75 - centre;
+            assert!(tip.dot(h.palm) > 0.0 || tip.dot(h.along) < -radius * 0.6, "{s}, {cm} cm: the tip is {:.1} radii out of the palm and {:.1} towards the fingers", tip.dot(h.palm) / radius, tip.dot(h.along) / radius);
+        } }
     }
 }

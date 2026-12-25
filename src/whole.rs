@@ -15,9 +15,12 @@ pub struct Stand { pub foot: usize, pub from: usize, pub to: usize, pub spot: Ve
 /// The other hand on a handle: a point and an axis of the hand lie on a point and the axis of the thing.
 pub struct Second { hand: usize, at: Vec3, axis: Vec3, thing: usize, down: Vec3 }
 
+/// A place in the room, or one that hangs on a bone.
+pub type Seen = (Option<usize>, Vec3);
+
 /// What the motion has to do. Everything it leaves open stays as the source moves.
 #[derive(Default)]
-pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, pub looks: Vec<(usize, Vec3, f32)>, pub stands: Vec<Stand>,
+pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, /** Frame, what the eyes come from and what they go to, how far on the way, how firmly. */ pub looks: Vec<(usize, [Seen; 2], f32, f32)>, pub stands: Vec<Stand>,
     /// Hands that lie on the own body, from one frame to another.
     pub lays: Vec<(usize, usize, crate::places::Lay)>, pub second: Option<Second>,
     /// Where a held thing points between two keys that say it, within a cone: the source knows nothing of a sword in the hand.
@@ -466,6 +469,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let head = r.get("head").map(|h| (h, rest.rot(h).inverse() * r.forward));
     // The chest and how a person who faces +Z sits in it.
     let ribs = r.get("upperchest").or(r.get("chest")).map(|c| (c, rest.rot(c).inverse() * Quat::from_rotation_y(r.forward.x.atan2(r.forward.z))));
+    let above = head.map_or(0, |(h, _)| { let c = &b.chain[h]; let top = ribs.and_then(|x| c.iter().position(|j| b.joints[*j].node == x.0)); top.map_or(2, |t| c.len() - 1 - t).max(1) });
     // Whatever the pelvis has to do for the legs, the back makes up for it: the chest stays in the room as the source has it.
     let chest = r.get("upperchest").or(r.get("chest")).map(|c| (c, source.iter().map(|p| World::of(m, p).rot(c)).collect::<Vec<Quat>>()));
     // The toes of a foot that stands lie on the ground however high the heel is; a stiff foot would stand on its very tip.
@@ -566,11 +570,13 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     let (v, to) = (w.rot(*c) * axis, was[f] * axis);
                     for a in AXES { let mut row = st.row(); st.turn(&mut row, *c, v, a, 99); sum.add(&row, (to - v).dot(a), UPRIGHT, 0.0); }
                 } }
-                if let Some((h, axis)) = head { for (_, to, weight) in plan.looks.iter().filter(|x| x.0 == f) {
+                if let Some((h, axis)) = head { for (_, [from, to], u, weight) in plan.looks.iter().filter(|x| x.0 == f) {
+                    let now = |s: &Seen| s.0.map_or(s.1, |b| w.m[b].transform_point3(s.1));
+                    let to = &now(from).lerp(now(to), *u);
                     let v = w.rot(h) * axis;
                     let to = (*to - w.at(h) - Vec3::Y * 0.08 * unit).normalize_or(v);
-                    // Only the neck and the head follow the eyes, and not beyond what a neck can do.
-                    for a in AXES { let mut row = st.row(); st.turn(&mut row, h, v, a, 3); sum.add(&row, (to - v).clamp_length_max(0.6).dot(a), *weight, 0.0); }
+                    // Only the neck and the head follow the eyes, and not beyond what a neck can do: a chest that goes along wrings the waist.
+                    for a in AXES { let mut row = st.row(); st.turn(&mut row, h, v, a, above); sum.add(&row, (to - v).clamp_length_max(0.6).dot(a), *weight, 0.0); }
                 } }
                 for s in plan.stands.iter().filter(|s| f >= s.from && f <= s.to) {
                     let Some(k) = b.soles.iter().position(|x| x.side == s.foot) else { continue };
@@ -610,6 +616,11 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                         st.point(&mut row, *j, pj, way);
                         st.point(&mut row, *a, pa, way * -0.5);
                         st.point(&mut row, *z, pz, way * -0.5);
+                        // The joint is unbent by its own limb. The trunk turns the whole limb and its hinge along, which changes nothing;
+                        // left in, it looked like help, and the back wound itself up round after round.
+                        if let Some(base) = b.chain[*a].iter().rev().nth(1).map(|k| b.joints[*k].node) {
+                            for (x, share) in [(pj, -1.0), (pa, 0.5), (pz, 0.5)] { st.point(&mut row, base, x, way * share); }
+                        }
                         sum.add(&row, least - have, 15.0 / unit, 0.0);
                     }
                 }
@@ -744,7 +755,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         if told.contains(&l.hand) { continue; }
         let w = World::of(m, &c.frames[*from]);
         let far = l.goal(&w).distance(w.m[l.bone].transform_point3(l.spot)) / r.metre * 100.0;
-        if far > 4.0 && !l.hangs { told.push(l.hand); notes.push(format!("the arm is {far:.0} cm too short for the place it should touch {}: lean that way", if plan.apart { format!("in pose {from}") } else { format!("at {:.2} s", *from as f32 / c.fps) })); }
+        if far > 4.0 && l.hangs.is_none() { told.push(l.hand); notes.push(format!("the arm is {far:.0} cm too short for the place it should touch {}: lean that way", if plan.apart { format!("in pose {from}") } else { format!("at {:.2} s", *from as f32 / c.fps) })); }
     }
     for p in &plan.points {
         let when = if plan.apart { format!("in pose {}", p.frame) } else { format!("at {:.2} s", p.frame as f32 / c.fps) };
@@ -793,7 +804,7 @@ fn choose_elbows(b: &Body1, body: &Body, shells: u128, plan: &Plan, ribs: (usize
     let mut out: Vec<Swing> = Vec::new();
     for side in ["l", "r"] {
         let Some(hand) = r.get(&format!("hand.{side}")) else { continue };
-        let lay_at: Vec<Option<&crate::places::Lay>> = (0..n).map(|f| plan.lays.iter().find(|l| l.2.hand == hand && !l.2.hangs && f >= l.0 && f <= l.1).map(|l| &l.2)).collect();
+        let lay_at: Vec<Option<&crate::places::Lay>> = (0..n).map(|f| plan.lays.iter().find(|l| l.2.hand == hand && l.2.hangs.is_none() && f >= l.0 && f <= l.1).map(|l| &l.2)).collect();
         let Some(first) = lay_at.iter().flatten().next() else { continue };
         let arm = [first.arm[0], first.arm[1], hand];
         let Some(at) = b.shoulder[arm[0]] else { continue };
@@ -976,8 +987,9 @@ pub fn lays(m: &Model, r: &Rig, body: &Body, keys: &[Key], marks: &[usize]) -> V
                 Some(n) => {
                     let l = match if s == 'l' { &k.spot_l } else { &k.spot_r } { Some(spot) => crate::places::Lay::on(m, r, spot, s), None => crate::places::Lay::of(m, r, body, n, s) };
                     if let Some(mut l) = l {
+                        l.soft = !l.around && l.hangs.is_none() && if s == 'l' { &k.grip_l } else { &k.grip_r }.as_deref() == Some("soft");
                         // Curled fingers touch first: then the palm stands off, as over the strings of a guitar.
-                        if let (false, Some(g), Some(h)) = (l.around || l.hangs, if s == 'l' { &k.grip_l } else { &k.grip_r }, &hand) { l.at += rest.m[h.bone].inverse().transform_vector3(h.palm * h.stands_off(m, g, r.metre)); }
+                        if let (false, Some(g), Some(h)) = (l.around || l.hangs.is_some(), if s == 'l' { &k.grip_l } else { &k.grip_r }, &hand) { l.at += rest.m[h.bone].inverse().transform_vector3(h.palm * h.stands_off(m, g, r.metre)); }
                         // From one place of a thing to the next the hand slides along it.
                         if let Some((_, end, was)) = out.last().filter(|o| o.2.hand == l.hand && last.is_some_and(|x| x.split(':').next() == n.split(':').next() && n.contains(':') || k.slid[usize::from(s == 'r')] && o.2.bone == l.bone)).cloned() {
                             for g in end + 1..*f { let u = (g - end) as f32 / (*f - end) as f32; out.push((g, g, was.toward(&l, u * u * (3.0 - 2.0 * u)))); }
@@ -1060,14 +1072,14 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
         } }
     }
     // The eyes go from one thing to the next; between two looks they are on the way.
-    let looks: Vec<(usize, Vec3)> = keys.iter().zip(marks).filter_map(|(k, f)| Some((*f, place(k.look?)))).collect();
-    if apart { p.looks = looks.into_iter().map(|x| (x.0, x.1, 2.5)).collect(); return p; }
+    let looks: Vec<(usize, Seen)> = keys.iter().zip(marks).filter_map(|(k, f)| Some((*f, match k.look.as_ref()? { crate::solve::Look::Point(p) => (None, place(*p)), crate::solve::Look::At(_) => { let (b, x) = k.look_on?; (Some(b), x) } }))).collect();
+    if apart { p.looks = looks.into_iter().map(|x| (x.0, [x.1; 2], 1.0, 2.5)).collect(); return p; }
     for x in looks.windows(2) { for f in x[0].0..x[1].0 {
         let u = (f - x[0].0) as f32 / (x[1].0 - x[0].0) as f32;
         let near = (u.min(1.0 - u) * 4.0).min(1.0);
-        p.looks.push((f, x[0].1.lerp(x[1].1, u * u * (3.0 - 2.0 * u)), 2.5 - 1.7 * near));
+        p.looks.push((f, [x[0].1, x[1].1], u * u * (3.0 - 2.0 * u), 2.5 - 1.7 * near));
     } }
-    if let Some(x) = looks.last() { p.looks.push((x.0, x.1, 2.5)); }
+    if let Some(x) = looks.last() { p.looks.push((x.0, [x.1; 2], 1.0, 2.5)); }
     p
 }
 
@@ -1132,6 +1144,23 @@ mod tests {
         assert!((World::of(&m, &c.frames[0]).rot(chest) * up).angle_between(Vec3::Y) < 0.35);
     }
 
+    /// As recorded people have it: nearly straight, a little away from the body, and plumb although the trunk leans.
+    #[test]
+    fn an_arm_that_hangs_hangs_from_the_shoulder() {
+        let (m, r) = person("hangs");
+        let key = |t: f32, lean: f32| format!(r#"{{"t":{t},"hips":[0,0.98,0],"chest_lean":{lean},"touch.l":"rest","touch.r":"rest","foot.l":{{"at":[0.1,0]}},"foot.r":{{"at":[-0.1,0]}}}}"#);
+        let (c, ..) = laid(&m, &r, &format!("[{},{},{}]", key(0.0, 0.0), key(1.0, 0.0), key(2.0, 25.0)));
+        for (f, most) in [(15, 25.0), (60, 25.0)] {
+            let w = World::of(&m, &c.frames[f]);
+            for s in ["l", "r"] {
+                let at = |x: &str| w.at(r.get(&format!("{x}.{s}")).unwrap());
+                let (a, e, h) = (at("arm"), at("forearm"), at("hand"));
+                let (elbow, off) = ((e - a).angle_between(h - e).to_degrees(), (h - a).angle_between(Vec3::NEG_Y).to_degrees());
+                assert!((6.0..27.0).contains(&elbow) && off < most, "frame {f}, {s}: the elbow is bent by {elbow:.0}, the arm {off:.0} degrees off the plumb line");
+            }
+        }
+    }
+
     #[test]
     fn the_same_place_in_two_keys_keeps_a_hand_there() {
         let (m, r) = person("hold");
@@ -1141,8 +1170,8 @@ mod tests {
         assert!(at.iter().all(|x| x.distance(at[0]) < 0.03), "{:?}", at.iter().map(|x| x.distance(at[0])).fold(0.0, f32::max));
     }
 
-    /// Plays keys on a thing and says how far each hand is from its place at worst, in centimetres, and how deep an arm is in it.
-    fn hold(m: &Model, r: &Rig, keys: &str) -> (f32, f32, Vec<String>) {
+    /// Plays keys with the hands laid where they say.
+    fn laid(m: &Model, r: &Rig, keys: &str) -> (Clip, Plan, Body) {
         let mut k = make::Script::parse(keys.as_bytes()).unwrap().keys;
         crate::places::find(m, r, &mut k).unwrap();
         let poses = crate::fill::solve_keys(&k);
@@ -1155,6 +1184,12 @@ mod tests {
         p.lays = lays(m, r, &body, &k, &marks);
         p.stand(feet::stands(m, r, &c, &[], &crate::fill::told(&k, c.frames.len())), r.floor, r.height / 1.65);
         solve(m, r, &mut c, &body, &fields, &p);
+        (c, p, body)
+    }
+
+    /// How far each hand is from its place at worst, in centimetres, and how deep an arm is in the thing.
+    fn hold(m: &Model, r: &Rig, keys: &str) -> (f32, f32, Vec<String>) {
+        let (c, p, body) = laid(m, r, keys);
         let (far, when) = p.lays.iter().flat_map(|(a, z, l)| { let c = &c; (*a..=*z).map(move |f| { let w = World::of(m, &c.frames[f]); let (x, y) = (w.m[l.hand].transform_point3(l.at), l.goal(&w)); (x.distance(y), format!("frame {f} {} at {x:.2} not {y:.2}, elbow {:.2}, shoulder {:.2}", m.nodes[l.hand].name, w.at(l.arm[1]), w.at(l.arm[0]))) }) }).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
         let bad: Vec<_> = check::run(m, r, &c, &body).into_iter().filter(|p| p.unit == "cm" && (p.part.contains("Thing") && p.into.as_ref().is_some_and(|x| x.contains("arm")) || p.into.as_deref() == Some("Thing"))).collect();
         (far * 100.0, bad.iter().map(|p| p.amount).fold(0.0, f32::max), std::iter::once(when).chain(bad.iter().map(|p| format!("frame {} {} in {:?} {:.1}", p.frame, p.part, p.into, p.amount))).collect())
@@ -1199,6 +1234,25 @@ mod tests {
             let (off, deep, bad) = hold(&m, &r, &format!("[{},{},{},{}]", key(0.0, 0.0, far), key(1.0, 0.03, near), key(2.0, -0.03, near), key(3.0, 0.02, far)));
             assert!(off < 4.0 && deep < 2.5, "{name}: a hand is {off:.1} cm off its place, an arm {deep:.1} cm in it {bad:?}");
         }
+    }
+
+    #[test]
+    fn a_straight_arm_does_not_wind_up_the_back() {
+        let (m, r) = person("windup");
+        // Both elbows are bent a little the wrong way, as in a bad recording. Nothing else is wrong with this body.
+        let mut p = m.rest();
+        for side in ["l", "r"] {
+            let (arm, fore) = (r.get(&format!("arm.{side}")).unwrap(), r.get(&format!("forearm.{side}")).unwrap());
+            let w = World::of(&m, &p);
+            crate::limb::set_rot(&m, &mut p, &w, fore, Quat::from_axis_angle(w.rot(arm) * r.hinge[&arm], 0.35) * w.rot(fore));
+        }
+        let mut c = Clip::new("stiff", 30.0, vec![p; 24]);
+        let body = Body::of(&m, &r);
+        let chest = r.get("chest").unwrap();
+        let was = World::of(&m, &c.frames[12]).rot(chest);
+        solve_long(&m, &r, &mut c, &body, &Fields::of(&m, &r, &body));
+        let turned = World::of(&m, &c.frames[12]).rot(chest).angle_between(was).to_degrees();
+        assert!(turned < 4.0, "the chest turned by {turned:.0} degrees");
     }
 
     #[test]
