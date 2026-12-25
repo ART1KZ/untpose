@@ -206,7 +206,7 @@ pub fn solve(k: &Key, from: Option<(Vec3, &[Quat])>) -> Solved {
         let (w, p) = forward(root, &local);
         goals.truncate(fixed);
         if let Some(l) = look {
-            let way = (l - p[id("head")] - Vec3::Y * 0.08).normalize_or_zero();
+            let way = head_way(w[id("chest")] * Vec3::Z, l - p[id("head")] - Vec3::Y * 0.08);
             goals.push(Goal::Axis(id("head"), Vec3::Z, way, 1.0));
             // Eyes that look somewhere keep the horizon level: a head may only fall to a shoulder when somebody says so.
             goals.push(Goal::Axis(id("head"), Vec3::X, Vec3::Y.cross(way).normalize_or(Vec3::X), 0.4));
@@ -332,6 +332,19 @@ fn cholesky(a: &mut [f32], b: &[f32]) -> Option<Vec<f32>> {
     for i in 0..n { for k in 0..i { y[i] -= a[i * n + k] * y[k]; } y[i] /= a[i * n + i]; }
     for i in (0..n).rev() { for k in i + 1..n { y[i] -= a[k * n + i] * y[k]; } y[i] /= a[i * n + i]; }
     Some(y)
+}
+
+/// How far drawn eyes turn before the head has to come along, in radians.
+pub const EYES: f32 = 0.31;
+
+/// Where the head looks when the eyes are on something: they do a third of the way themselves, as far as they go. `ahead` is where the chest
+/// faces. A head that did all of it would lie on the breastbone as soon as somebody looks at his own hands.
+pub fn head_way(ahead: Vec3, to: Vec3) -> Vec3 {
+    let (a, b) = (ahead.normalize_or(Vec3::Z), to.normalize_or(ahead));
+    let far = a.angle_between(b);
+    let eyes = (far * 0.35).min(EYES);
+    if far < 1e-3 { return b; }
+    (Quat::from_axis_angle(b.cross(a).normalize_or(Vec3::X), eyes) * b).normalize_or(b)
 }
 
 #[cfg(test)]

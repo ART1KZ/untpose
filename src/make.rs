@@ -127,7 +127,7 @@ impl Script {
         if self.room.is_empty() { return Ok(()); }
         let start = self.start();
         crate::room::settle(&self.room, &mut self.keys, crate::room::seat(m, r) / r.hip_height);
-        let blocks = crate::room::place(m, r, &self.room, start)?;
+        let blocks = crate::room::place(m, r, &self.room, start, self.keys.first().map_or(0.0, |k| k.t))?;
         crate::room::furnish(m, blocks);
         Ok(())
     }
@@ -167,6 +167,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         let start = (!m.room.is_empty()).then(|| s.start());
         let mut clip = motion::apply_from(m, r, mo, "move", start)?;
         let mut marks: Vec<usize> = keys.iter().map(|k| (((k.t - keys[0].t) * fill::FPS).round() as usize).min(clip.frames.len() - 1)).collect();
+        for b in &m.room { for (f, p) in clip.frames.iter_mut().enumerate() { p.local[b.node] = b.local_at(f as f32 / clip.fps); } }
         // Style comes first: feet, flight and cloth are worked out for the rhythm that will be seen.
         let mut contacts = mo.contacts.clone();
         let styled = style::act(m, r, &mut clip, &mut contacts, &marks, &keys.iter().map(|k| k.accent).collect::<Vec<_>>(), &w.style);
@@ -198,6 +199,10 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         if let (Some(p), Some(node)) = (&s.thing, held) { plan.second = whole::Second::of(m, r, p, node); }
         for a in plan.axes.iter_mut().filter(|a| Some(a.bone) == r.get("chest")) { if let Some(q) = chest.get(a.frame) { a.to = *q * a.to; } }
         plan.lays = whole::lays(m, r, body, keys, &marks);
+        for b in &mut clip.origin.room {
+            let Some(node) = m.room.iter().find(|x| x.name == b.name).map(|x| x.node) else { continue };
+            b.held = plan.lays.iter().filter(|l| l.2.thing == Some(node)).map(|l| (l.0 as f32 / fill::FPS, l.1 as f32 / fill::FPS, if Some(l.2.hand) == r.get("hand.l") { 'l' } else { 'r' })).collect();
+        }
         // An arm that hangs is a pendulum: it stays behind when the shoulder goes, and comes to rest after it.
         for side in ["l", "r"] {
             let (Some(hand), Some(arm)) = (r.get(&format!("hand.{side}")), r.get(&format!("arm.{side}"))) else { continue };
@@ -230,14 +235,21 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
             // Everybody blinks at other moments, and nobody in the middle of a blow.
             f.seed = f.seed.wrapping_add(w.fill.seed.wrapping_mul(7919)).wrapping_add(take as u64 * 104_729).wrapping_add((r.height / r.metre * 1000.0) as u64 * 31 + m.nodes.len() as u64);
             f.quiet = keys.iter().filter(|k| k.accent.is_some_and(|a| a >= 0.3)).map(|k| (k.t - 0.3, k.t + 0.35)).collect();
-            f.shift(-keys[0].t); face::act(m, r, &mut clip, &f, &lips)? });
+            f.shift(-keys[0].t);
+            let seen = whole::sight(m, &clip, &plan);
+            face::act(m, r, &mut clip, &f, &lips, &seen)? });
         if s.round { crate::limb::close_loop(&mut clip); }
         crate::soft::settle(m, r, &mut clip, s.round, if s.off.soft { 0.0 } else { s.soft });
         let chains = cloth::dress(m, r, &mut clip, s.round, body, fields, s.off);
         if s.round { crate::limb::close_loop(&mut clip); }
         if clip.frames.iter().any(|p| p.local.iter().any(|x| !(x.t.is_finite() && x.r.is_finite()))) { return Err("these keys lead to no motion at all: something in them contradicts itself".into()); }
         trace.step("face, cloth", m, r, Some(&clip));
-        let found = check::run(m, r, &clip, body);
+        let mut found = check::run(m, r, &clip, body);
+        // Which key that is, instead of leaving it to the reader to count.
+        for p in &mut found {
+            let t = p.frame as f32 / clip.fps;
+            if let Some((i, at)) = when.iter().enumerate().min_by(|a, b| (a.1 - t).abs().total_cmp(&(b.1 - t).abs())) { p.hint = p.hint.replace("the nearest key", &format!("key {i} at {:.2} s", at + keys[0].t)); }
+        }
         trace.step("check", m, r, None);
         let score = strange + found.iter().map(|p| p.weight()).sum::<f32>();
         Ok(Made { clip, chains, found, notes, score, take: 0, takes: Vec::new(), source: String::new(), keys: when })
@@ -282,4 +294,45 @@ pub fn hands(m: &Model, r: &Rig, c: &mut Clip, keys: &[Key]) -> Res<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{demo, limb::World};
+
+    /// A box stays where it stands until hands are on it, and then it goes where they go: never up by itself, and never through the belly.
+    #[test]
+    fn what_is_lifted_goes_with_the_hands() {
+        let path = std::env::temp_dir().join("livebone-lift.glb");
+        demo::write("person", &path).unwrap();
+        let mut m = Model::load(&path).unwrap();
+        let r = Rig::detect(&m).unwrap();
+        let foot = r#""foot.l":{"at":[0.17,0.05],"yaw":14},"foot.r":{"at":[-0.17,0.05],"yaw":-14}"#;
+        let hold = r#""touch.l":"Box:0.5:left","touch.r":"Box:0.5:right""#;
+        let text = format!(r#"{{"room":[{{"name":"Box","size":[0.36,0.26,0.28],"at":[0,0.34],"path":[{{"t":1.35}},{{"t":1.95,"at":[0,0.42],"up":0.5}},{{"t":2.5,"at":[0,0.32],"up":0.88}}]}}],
+            "keys":[{{"t":0,"hips":[0,0.99,-0.05],{foot},"touch.l":"rest","touch.r":"rest"}},{{"t":1.2,"hips":[0,0.42,-0.16],"hips_lean":30,"chest_lean":48,{foot},{hold}}},
+            {{"t":1.45,"hips":[0,0.42,-0.16],"hips_lean":30,"chest_lean":48,{foot},{hold}}},{{"t":2.55,"hips":[0,0.98,-0.06],"chest_lean":-2,{foot},{hold}}},{{"t":3.2,"hips":[0,0.985,-0.06],{foot},{hold}}}]}}"#);
+        let mut s = Script::parse(text.as_bytes()).unwrap();
+        s.furnish(&mut m, &r).unwrap();
+        let body = Body::of(&m, &r);
+        let fields = Fields::of(&m, &r, &body);
+        places::find(&m, &r, &mut s.keys).unwrap();
+        let wish = Wish { style: Style::default(), why: None, take: None, fill: fill::Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain: fill::Brain::Nobody, round: false } };
+        let made = make(&m, &r, &s, None, &wish, &body, &fields, &Trace { on: false, at: std::sync::Mutex::new(std::time::Instant::now()) }).unwrap();
+        let node = m.room[0].node;
+        let at = |f: usize| made.clip.frames[f].local[node].t;
+        assert!(at(38).distance(at(0)) < 0.005, "it moves before anybody lifts it");
+        assert!(at(90).y > at(0).y + 0.5 * r.hip_height, "it stays on the ground");
+        for f in [50, 60, 75, 90] {
+            let w = World::of(&m, &made.clip.frames[f]);
+            let block = m.room[0].now(&w).into_owned();
+            for s in ["hand.l", "hand.r"] {
+                let hand = r.get(s).unwrap();
+                let near = body.parts.iter().filter(|p| p.bones.contains(&hand)).flat_map(|p| &p.verts).map(|v| { let mesh = &m.meshes[v.0 as usize]; let b = mesh.skin[v.1 as usize][0].0 as usize; block.gap((w.m[b] * mesh.bind[b]).transform_point3(mesh.pos[v.1 as usize])) }).fold(f32::MAX, f32::min);
+                assert!(near < 0.03, "{s} is {:.0} cm away from it in frame {f}", near * 100.0);
+            }
+        }
+        for p in &made.found { assert!(p.into.as_deref() != Some("Box") || p.amount < 6.0, "{} {} Box {:.1}", p.part, p.what, p.amount); }
+    }
 }

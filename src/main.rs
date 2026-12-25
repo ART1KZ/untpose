@@ -205,15 +205,15 @@ fn run() -> Res<()> {
     let begin = a.maybe("from").and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
     let end = a.maybe("to").and_then(|x| x.parse::<f32>().ok()).unwrap_or(f32::MAX);
     if end < begin { return Err("--to must not come before --from".into()); }
+    // A clip that was made between things is seen and judged between them. They move by the time of the whole clip, so they come before the cut.
+    if matches!(cmd, "check" | "sheet" | "film" | "fix" | "face") {
+        let room = pick(&m, a.maybe("clip")).map(|c| c.origin.room.clone()).unwrap_or_default();
+        room::recall(&mut m, room);
+    }
     for c in &mut m.clips {
         let a = ((begin * c.fps) as usize).min(c.frames.len() - 1);
         let b = ((end * c.fps).min(1e6) as usize + 1).clamp(a + 1, c.frames.len());
         c.frames = c.frames[a..b].to_vec();
-    }
-    // A clip that was made between things is seen and judged between them.
-    if matches!(cmd, "check" | "sheet" | "film" | "fix" | "face") {
-        let room = pick(&m, a.maybe("clip")).map(|c| c.origin.room.clone()).unwrap_or_default();
-        room::furnish(&mut m, room);
     }
     // One camera for the whole clip: what is raised or swung stays in the picture.
     let camera = |c: &model::Clip, w: usize, h: usize| -> Res<Shot> {
@@ -238,6 +238,7 @@ fn run() -> Res<()> {
             if r.legs.len() > 2 { for l in &r.legs { say!("  leg {}        {}", l.side, l.bones.iter().map(|b| m.nodes[*b].name.as_str()).collect::<Vec<_>>().join(" > ")); } }
             for t in &r.things { say!("  holds        {} in hand.{}: steer it with \"prop\": {{\"bone\": \"{}\", \"hand\": \"{}\"}} and \"blade\" in the keys", m.nodes[t.bone].name, t.side, m.nodes[t.bone].name, t.side); }
             for t in places::things(&m, &r) { say!("  carries      {} ({:.2} m long, {} to {}): a hand goes on it with \"touch.l\": \"{}:0.5:front\", back, over or under", t.name, t.long / r.metre, t.from, t.to, t.name); }
+            say!("  face         {}", face::shows(&m));
             say!("  followers    {}", r.loose.iter().map(|i| m.nodes[*i].name.as_str()).collect::<Vec<_>>().join(" "));
             for c in &m.clips { say!("  clip         {} ({:.2} s, {} frames)", c.name, (c.frames.len() - 1) as f32 / c.fps, c.frames.len()); }
         }
@@ -273,6 +274,7 @@ fn run() -> Res<()> {
                 root: solved.iter().map(|s| s.root.to_array()).collect(), rotations: solved.iter().map(|s| s.world.iter().map(|q| q.to_array()).collect()).collect(), contacts: Vec::new() };
             let start = (!m.room.is_empty()).then(|| keys[0].hips.map_or([0.0; 2], |h| [h[0], h[2]]));
             let mut clip = motion::apply_from(&m, &r, &mo, "keys", start)?;
+            for (p, k) in clip.frames.iter_mut().zip(&keys) { for b in &m.room { p.local[b.node] = b.local_at(k.t - keys[0].t); } }
             clip.origin = model::Origin { by: "pose".into(), both_hands: thing.as_ref().is_some_and(|p| p.second.is_some()), room: m.room.clone() };
             let mut timed = keys.clone();
             for (i, k) in timed.iter_mut().enumerate() { k.t = i as f32; fill::ground(k); }
@@ -326,7 +328,7 @@ fn run() -> Res<()> {
                 None => None,
                 Some(w) => { let (n, t) = w.split_once('@').ok_or("--why needs a part and a second, like hand.l@0.8")?; Some((part(&m, &r, n)?, t.parse::<f32>().map_err(|_| format!("--why: '{t}' is no second"))?)) }
             };
-            let wish = make::Wish { style, why, take: a.text("take").map(|_| a.num("take", 1.0) as usize), fill: fill::Options { seed: a.num("seed", 1.0) as u64, takes: a.num("takes", 3.0) as usize, steps: a.num("steps", 10.0) as u32, follow: a.num("follow", 1.0), brain: who, round: script.round } };
+            let wish = make::Wish { style, why, take: a.text("take").map(|_| a.num("take", 1.0) as usize), fill: fill::Options { seed: a.num("seed", 1.0) as u64, takes: a.num("takes", if a.on("draft") { 1.0 } else { 3.0 }) as usize, steps: a.num("steps", if a.on("draft") { 4.0 } else { 10.0 }) as u32, follow: a.num("follow", 1.0), brain: who, round: script.round } };
             trace.step("load", &m, &r, None);
             let body = touch::Body::of(&m, &r);
             let fields = field::Fields::of(&m, &r, &body);
@@ -347,6 +349,7 @@ fn run() -> Res<()> {
             say!("{out}: {:.2} s, {} frames; {}; {} chains of hair and cloth; {} ms in all", made.clip.frames.len() as f32 / made.clip.fps, made.clip.frames.len(), made.source, made.chains, t.elapsed().as_millis());
             if made.takes.len() > 1 { say!("  take {} of {} kept; flaws in each, less is better: {}{}", made.take, made.takes.len(), made.takes.iter().map(|s| format!("{s:.1}")).collect::<Vec<_>>().join(", "), if made.notes.iter().any(|n| n.contains("by itself, perhaps")) { "; a hand that went up by itself counts 12" } else { "" }); }
             report(&made.found, made.clip.fps);
+            if !made.found.is_empty() { say!("  {} left that a viewer may see. Change what they name and run again, or try --seed {}; hair by a centimetre or two is hardly seen", if made.found.len() == 1 { "1 flaw is".to_owned() } else { format!("{} flaws are", made.found.len()) }, a.num("seed", 1.0) as u64 + 1); }
             if let Some(p) = a.text("show") {
                 overview(&m, &r, &made.clip, &made.keys, &made.found, Path::new(p))?;
                 say!("{p}: frames of the motion, red time = a key; then the keys from the front; then the worst places from two sides, numbered as above");
@@ -374,7 +377,7 @@ fn run() -> Res<()> {
                 model::Clip::new("face", 30.0, vec![m.rest(); n])
             } else { pick(&m, a.text("clip"))?.clone() };
             let was = clip.clone();
-            for n in face::act(&m, &r, &mut clip, &f, &[])? { say!("  {n}"); }
+            for n in face::act(&m, &r, &mut clip, &f, &[], &[])? { say!("  {n}"); }
             if clip.frames.iter().zip(&was.frames).all(|(a, b)| a.shapes == b.shapes && a.local.iter().zip(&b.local).all(|(x, y)| x.r == y.r)) { return Err("nothing in this face can move: it has neither shapes nor eyes on bones, so no file was written".into()); }
             export::save(model, Path::new(out), &m, &[clip])?;
             say!("{out}: {} ms", t.elapsed().as_millis());
@@ -435,7 +438,7 @@ fn run() -> Res<()> {
                 else { say!("{} ({} frames): {} problems", c.name, c.frames.len(), h.len()); report(&h, c.fps); }
                 if let Some(out) = a.text("show") {
                     let shots = worst(&m, &r, c, &h, a.num("count", 8.0) as usize, a.num("span", 0.24), 330);
-                    if shots.is_empty() { continue; }
+                    if shots.is_empty() { if !a.on("json") { say!("  nothing to show, so no picture was written"); } continue; }
                     // Every clip has a picture of its own.
                     let out = Path::new(out);
                     let to = if chosen.len() == 1 { out.to_owned() } else { out.with_file_name(format!("{}-{}.{}", out.file_stem().unwrap_or_default().to_string_lossy(), c.name.replace(|x: char| !x.is_alphanumeric(), "_"), out.extension().unwrap_or("png".as_ref()).to_string_lossy())) };

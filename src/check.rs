@@ -71,10 +71,16 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
     }
 
     // A joint past its range looks broken, even for a moment.
-    for x in joint::ranges(m, r) {
-        let over: Vec<f32> = w.iter().map(|w| x.over(w).to_degrees()).collect();
+    let ranges: Vec<joint::Range> = joint::ranges(m, r).into_iter().filter(|x| x.firm >= joint::HARD).collect();
+    let mut names: Vec<&str> = ranges.iter().map(|x| x.name.as_str()).collect();
+    names.dedup();
+    for name in names {
+        // One joint may be held by several limits: the worst of them at every moment is what shows.
+        let all: Vec<&joint::Range> = ranges.iter().filter(|x| x.name == name).collect();
+        let over: Vec<f32> = w.iter().map(|w| all.iter().map(|x| x.over(w)).fold(0.0, f32::max).to_degrees()).collect();
         let (f, d) = over.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
-        if d > 12.0 { add(&mut out, "bends too far", x.name.clone(), f, d, "deg past what a human joint does", "run fix, or give this hand or head another direction in the nearest key", w[f].at(x.bone)); if let Some(p) = out.last_mut() { p.frames = over.iter().filter(|o| **o > 6.0).count(); } }
+        let how = if name == "the waist" { "run fix, or let the hips lean as well: hips_lean in the nearest key" } else { "run fix, or give this hand or head another direction in the nearest key" };
+        if d > 12.0 { add(&mut out, "bends too far", name.to_owned(), f, d, "deg past what a human joint does", how, w[f].at(all[0].bone)); if let Some(p) = out.last_mut() { p.frames = over.iter().filter(|o| **o > 6.0).count(); } }
     }
 
     if let Some((hand, far)) = crate::prop::loose_hand(m, r, &w).filter(|_| c.origin.both_hands) {
@@ -153,9 +159,24 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
             let k = (x / (0.02 * r.height)).floor().as_ivec3();
             seen.insert((k.x, k.y, k.z)).then(|| (bone, rest.m[bone].inverse().transform_point3(x)))
         }).collect() };
-        let deep: Vec<(f32, Vec3)> = w.par_iter().map(|w| skin.iter().filter_map(|(b, at)| { let x = w.m[*b].transform_point3(*at); Some((block.deep(x), x)) }).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((0.0, Vec3::ZERO))).collect();
+        let deep: Vec<(f32, Vec3)> = w.par_iter().map(|w| { let here = block.now(w); skin.iter().filter_map(|(b, at)| { let x = w.m[*b].transform_point3(*at); Some((here.deep(x), x)) }).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((0.0, Vec3::ZERO)) }).collect();
         let (f, (d, x)) = deep.iter().copied().enumerate().max_by(|a, b| a.1.0.total_cmp(&b.1.0)).unwrap_or((0, (0.0, Vec3::ZERO)));
         if d > r.height * 0.017 { out.push(Problem { what: "goes into", part: p.name.clone(), into: Some(block.name.clone()), frame: f, frames: deep.iter().filter(|x| x.0 > r.height * 0.017).count(), amount: d * cm, unit: "cm", hint: "raise it, move it aside, or move the thing in \"room\"".into(), bone: Some(m.nodes[p.bones[0]].name.clone()), at: x, time: None }); }
+    } }
+    // And a hand that holds something touches it: what rises between two hands that hang in the air is no box but a ghost.
+    for block in &m.room { for (from, to, s) in c.origin.room.iter().filter(|b| b.name == block.name).flat_map(|b| &b.held) {
+        let Some(hand) = r.get(&format!("hand.{s}")) else { continue };
+        let skin: Vec<(usize, Vec3)> = body.parts.iter().filter(|p| p.kind == Kind::Solid && p.bones.contains(&hand)).flat_map(|p| p.verts.iter().step_by(4)).filter_map(|v| {
+            let mesh = &m.meshes[v.0 as usize];
+            let bone = mesh.skin.get(v.1 as usize)?.iter().max_by(|a, b| a.1.total_cmp(&b.1))?.0 as usize;
+            Some((bone, mesh.bind.get(bone)?.transform_point3(mesh.pos[v.1 as usize])))
+        }).collect();
+        if skin.is_empty() { continue; }
+        let (a, z) = (((from * c.fps).round() as usize).min(w.len() - 1), ((to * c.fps).round() as usize).min(w.len() - 1));
+        let gap: Vec<f32> = w[a..=z].par_iter().map(|w| { let here = block.now(w); skin.iter().map(|(b, x)| here.gap(w.m[*b].transform_point3(*x))).fold(f32::MAX, f32::min) }).collect();
+        let (f, d) = gap.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
+        let most = r.height * 0.009;
+        if d > most { out.push(Problem { what: "does not touch", part: if *s == 'l' { "the left hand" } else { "the right hand" }.into(), into: Some(block.name.clone()), frame: a + f, frames: gap.iter().filter(|x| **x > most).count(), amount: d * cm, unit: "cm away", hint: "it should hold it there: lean or crouch further in the nearest key, or bring the thing nearer".into(), bone: Some(m.nodes[hand].name.clone()), at: w[a + f].at(hand), time: None }); }
     } }
     for h in body.hits(m, r, c) {
         let (a, b) = (&body.parts[h.a], &body.parts[h.b]);

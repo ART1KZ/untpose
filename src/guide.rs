@@ -7,7 +7,8 @@ pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
   livebone move hero.glb my.json out.glb --show out.jpg
                                              three takes, the best one saved, one picture that shows it all
   Read the report, look at the picture, change the keys, run again. Keys seen before need no new thinking.
-  Unsure about a pose? livebone pose hero.glb my.json p.glb --show p.jpg draws every key by itself in two seconds.
+  First whether the keys are right: --draft takes a few seconds. livebone rig hero.glb tells which moods this face can show.
+  Unsure about a pose? livebone pose hero.glb my.json p.glb --show p.jpg draws every key by itself, key number n at second n.
 
 KEYS   {"keys": [...], "prop": {...}, "face": {...}, "breath": [...], "style": "anime"}
   Space: metres of an average person whose pelvis stands at 1.0. +x to the left of the body, +y up, +z forward.
@@ -45,6 +46,9 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "breath": [...], "style": "
   blade                  direction of the held thing
 ROOM   "room": [{"name":"Bench", "size":[1.2,0.45,0.4], "at":[0,-0.25], "yaw":0, "up":0}]   what stands around the body, as boxes: wide, high, deep; "at" is
        the middle on the floor (left, forward), "up" how high its underside is. In metres like the keys. Nothing goes through them.
+       It may move: "path": [{"t":1.2}, {"t":2.0, "at":[0,0.3], "up":0.85, "yaw":0}] stands until 1.2 s and is lifted then; hands that touch it on
+       "Box:0.5:left" and "Box:0.5:right" take it along: once lifted it goes where they go, and the body leans and crouches as far as they need. Tell the
+       touch 0.15 s before it is lifted, or nobody has hold of it yet. A door is a box whose yaw changes. "keep": true writes it into the file as well.
        Sit: hips over the bench, at about the height of a pelvis on it: it lands on the seat by itself. Nobody can sit on nothing.
        Step on it: "foot.l": {"at":[..],"up":0.2} with the height of the top. Touch: "touch.r": "Wall:0.5:front" is the side the body is on,
        "over" its top, "back" the far side; grip.r "grip:3" closes around an edge or a rail. look can be "Bench" too.
@@ -91,7 +95,7 @@ NEXT          --seed 2 another idea   --takes 6 more to choose from   --take 2 t
 
 LOOK CLOSER
   livebone check out.glb --show bad.png                 every flaw a viewer would see, close up from two sides
-  livebone sheet out.glb face.jpg --at head --yaw 0     the face from the front; without --yaw you look from the side
+  livebone sheet out.glb face.jpg --at head --yaw 0     the face from the front; --yaw 90 is the left side, without --yaw it is half way between
   livebone move ... --why hand.l@0.8                    a hand or a foot is not where you asked: what turns it and what pushes it away, round by round
   livebone sheet out.glb s.jpg --at hand.r --span 0.15 --from 0.5 --to 0.9
   livebone sheet out.glb burst.jpg --from 0.5 --to 1.0 --count 15      almost every frame of a burst: what happens between two pictures

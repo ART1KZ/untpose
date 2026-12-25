@@ -17,13 +17,46 @@ pub struct Wish {
     #[serde(default)] pub up: f32,
     /// Degrees to the left.
     #[serde(default)] pub yaw: f32,
+    /// Where it is later: a box that is lifted, a door that opens. Hands on it go with it.
+    #[serde(default)] pub path: Vec<Step>,
+    /// It is written into the file too, as a thing of its own that moves.
+    #[serde(default)] pub keep: bool,
 }
+
+/// What is left out stays as it was.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Step { pub t: f32, #[serde(default)] pub at: Option<[f32; 2]>, #[serde(default)] pub up: Option<f32>, #[serde(default)] pub yaw: Option<f32> }
 
 /// The same thing in the space of the model.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct Block { pub name: String, pub half: Vec3, pub middle: Vec3, pub turn: Quat, #[serde(skip)] pub node: usize }
+pub struct Block { pub name: String, pub half: Vec3, pub middle: Vec3, pub turn: Quat, #[serde(skip)] pub node: usize, #[serde(default)] pub keep: bool, /** Seconds of the clip, middle and turn. */ #[serde(default)] pub path: Vec<(f32, Vec3, Quat)>,
+    /// Hands the keys put on it: from one second to another, and which hand.
+    #[serde(default)] pub held: Vec<(f32, f32, char)> }
 
 impl Block {
+    /// Where it is at a second of the clip. It is taken up and put down softly.
+    pub fn at(&self, t: f32) -> Block {
+        let mut b = self.clone();
+        let mut from = (0.0, self.middle, self.turn);
+        for to in &self.path {
+            if t <= to.0 {
+                let u = ((t - from.0) / (to.0 - from.0).max(1e-3)).clamp(0.0, 1.0);
+                let u = u * u * (3.0 - 2.0 * u);
+                (b.middle, b.turn) = (from.1.lerp(to.1, u), from.2.slerp(to.2, u));
+                return b;
+            }
+            from = *to;
+        }
+        (b.middle, b.turn) = (from.1, from.2);
+        b
+    }
+    pub fn local_at(&self, t: f32) -> Trs { let b = self.at(t); Trs { t: b.middle, r: b.turn, s: Vec3::ONE } }
+    /// As it stands in a pose.
+    pub fn now(&self, w: &World) -> std::borrow::Cow<'_, Block> {
+        if self.path.is_empty() { return std::borrow::Cow::Borrowed(self); }
+        std::borrow::Cow::Owned(Block { middle: w.at(self.node), turn: w.rot(self.node), ..self.clone() })
+    }
     fn local(&self, x: Vec3) -> Vec3 { self.turn.inverse() * (x - self.middle) }
     pub fn top(&self) -> f32 { self.middle.y + self.half.y }
     /// Is this place over it or under it, or so far beside it?
@@ -37,6 +70,10 @@ impl Block {
         let axis = if if axis.y.abs() > 0.7 { axis.y < 0.0 } else if left.abs() > 0.3 { left < 0.0 } else { axis.dot(r.forward) < 0.0 } { -axis } else { axis };
         (self.middle - axis * l, axis, l * 2.0)
     }
+    /// How far a point is outside of it.
+    pub fn gap(&self, x: Vec3) -> f32 { (self.local(x).abs() - self.half).max(Vec3::ZERO).length() }
+    /// Is it taken off its place at some moment, and not only pushed or turned there?
+    pub fn lifted(&self) -> bool { self.path.iter().any(|p| (p.1.y - self.middle.y).abs() > self.half.min_element() * 0.2) }
     /// How deep a point is inside, by the nearest side.
     pub fn deep(&self, x: Vec3) -> f32 { (self.half - self.local(x).abs()).min_element().max(0.0) }
     /// Where a line along its longest side, `along` of the way, meets the side that looks `out`; `across` goes from the middle of that side to its edge.
@@ -62,6 +99,15 @@ impl Block {
         }
         best.map(|b| (b.1, b.2))
     }
+    /// How deep a point is inside and the way out by the side that looks along `out`: a hand that holds a side of it does not come out over the top.
+    pub fn by(&self, x: Vec3, out: Vec3) -> Option<(f32, Vec3)> {
+        let (p, o) = (self.local(x), self.turn.inverse() * out);
+        if (p.abs() - self.half).max_element() >= 0.0 { return None; }
+        let i = (0..3).max_by(|a, b| o[*a].abs().total_cmp(&o[*b].abs())).unwrap_or(0);
+        let mut n = Vec3::ZERO;
+        n[i] = o[i].signum();
+        Some((self.half[i] - n[i] * p[i], self.turn * n))
+    }
     fn mesh(&self) -> Mesh {
         let h = self.half;
         let (mut pos, mut tris) = (Vec::new(), Vec::new());
@@ -80,13 +126,15 @@ impl Block {
 pub struct Ground { pub floor: f32, step: f32, tops: Vec<Block> }
 
 impl Ground {
-    pub fn of(m: &Model, r: &Rig) -> Ground { Ground { floor: r.floor, step: r.hip_height * 0.3, tops: m.room.clone() } }
+    pub fn of(m: &Model, r: &Rig) -> Ground { Ground { floor: r.floor, step: r.hip_height * 0.3, tops: m.room.iter().filter(|b| b.path.is_empty()).cloned().collect() } }
     /// Height of what is under a point. What is more than a high step above it is a wall or a table, not a ground.
     pub fn at(&self, x: Vec3) -> f32 { self.tops.iter().filter(|b| b.top() <= x.y + self.step && b.covers(x, 0.0)).map(Block::top).fold(self.floor, f32::max) }
 }
 
 /// Puts boxes into the model as nodes of their own, after everything else, so that they can be left out of a file again.
-pub fn furnish(m: &mut Model, blocks: Vec<Block>) {
+pub fn furnish(m: &mut Model, mut blocks: Vec<Block>) {
+    // What stays in the file comes first.
+    blocks.sort_by_key(|b| !b.keep);
     for mut b in blocks {
         b.node = m.nodes.len();
         let rest = Trs { t: b.middle, r: b.turn, s: Vec3::ONE };
@@ -94,13 +142,20 @@ pub fn furnish(m: &mut Model, blocks: Vec<Block>) {
         m.order.push(b.node);
         m.is_bone.push(false);
         m.meshes.push(b.mesh());
-        for c in &mut m.clips { for p in &mut c.frames { p.local.push(rest); p.shapes.push(Vec::new()); } }
+        for c in &mut m.clips { for (f, p) in c.frames.iter_mut().enumerate() { p.local.push(b.local_at(f as f32 / c.fps)); p.shapes.push(Vec::new()); } }
         m.room.push(b);
     }
 }
 
+/// What a clip remembers of the room it was made in. A thing that was kept is in the file already, with its own way through the clip.
+pub fn recall(m: &mut Model, blocks: Vec<Block>) {
+    let (here, gone): (Vec<_>, Vec<_>) = blocks.into_iter().map(|b| { let i = m.nodes.iter().position(|n| b.keep && n.parent.is_none() && n.name == b.name); (b, i) }).partition(|x| x.1.is_some());
+    furnish(m, gone.into_iter().map(|x| x.0).collect());
+    for (mut b, i) in here { if let Some(i) = i { b.node = i; m.room.push(b); } }
+}
+
 /// From the numbers of the keys to the space of this model. `start` is where the pelvis is in the first key.
-pub fn place(m: &Model, r: &Rig, all: &[Wish], start: [f32; 2]) -> Result<Vec<Block>, String> {
+pub fn place(m: &Model, r: &Rig, all: &[Wish], start: [f32; 2], zero: f32) -> Result<Vec<Block>, String> {
     let rest = World::of(m, &m.rest());
     let hips = rest.at(r.roles["hips"]);
     let turn = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
@@ -111,8 +166,16 @@ pub fn place(m: &Model, r: &Rig, all: &[Wish], start: [f32; 2]) -> Result<Vec<Bl
         if m.nodes.iter().any(|n| n.name == w.name) || out.iter().any(|b| b.name == w.name) { return Err(format!("room: there is a '{}' already, call it something else", w.name)); }
         if w.size.iter().any(|s| !(0.005..=100.0).contains(s)) { return Err(format!("room: the size of '{}' has to be [wide, high, deep] in metres", w.name)); }
         let half = Vec3::from(w.size) * 0.5 * k;
-        let at = turn * (Vec3::new(w.at[0] - start[0], 0.0, w.at[1] - start[1]) * k);
-        out.push(Block { name: w.name.clone(), half, middle: Vec3::new(hips.x + at.x, r.floor + w.up * k + half.y, hips.z + at.z), turn: turn * Quat::from_rotation_y(w.yaw.to_radians()), node: 0 });
+        let put = |at: [f32; 2], up: f32, yaw: f32| { let at = turn * (Vec3::new(at[0] - start[0], 0.0, at[1] - start[1]) * k); (Vec3::new(hips.x + at.x, r.floor + up * k + half.y, hips.z + at.z), turn * Quat::from_rotation_y(yaw.to_radians())) };
+        let (mut at, mut up, mut yaw, mut path) = (w.at, w.up, w.yaw, Vec::new());
+        for s in &w.path {
+            if path.last().is_some_and(|p: &(f32, Vec3, Quat)| s.t - zero <= p.0) || s.t < zero { return Err(format!("room: the times in the path of '{}' must grow", w.name)); }
+            (at, up, yaw) = (s.at.unwrap_or(at), s.up.unwrap_or(up), s.yaw.unwrap_or(yaw));
+            let (m, q) = put(at, up, yaw);
+            path.push((s.t - zero, m, q));
+        }
+        let (middle, turned) = put(w.at, w.up, w.yaw);
+        out.push(Block { name: w.name.clone(), half, middle, turn: turned, node: 0, keep: w.keep, path, held: Vec::new() });
     }
     Ok(out)
 }
@@ -120,7 +183,7 @@ pub fn place(m: &Model, r: &Rig, all: &[Wish], start: [f32; 2]) -> Result<Vec<Bl
 /// Keys told by somebody who does not measure: a foot told a few centimetres off a top stands on it, and a pelvis a little over a seat
 /// sits on it, however thick this body is there.
 pub fn settle(all: &[Wish], keys: &mut [crate::solve::Key], seat: f32) {
-    let top = |x: f32, z: f32, low: f32, high: f32, more: f32| all.iter().filter(|w| {
+    let top = |x: f32, z: f32, low: f32, high: f32, more: f32| all.iter().filter(|w| w.path.is_empty() && {
         let p = Quat::from_rotation_y(-w.yaw.to_radians()) * Vec3::new(x - w.at[0], 0.0, z - w.at[1]);
         p.x.abs() <= w.size[0] * 0.5 + more && p.z.abs() <= w.size[2] * 0.5 + more
     }).map(|w| w.up + w.size[1]).filter(|t| (low..=high).contains(t)).fold(f32::MIN, f32::max);
@@ -149,13 +212,13 @@ pub fn seat(m: &Model, r: &Rig) -> f32 {
 /// The thing the body sits on at this moment.
 pub fn seated<'a>(m: &'a Model, r: &Rig, w: &World) -> Option<&'a Block> {
     let hips = w.at(r.roles["hips"]);
-    m.room.iter().find(|b| b.covers(hips, r.hip_height * 0.06) && (0.0..r.hip_height * 0.2).contains(&(hips.y - b.top())))
+    m.room.iter().filter(|b| b.path.is_empty()).find(|b| b.covers(hips, r.hip_height * 0.06) && (0.0..r.hip_height * 0.2).contains(&(hips.y - b.top())))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn block() -> Block { Block { name: "Box".into(), half: Vec3::new(0.5, 0.2, 0.3), middle: Vec3::new(0.0, 0.2, 1.0), turn: Quat::from_rotation_y(0.4), node: 0 } }
+    fn block() -> Block { Block { name: "Box".into(), half: Vec3::new(0.5, 0.2, 0.3), middle: Vec3::new(0.0, 0.2, 1.0), turn: Quat::from_rotation_y(0.4), node: 0, keep: false, path: Vec::new(), held: Vec::new() } }
 
     #[test]
     fn a_top_is_ground_and_a_table_is_not() {

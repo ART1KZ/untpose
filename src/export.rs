@@ -16,7 +16,7 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
         }
     }
     // What stands in the room is no part of the character: only the clip remembers it.
-    let all = m.nodes.len() - m.room.len();
+    let all = m.nodes.len() - m.room.iter().filter(|b| !b.keep).count();
     for i in known..all { add_node(&mut doc, &mut bin, m, i); }
     let rest = m.as_in_file(&m.rest());
     let mut anims = Vec::new();

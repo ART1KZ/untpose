@@ -32,7 +32,7 @@ fn field(name: &str) -> Value {
         "soft" => json!({"type": "number", "description": "how much chest and belly swing after the body, 0..1; 1 by default"}),
         "loop" => json!({"type": ["boolean", "number"], "description": "the clip ends as it begins: seconds of one round, or true when the last key only tells the time"}),
         "off" => json!({"type": "array", "items": {"enum": ["breath", "blink", "hair", "cloth", "soft", "wrists"]}, "description": "what is left alone although it comes by itself"}),
-        "room" => json!({"type": "array", "items": {"type": "object"}, "description": "boxes around the body: [{name, size: [wide, high, deep], at: [x, z], up, yaw}]; feet stand on them, a pelvis over one sits on it, hands touch it by its name"}),
+        "room" => json!({"type": "array", "items": {"type": "object"}, "description": "boxes around the body: [{name, size: [wide, high, deep], at: [x, z], up, yaw, path: [{t, at, up, yaw}], keep}]; feet stand on them, a pelvis over one sits on it, hands touch it by its name"}),
         "about" => json!({"type": "string", "description": "a note for people"}),
         "recording" => json!({"type": "object", "description": "a recorded person moves the body: file (BVH, GLB or VRM in the folder), clip, from, to, mirror, head"}),
         _ => json!({"type": ["string", "object"], "description": "anime, heavy, gentle or your own numbers, see the guide"}),

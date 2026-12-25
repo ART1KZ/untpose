@@ -221,7 +221,7 @@ impl Body1 {
             let side = if (Quat::from_axis_angle(hinge, -1.0) * end).dot(w.rot(up) * *h) < 0.0 { 1.0 } else { -1.0 };
             let most = (18..=33).map(|k| k as f32 * 5.0).find(|a| shut(*a * side) > 0.024 * unit).unwrap_or(165.0) - 3.0;
             let dir = end.normalize_or(Vec3::Y);
-            ranges.push(Range { name: String::new(), bone: low, base: up, axis: w.rot(low).inverse() * dir, from: w.rot(up).inverse() * along, most: most.to_radians() });
+            ranges.push(Range { name: String::new(), bone: low, base: up, axis: w.rot(low).inverse() * dir, from: w.rot(up).inverse() * along, most: most.to_radians(), firm: joint::HARD });
         }
         let across = Vec3::Y.cross(r.forward).normalize_or(Vec3::X);
         let pairs = r.legs.iter().flat_map(|x| r.legs.iter().map(move |y| (x.bones[0], y.bones[0]))).filter(|(x, y)| (w.at(*x) - w.at(*y)).normalize_or_zero().dot(across).abs() > 0.8)
@@ -553,7 +553,53 @@ pub fn solve_round(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Field
 }
 
 /// Bends the motion as little and as smoothly as it takes to fulfil the plan. Returns what could not be fulfilled.
+/// What is lifted off its place goes with the hands that hold it: its own way says only where it is meant to go. Two hands also turn it.
+/// `home` is that way, frame by frame.
+struct Carried { node: usize, home: Vec<(Vec3, Quat)>, /** Between these it is off the ground. */ from: usize, to: usize }
+
+impl Carried {
+    fn all(m: &Model, plan: &Plan, c: &Clip) -> Vec<Carried> {
+        if plan.apart { return Vec::new(); }
+        m.room.iter().filter(|b| b.lifted() && plan.lays.iter().any(|l| l.2.thing == Some(b.node))).map(|b| {
+            let home: Vec<(Vec3, Quat)> = c.frames.iter().map(|p| { let x = p.local[b.node]; (x.t, x.r) }).collect();
+            let same = |a: &(Vec3, Quat), z: &(Vec3, Quat)| a.0.distance(z.0) < 1e-4 && a.1.angle_between(z.1) < 1e-3;
+            let last = home.len() - 1;
+            let from = home.iter().position(|x| !same(x, &home[0])).map_or(last, |f| f.saturating_sub(1));
+            // It is put down where its way ends, if the hands leave it there.
+            let ends = home.iter().rposition(|x| !same(x, &home[last])).map_or(0, |f| f + 1);
+            let left = plan.lays.iter().filter(|l| l.2.thing == Some(b.node)).map(|l| l.1).max().unwrap_or(last);
+            Carried { node: b.node, home, from, to: if left < last { ends } else { usize::MAX } }
+        }).collect()
+    }
+
+    /// `all` of the way to the hands, or a part of it: then the hands and what they hold meet each other half way, and it stays near where it is
+    /// meant to be instead of being drawn into the belly.
+    fn go(&self, m: &Model, c: &mut Clip, plan: &Plan, unit: f32, all: f32) {
+        let n = self.home.len();
+        let soft = 0.2 * c.fps;
+        let ease = |x: f32| { let u = x.clamp(0.0, 1.0); u * u * (3.0 - 2.0 * u) };
+        let mut off: Vec<(Vec3, Vec3)> = (0..n).map(|f| {
+            let u = all * ease((f as f32 - self.from as f32) / soft) * if self.to == usize::MAX { 1.0 } else { ease((self.to as f32 - f as f32) / soft) };
+            if u <= 0.0 { return Default::default(); }
+            let w = World::of(m, &c.frames[f]);
+            let (t, q) = self.home[f];
+            let hands: Vec<(Vec3, Vec3)> = plan.lays.iter().filter(|l| l.2.thing == Some(self.node) && f >= l.0 && f <= l.1).map(|l| (t + q * l.2.spot, w.m[l.2.hand].transform_point3(l.2.at))).collect();
+            if hands.is_empty() { return Default::default(); }
+            let many = hands.len() as f32;
+            let (is, to) = (hands.iter().map(|x| x.0).sum::<Vec3>() / many, hands.iter().map(|x| x.1).sum::<Vec3>() / many);
+            let turn = if hands.len() < 2 { Vec3::ZERO } else { Quat::from_rotation_arc((hands[1].0 - hands[0].0).normalize_or(Vec3::X), (hands[1].1 - hands[0].1).normalize_or(Vec3::X)).to_scaled_axis() };
+            // Turned about the plumb line it goes along, but nobody carries a box aslant.
+            let turn = Vec3::new(turn.x * 0.3, turn.y, turn.z * 0.3).clamp_length_max(0.35);
+            let move_ = to - is + (is - t) - Quat::from_scaled_axis(turn) * (is - t);
+            (move_.clamp_length_max(0.35 * unit) * u, turn * u)
+        }).collect();
+        for _ in 0..2 { let was = off.clone(); for f in 1..n.saturating_sub(1) { off[f] = ((was[f - 1].0 + was[f].0 * 2.0 + was[f + 1].0) * 0.25, (was[f - 1].1 + was[f].1 * 2.0 + was[f + 1].1) * 0.25); } }
+        for (f, (p, (by, turn))) in c.frames.iter_mut().zip(off).enumerate() { let (t, q) = self.home[f]; let x = &mut p.local[self.node]; (x.t, x.r) = (t + by, (Quat::from_scaled_axis(turn) * q).normalize()); }
+    }
+}
+
 pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, plan: &Plan) -> Vec<String> {
+    let carried = Carried::all(m, plan, c);
     let b = Body1::of(m, r, body, fields, &plan.lays);
     let (n, size, unit) = (c.frames.len(), b.size(), b.unit);
     if n < 2 && !plan.apart { return Vec::new(); }
@@ -692,9 +738,12 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     let off = w.m[p.bone].transform_point3(p.at) - p.to;
                     if off.length() >= p.slack { pin(&mut sum, p.bone, p.at, p.to + off.clamp_length_max(p.slack), p.weight); }
                 }
+                // Who reaches for something does not mind how he was told to stand.
+                let reach = plan.lays.iter().filter(|l| f >= l.0 && f <= l.1).map(|l| l.2.help(w, unit)).fold(0.0, f32::max);
                 for p in plan.axes.iter().filter(|p| p.frame == f) {
+                    let weight = if ribs.is_some_and(|c| c.0 == p.bone) { p.weight * (1.0 - 0.8 * reach) } else { p.weight };
                     let v = w.rot(p.bone) * p.at;
-                    for a in AXES { let mut row = st.row(); st.turn(&mut row, p.bone, v, a, 99); sum.add(&row, (p.to - v).dot(a), p.weight, 0.0); }
+                    for a in AXES { let mut row = st.row(); st.turn(&mut row, p.bone, v, a, 99); sum.add(&row, (p.to - v).dot(a), weight, 0.0); }
                 }
                 for (_, node, to) in plan.blades.iter().filter(|x| x.0 == f) {
                     let v = w.m[*node].transform_vector3(Vec3::Y).normalize_or(*to);
@@ -712,6 +761,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     let to = &now(from).lerp(now(to), *u);
                     let v = w.rot(h) * axis;
                     let to = (*to - w.at(h) - Vec3::Y * 0.08 * unit).normalize_or(v);
+                    let to = ribs.map_or(to, |(c, _)| crate::solve::head_way(w.rot(c) * (rest.rot(c).inverse() * r.forward), to));
                     // Only the neck and the head follow the eyes, and not beyond what a neck can do: a chest that goes along wrings the waist.
                     for a in AXES { let mut row = st.row(); st.turn(&mut row, h, v, a, above); sum.add(&row, (to - v).clamp_length_max(0.6).dot(a), *weight, 0.0); }
                     // And the horizon stays level, as far as the body stands: a direction alone lets the head fall to a shoulder.
@@ -753,8 +803,11 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 }
                 // Nor into what stands in the room. Flesh gives way a little where it lies on something.
                 for block in &m.room {
-                    let mut push = |skin: &mut dyn Iterator<Item = (usize, Vec3)>, root: Vec3, soft: f32| {
-                        let mut deep: Vec<(f32, Vec3, usize, Vec3)> = skin.filter_map(|(bone, at)| { let x = w.m[bone].transform_point3(at); let (d, n) = block.inside(x, root)?; (d > soft).then_some((d - soft, n, bone, x)) }).collect();
+                    // What is carried makes way for the body more than the body for it.
+                    let hard = if block.path.is_empty() { 18.0 } else { 7.0 };
+                    let block = &block.now(w);
+                    let mut push = |skin: &mut dyn Iterator<Item = (usize, Vec3)>, root: Vec3, soft: f32, held: Option<Vec3>| {
+                        let mut deep: Vec<(f32, Vec3, usize, Vec3)> = skin.filter_map(|(bone, at)| { let x = w.m[bone].transform_point3(at); let (d, n) = match held { Some(out) => block.by(x, out), None => block.inside(x, root) }?; (d > soft).then_some((d - soft, n, bone, x)) }).collect();
                         deep.sort_by(|a, b| b.0.total_cmp(&a.0));
                         // A few of them, not all at one spot.
                         let mut taken: Vec<Vec3> = Vec::new();
@@ -764,12 +817,17 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                             taken.push(x);
                             let mut row = st.row();
                             st.point(&mut row, bone, x, n);
-                            sum.add(&row, d, 18.0 / unit, 0.0);
+                            sum.add(&row, d, hard / unit, 0.0);
                         }
                     };
-                    for l in &b.limbs { push(&mut l.skin.iter().map(|s| (s.bone, s.at)), w.at(l.root), 0.004 * unit); }
+                    for l in &b.limbs {
+                        // An arm whose hand holds a side of it is on that side, and has come there from outside.
+                        let way_in = (0.3 * c.fps) as usize;
+                        let held = plan.lays.iter().filter(|x| x.2.thing == Some(block.node) && x.2.arm[0] == l.root && f + way_in >= x.0 && f <= x.1 + way_in).map(|x| w.rot(x.2.bone) * x.2.out).next().filter(|o| o.y.abs() < 0.7);
+                        push(&mut l.skin.iter().map(|s| (s.bone, s.at)), w.at(l.root), 0.004 * unit, held);
+                    }
                     let middle = b.chain[b.hips].first().map_or(w.at(b.hips), |_| w.at(ribs.map_or(b.hips, |x| x.0)));
-                    push(&mut b.trunk.iter().copied(), middle, 0.012 * unit);
+                    push(&mut b.trunk.iter().copied(), middle, 0.012 * unit, None);
                 }
                 // Elbows and knees bend one way only.
                 for ([a, j, z], hinge) in &b.bends {
@@ -801,7 +859,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                         let mut row = st.row();
                         st.turn(&mut row, x.bone, v, a, 99);
                         st.turn(&mut row, x.base, v, -a, 99);
-                        sum.add(&row, (to - v).dot(a), 6.0, 0.0);
+                        sum.add(&row, (to - v).dot(a), x.firm, 0.0);
                     }
                 }
                 for (_, _, l) in plan.lays.iter().filter(|l| f >= l.0 && f <= l.1) {
@@ -811,12 +869,14 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     let both = b.shoulder[l.hand].unwrap_or(b.hips);
                     let (palm, out) = (w.rot(l.hand) * l.palm, w.rot(l.bone) * -l.out);
                     let (along, fingers) = (w.rot(l.hand) * l.along, w.rot(l.bone) * l.fingers);
+                    let help = l.help(w, unit);
                     for a in AXES {
                         let mut row = st.row();
                         st.point(&mut row, l.hand, x, a);
                         // Only the arm that touches moves: nobody turns the head to suit a palm or folds the back to help it down. What
                         // the trunk does is taken away where the hand is now; taken away where it goes, a far hand would rock the back.
-                        st.point(&mut row, both, x, -a);
+                        // Only for something out of reach in the room the whole body goes along.
+                        st.point(&mut row, both, x, a * (help - 1.0));
                         sum.add(&row, (y - x).dot(a), 32.0 / unit, 0.0);
                         for (v, to, weight) in [(palm, out, 3.0), (along, fingers, 0.6)] { let mut row = st.row(); st.turn(&mut row, l.hand, v, a, 3); sum.add(&row, (to - v).dot(a), weight, 0.0); }
                     }
@@ -898,9 +958,11 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 p.local[joint.node].r = (Quat::from_scaled_axis(u) * p.local[joint.node].r).normalize();
             }
         }
+        for x in &carried { x.go(m, c, plan, unit, 0.5); }
         if let Some((bone, f)) = plan.why.filter(|x| x.1 < n) { notes_why.push(why(m, r, &b, fields, plan, &World::of(m, &c.frames[f]), &sides, (bone, f), round, &x[f * size..(f + 1) * size])); }
         if big < 0.004 && round > 6 { break; }
     }
+    for x in &carried { x.go(m, c, plan, unit, 1.0); }
     // Rounds that change nothing are left out, but the last one is always told.
     let place = |x: &str| x.split_once(": ").and_then(|x| x.1.split(',').next()).unwrap_or_default().to_owned();
     let last = notes_why.len().saturating_sub(1);
@@ -919,8 +981,9 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     for (from, _, l) in &plan.lays {
         if told.contains(&l.hand) { continue; }
         let w = World::of(m, &c.frames[*from]);
-        let far = l.goal(&w).distance(w.m[l.bone].transform_point3(l.spot)) / r.metre * 100.0;
-        if far > 4.0 && l.hangs.is_none() { told.push(l.hand); notes.push(format!("the arm is {far:.0} cm too short for the place it should touch {}: lean that way", if plan.apart { format!("in pose {from}") } else { format!("at {:.2} s", *from as f32 / c.fps) })); }
+        let far = if l.far { w.m[l.hand].transform_point3(l.at) } else { l.goal(&w) }.distance(w.m[l.bone].transform_point3(l.spot)) / r.metre * 100.0;
+        // In a motion the check tells how far it stays away, moment by moment.
+        if far > 4.0 && l.hangs.is_none() && (plan.apart || !l.far) { told.push(l.hand); notes.push(format!("the arm is {far:.0} cm too short for the place it should touch {}: lean that way", if plan.apart { format!("in pose {from}") } else { format!("at {:.2} s", *from as f32 / c.fps) })); }
     }
     for p in &plan.points {
         let when = if plan.apart { format!("in pose {}", p.frame) } else { format!("at {:.2} s", p.frame as f32 / c.fps) };
@@ -931,6 +994,18 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     }
     notes
 }
+/// What the eyes are on at every moment, if the keys say so.
+pub fn sight(m: &Model, c: &Clip, plan: &Plan) -> Vec<Option<Vec3>> {
+    let mut out = vec![None; c.frames.len()];
+    for (f, [from, to], u, _) in &plan.looks {
+        let Some(p) = c.frames.get(*f) else { continue };
+        let w = World::of(m, p);
+        let now = |s: &Seen| s.0.map_or(s.1, |b| w.m[b].transform_point3(s.1));
+        out[*f] = Some(now(from).lerp(now(to), *u));
+    }
+    out
+}
+
 /// An arm between its shoulder and its wrist: the elbow can be anywhere on a circle around that line.
 struct Around { shoulder: Vec3, mid: Vec3, axis: Vec3, top: Vec3, side: Vec3, round: f32, out: Vec3, up: Vec3, front: Vec3, long: f32,
     /// The straighter the arm, the less the place of its elbow means.

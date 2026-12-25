@@ -11,7 +11,7 @@ pub struct Command { pub name: &'static str, pub files: &'static [&'static str],
 
 const ANY: f32 = f32::MAX;
 const CLIP: &[Opt] = &[
-    opt("clip", Text("name"), "which clip, by name or number; without it the one made last, or the one that moves most"),
+    opt("clip", Text("name"), "which clip, by its name or its number, the first is 0; without it the one made last, or the one that moves most"),
     opt("from", Number(0.0, ANY), "start at this second"),
     opt("to", Number(0.0, ANY), "stop at this second"),
 ];
@@ -45,6 +45,7 @@ pub const COMMANDS: &[Command] = &[
         SEED,
         opt("takes", Number(1.0, 12.0), "variants to choose from; 3 by default"),
         opt("take", Number(1.0, 12.0), "this one of them, not the cleanest: to compare styles or faces on the same motion"),
+        opt("draft", Flag, "one take thought up quickly, to see whether the keys are right; a few seconds"),
         opt("natural", Flag, "give every stretch the time a body needs for it"),
         OFF,
         SNAP,

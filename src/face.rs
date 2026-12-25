@@ -211,8 +211,18 @@ fn sounds(text: &str) -> Vec<(Sound, f32)> {
 #[derive(Default)]
 struct Feeling { parts: Vec<(usize, f32, f32)>, vowels: Vec<(usize, f32)>, lids: f32 }
 
+/// What a face can do, in words.
+pub fn shows(m: &Model) -> String {
+    let s = Shapes::of(m);
+    if s.none() { return "has no shapes to move: no moods, no lips, no blinking".into(); }
+    let own: Vec<&str> = MOODS.iter().enumerate().filter(|(k, _)| !s.moods[*k].is_empty()).map(|x| x.1.0).collect();
+    let made: Vec<&str> = MOODS.iter().enumerate().filter(|(k, q)| s.moods[*k].is_empty() && s.feel(q.0).is_some_and(|f| f.lids > 0.0 || !f.vowels.is_empty() || f.parts.iter().any(|p| !s.moods[p.0].is_empty()))).map(|x| x.1.0).collect();
+    format!("shows {}{}; {}; {}", if own.is_empty() { "nothing of its own".to_owned() } else { own.join(" ") }, if made.is_empty() { String::new() } else { format!(" (and, put together from these: {})", made.join(" ")) }, if s.vowels.iter().all(Vec::is_empty) { "cannot speak" } else { "speaks" }, if s.blink.is_empty() && s.left.is_empty() { "cannot blink" } else { "blinks" })
+}
+
 /// `lips` is what the breath does with them, see `life::lips`. Returns a note about what this model cannot show.
-pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face, lips: &[[f32; 2]]) -> Result<Vec<String>, String> {
+/// `seen` is what the eyes are on at every moment, if the keys say so.
+pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face, lips: &[[f32; 2]], seen: &[Option<Vec3>]) -> Result<Vec<String>, String> {
     let shapes = Shapes::of(m);
     let mut notes = Vec::new();
     let mut moods = Vec::new();
@@ -340,6 +350,12 @@ pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face, lips: &[[f32; 2]]) -> Res
             let turn = w.rot(h) * rest.rot(h).inverse();
             let wide = 1.0 - 0.5 * f.anime; // Large drawn irises reach the corner sooner.
             let left = Vec3::Y.cross(r.forward);
+            // The head does most of the way to what the keys look at, the eyes do the rest.
+            if let Some(x) = seen.get(i).copied().flatten() {
+                let from = eyes.iter().map(|e| w.at(*e)).sum::<Vec3>() / eyes.len() as f32;
+                let v = turn.inverse() * (x - from);
+                if v.dot(r.forward) > 0.0 { look[0] += v.dot(left).atan2(v.dot(r.forward)).to_degrees() / wide; look[1] += (v.y / v.length().max(1e-6)).clamp(-1.0, 1.0).asin().to_degrees() / wide; }
+            }
             let q = turn * Quat::from_axis_angle(Vec3::Y, (look[0] * wide).clamp(-30.0, 30.0).to_radians()) * Quat::from_axis_angle(left, -(look[1] * wide).clamp(-18.0, 18.0).to_radians());
             for &e in &eyes { crate::limb::set_rot(m, p, &w, e, q * rest.rot(e)); }
         }
