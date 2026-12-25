@@ -37,14 +37,16 @@ pub fn outside(m: &Model, r: &Rig, c: &Clip) -> Vec<Vec2> {
     }).collect()
 }
 
-/// Moves the pelvis against a lean the feet could not hold. The feet are put back by `feet::plant` afterwards.
-pub fn hold(m: &Model, r: &Rig, c: &mut Clip) {
+/// Moves the pelvis against a lean the feet could not hold. When it returns true the feet have to be planted again.
+pub fn hold(m: &Model, r: &Rig, c: &mut Clip) -> bool {
     let hips = r.roles["hips"];
     let before = c.frames.clone();
     let start = lasting(&outside(m, r, c), c.fps).1;
     // Strikes cross the line for a moment and recover; only a body that stays outside is helped.
-    if start < r.hip_height * LIMIT { return; }
-    for _ in 0..4 {
+    // A body far outside its feet is meant to fall or was asked for something impossible: that is reported, not bent.
+    if !(LIMIT..LIMIT * 2.2).contains(&(start / r.hip_height)) { return false; }
+    let mut given = vec![Vec3::ZERO; c.frames.len()];
+    for _ in 0..8 {
         let off = outside(m, r, c);
         let n = off.len();
         let wide = ((c.fps * 0.3) as usize).max(2);
@@ -54,13 +56,18 @@ pub fn hold(m: &Model, r: &Rig, c: &mut Clip) {
             Vec3::new(small.x, 0.0, small.y)
         }).collect();
         let slow = crate::arms::ease(&calm, &|v: Vec3| v.length(), Vec3::ZERO, wide);
-        for (p, d) in c.frames.iter_mut().zip(&slow) {
+        for ((p, d), sum) in c.frames.iter_mut().zip(&slow).zip(&mut given) {
+            let next = (*sum + *d * 0.7).clamp_length_max(r.hip_height * 0.12);
+            let d = next - *sum;
+            *sum = next;
             let w = World::of(m, p);
             let parent = m.nodes[hips].parent.map_or(glam::Mat4::IDENTITY, |i| w.m[i]);
-            p.local[hips].t = parent.inverse().transform_point3(w.at(hips) + *d * 0.7);
+            p.local[hips].t = parent.inverse().transform_point3(w.at(hips) + d);
         }
     }
-    if lasting(&outside(m, r, c), c.fps).1 >= start { c.frames = before; }
+    let better = lasting(&outside(m, r, c), c.fps).1 < start * 0.9;
+    if !better { c.frames = before; }
+    better
 }
 
 /// Recorded fighters lean up to 0.14 of their hip height outside the feet in the middle of a strike.

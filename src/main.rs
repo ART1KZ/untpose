@@ -206,8 +206,8 @@ fn run() -> Res<()> {
                 let mut told = fill::told(&keys, clip.frames.len());
                 let marks: Vec<usize> = keys.iter().map(|k| (((k.t - keys[0].t) * fill::FPS).round() as usize).min(clip.frames.len() - 1)).collect();
                 feet::steps(&m, &r, &clip, &marks, &mut told);
-                balance::hold(&m, &r, &mut clip);
                 feet::plant(&m, &r, &mut clip, &mo.contacts, &told, &marks, false);
+                if balance::hold(&m, &r, &mut clip) { feet::plant(&m, &r, &mut clip, &mo.contacts, &told, &marks, false); }
                 let caps = cloth::body(&m, &r);
                 arms::clear(&m, &r, &mut clip, &caps, &[]);
                 if let (Some(p), Some(node)) = (&thing, held) {
