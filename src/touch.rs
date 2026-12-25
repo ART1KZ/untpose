@@ -191,6 +191,19 @@ impl Body {
             } }
             out
         }).collect();
+        // What nobody can see is not a flaw: strands that meet the skin deep under other strands, for example.
+        let open: Vec<Vec<Hit>> = per.into_par_iter().map(|l| {
+            if l.is_empty() { return l; }
+            let s = self.shape(m, &c.frames[l[0].frame]);
+            let all: Vec<[Vec3; 3]> = self.parts.iter().flat_map(|p| p.tris.iter().map(|(k, t)| t.map(|i| s[*k as usize][i as usize]))).collect();
+            l.into_iter().filter(|h| {
+                let Some(solid) = (self.parts[h.b].kind == Kind::Solid).then(|| Solid::of(&self.parts[h.b], &s)) else { return true };
+                let (_, skin) = solid.nearest(h.at);
+                let out = (skin - h.at).normalize_or(Vec3::Y);
+                seen_from_outside(skin + out * 0.004 * unit, out, &all, unit)
+            }).collect()
+        }).collect();
+        let per = open;
         let mut all: Vec<Hit> = Vec::new();
         let mut join = |h: Hit| match all.iter_mut().find(|x| (x.a, x.b) == (h.a, h.b) || (x.a, x.b) == (h.b, h.a)) {
             Some(x) => { if !x.seen.contains(&h.frame) { x.seen.push(h.frame); x.frames += 1; } if h.depth > x.depth { (x.frame, x.depth, x.at, x.how, x.a, x.b, x.bone) = (h.frame, h.depth, h.at, h.how, h.a, h.b, h.bone); } }
@@ -230,6 +243,16 @@ impl Body {
         } }
         out
     }
+}
+
+/// Whether enough of the sky in front of a spot on the skin is free for a camera to see it.
+fn seen_from_outside(from: Vec3, out: Vec3, all: &[[Vec3; 3]], unit: f32) -> bool {
+    let far = 0.35 * unit;
+    let near: Vec<&[Vec3; 3]> = all.iter().filter(|t| t[0].distance_squared(from) < (far * 1.2).powi(2)).collect();
+    let (u, v) = out.any_orthonormal_pair();
+    let ways: Vec<Vec3> = (0..24).map(|i| { let h = 0.12 + 0.88 * (i as f32 + 0.5) / 24.0; let a = i as f32 * 2.399_963; let r = (1.0 - h * h).sqrt(); out * h + (u * a.cos() + v * a.sin()) * r }).collect();
+    let free = ways.iter().filter(|w| !near.iter().any(|t| pierce(from, from + **w * far, **t).is_some())).count();
+    free * 6 >= ways.len()
 }
 
 /// On which side of each other two lines pass, how far apart, and whether they really cross each other's length.

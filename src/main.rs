@@ -295,9 +295,12 @@ fn run() -> Res<()> {
             }
             let fields = field::Fields::of(&m, &r, &body);
             trace.step("fields", &m, &r, None);
-            let mut plan = whole::Plan::default();
-            plan.stand(feet::stands(&m, &r, &clip, &[], &[]), r.floor, r.height / 1.65);
-            for n in whole::solve(&m, &r, &mut clip, &body, &fields, &plan) { say!("  {n}"); }
+            let notes = if looped { whole::solve_loop(&m, &r, &mut clip, &body, &fields) } else {
+                let mut plan = whole::Plan::default();
+                plan.stand(feet::stands(&m, &r, &clip, &[], &[]), r.floor, r.height / 1.65);
+                whole::solve(&m, &r, &mut clip, &body, &fields, &plan)
+            };
+            for n in notes { say!("  {n}"); }
             trace.step("whole", &m, &r, Some(&clip));
             if !looped { rhythm::snap(&m, &r, &mut clip, num("--snap", 0.0)); }
             if looped { limb::close_loop(&mut clip); }

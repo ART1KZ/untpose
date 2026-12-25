@@ -37,14 +37,14 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
     let (f, d) = balance::lasting(&balance::outside(m, r, c), c.fps);
     if d > r.hip_height * balance::LIMIT { add("would fall over", "the body".into(), f, d * 100.0, "cm outside the feet", "lean less, move the pelvis against the lean, or let a foot step", r.get("hips").map_or(Vec3::ZERO, |h| w[f].at(h))); }
 
-    // A jump is a turn far larger than what the bone does right before and after it.
+    // A strike speeds up over several frames and may stop dead; a glitch comes out of nowhere, or is faster than any arm.
     let fast = 30.0 / c.fps;
     for (role, &b) in &r.roles {
         if role.contains(|c: char| c.is_ascii_digit()) || role.starts_with("eye") { continue; }
         let turn: Vec<f32> = w.windows(2).map(|x| x[0].rot(b).angle_between(x[1].rot(b)).to_degrees()).collect();
         for f in 0..turn.len() {
-            let near = turn[f.saturating_sub(1)].min(*turn.get(f + 1).unwrap_or(&0.0));
-            if turn[f] > 55.0 * fast && turn[f] > near * 2.5 + 10.0 { add("jumps", role.clone(), f + 1, turn[f], "deg in a frame", "the joint flips: give the elbow or knee a place in the keys around it", w[f + 1].at(b)); break; }
+            let near = if f > 0 { turn[f - 1] } else { 0.0 }.max(*turn.get(f + 1).unwrap_or(&0.0));
+            if turn[f] > 55.0 * fast && turn[f] > near * 2.5 + 10.0 || turn[f] > 100.0 * fast { add("jumps", role.clone(), f + 1, turn[f], "deg in a frame", "the joint flips: give the elbow or knee a place in the keys around it", w[f + 1].at(b)); break; }
         }
     }
 

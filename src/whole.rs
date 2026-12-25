@@ -324,6 +324,33 @@ fn choose_sides(b: &Body1, worlds: &[World], placed: &[Placed], fps: f32, old: &
 
 fn turned(p: &Pose, q: &Pose, i: usize) -> Vec3 { let d = (p.local[i].r * q.local[i].r.inverse()).normalize(); if d.w < 0.0 { -d } else { d }.to_scaled_axis() }
 
+/// A loop has no first and no last frame: it is solved with a piece of itself on both sides, so its ends meet by themselves.
+pub fn solve_loop(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields) -> Vec<String> {
+    let n = c.frames.len();
+    let extra = ((c.fps * 0.5) as usize).min(n - 1);
+    let hips = r.roles["hips"];
+    let gone = c.frames[n - 1].local[hips].t - c.frames[0].local[hips].t;
+    let moved = |p: &Pose, by: Vec3| { let mut p = p.clone(); p.local[hips].t += by; p };
+    let mut long = Clip { name: c.name.clone(), fps: c.fps, frames: Vec::new() };
+    // The last frame is the first one again, so it is left out where the copies meet.
+    long.frames.extend(c.frames[n - 1 - extra..n - 1].iter().map(|p| moved(p, -gone)));
+    long.frames.extend(c.frames.iter().cloned());
+    long.frames.extend(c.frames[1..=extra].iter().map(|p| moved(p, gone)));
+    let mut p = Plan::default();
+    p.stand(feet::stands(m, r, &long, &[], &[]), r.floor, r.height / 1.65);
+    // The same step on both ends of the loop stands on the same spot.
+    let world = |v: Vec3| { let w = World::of(m, &c.frames[0]); m.nodes[hips].parent.map_or(v, |k| w.m[k].transform_vector3(v)) };
+    let step = world(gone);
+    let spots: Vec<(usize, usize, usize, Vec3)> = p.stands.iter().map(|s| (s.foot, s.from, s.to, s.spot)).collect();
+    for s in &mut p.stands {
+        let twins: Vec<Vec3> = spots.iter().filter_map(|t| [(-1i64, -1.0f32), (0, 0.0), (1, 1.0)].iter().find(|(k, _)| { let by = *k * (n as i64 - 1); t.0 == s.foot && t.1 as i64 + by <= s.to as i64 && t.2 as i64 + by >= s.from as i64 }).map(|(_, k)| t.3 + step * *k)).collect();
+        if !twins.is_empty() { s.spot = twins.iter().sum::<Vec3>() / twins.len() as f32; }
+    }
+    let notes = solve(m, r, &mut long, body, fields, &p);
+    c.frames.clone_from_slice(&long.frames[extra..extra + n]);
+    notes
+}
+
 /// Bends the motion as little and as smoothly as it takes to fulfil the plan. Returns what could not be fulfilled.
 pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, plan: &Plan) -> Vec<String> {
     let b = Body1::of(m, r, body, fields);
