@@ -553,6 +553,20 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         if !plan.apart { sides = choose_sides(&b, &now, c.fps * FINE as f32, &sides); }
         // A hand on a thing is on the side it was told, and the forearm comes from there too: there is nothing to choose.
         let way_in = (0.3 * c.fps) as usize;
+        // A hand on the own chest or on the other arm has come past the front of the trunk. Where a bust or a jacket is in the way there the
+        // nearest free place is behind the back, and nobody crosses the arms there.
+        for (from, to, l) in plan.lays.iter().filter(|x| x.2.front) {
+            let Some((c, _)) = ribs else { continue };
+            let ahead = rest.rot(c).inverse() * r.forward;
+            for bone in [l.hand, l.arm[1]] {
+                let Some(part) = body.parts.iter().position(|p| p.bones.contains(&bone)) else { continue };
+                for trunk in [b.hips, head.map_or(b.hips, |h| h.0)] {
+                    let Some(other) = body.parts.iter().position(|p| p.bones.contains(&trunk)) else { continue };
+                    let way = sides.entry((part, other)).or_insert_with(|| vec![None; fine]);
+                    for i in from.saturating_sub(way_in) * FINE..=((to + way_in) * FINE).min(fine - 1) { way[i] = Some(now[i].w.rot(c) * ahead); }
+                }
+            }
+        }
         for (from, to, l) in &plan.lays {
             let Some(thing) = l.thing.and_then(|t| body.parts.iter().position(|p| p.bones.contains(&t))) else { continue };
             for bone in [l.hand, l.arm[1]] {
