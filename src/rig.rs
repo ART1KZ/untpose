@@ -78,7 +78,7 @@ impl Rig {
         let height = (hi - lo).max(1e-3);
         // Names are the quick way. Where they leave a person incomplete, the shape of the skeleton tells the rest.
         if !shape::MAIN.iter().all(|r| roles.contains_key(*r)) {
-            if let Some(body) = shape::human(m, &world, lo, height) {
+            if let Some(body) = shape::human(m, &world, lo, height, &roles) {
                 let same = |s: &str| roles.get(s) == body.get(s);
                 let known = [same("hand.l"), same("hand.r")];
                 // Fingers with names stay, if they are on the same hand.
@@ -112,6 +112,13 @@ impl Rig {
                 legs.push(Limb { side: if top.x > 1e-3 { '+' } else if top.x < -1e-3 { '-' } else { '0' }, bones: chain });
             }
         }
+        // Some files keep every bone by itself and let the program that made them hold the body together.
+        for (upper, lower) in [("thigh", "shin"), ("shin", "foot"), ("arm", "forearm"), ("forearm", "hand")] { for s in ["l", "r"] {
+            let (Some(&a), Some(&b)) = (roles.get(&format!("{upper}.{s}")), roles.get(&format!("{lower}.{s}"))) else { continue };
+            let mut k = m.nodes[b].parent;
+            while let Some(p) = k { if p == a { break; } k = m.nodes[p].parent; }
+            if k.is_none() { return Err(format!("the bones of this model are not joined: '{}' does not hold '{}'. Export it with a connected skeleton", m.nodes[a].name, m.nodes[b].name)); }
+        } }
         let kind = match (roles.contains_key("hand.l") || roles.contains_key("forearm.l"), legs.len()) {
             (true, 0..=2) => "biped", (_, 4) => "quadruped", (_, 2) => "biped", (_, 0) => "legless", _ => "other",
         };
