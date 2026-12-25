@@ -1,6 +1,7 @@
 //! Key poses to a full motion: asks the motion brain, then makes the result pass exactly through the keys.
 use crate::{mind::{STEPS, Will, noise}, motion::Motion, solve::{self, Key, Solved}};
 use glam::{Quat, Vec3};
+use rayon::prelude::*;
 use serde_json::{Value, json};
 use std::{io::{Read, Write}, net::TcpStream, time::Duration};
 
@@ -31,7 +32,7 @@ pub fn ground(k: &mut Key) {
 /// Feet put under the body by `ground` only help to draw the pose; nobody asked for them, so the brain does not hear of them.
 pub fn solve_keys(keys: &[Key]) -> Vec<Solved> {
     let hips = hips_of(keys);
-    keys.iter().zip(hips).map(|(k, h)| {
+    keys.par_iter().zip(hips).map(|(k, h)| {
         let mut full = k.clone();
         full.hips = full.hips.or(h);
         ground(&mut full);

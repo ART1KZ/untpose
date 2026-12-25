@@ -29,7 +29,12 @@ pub struct Body { pub parts: Vec<Part>, pub joined: Vec<Vec<bool>>,
     /// Parts that one piece of cloth holds together below their joints: both legs in a long robe that has no bones of its own.
     pub sewn: Vec<Vec<bool>>,
     /// The bone two neighbouring parts turn around.
-    joint: Vec<Vec<usize>>, inside_at_rest: Vec<Vec<Vec<bool>>> }
+    joint: Vec<Vec<usize>>, inside_at_rest: Vec<Vec<Vec<bool>>>, sewn_in: std::sync::OnceLock<Vec<Sewn>> }
+
+/// A leg, cloth around it, and the triangles of the cloth that the skin of the leg goes through as the figure is drawn.
+type Sewn = (usize, usize, HashSet<usize>);
+/// Where a leg can be seen through cloth: which triangle of the cloth, and how far the skin is out there.
+pub type Poke = (u32, [u32; 3], f32);
 
 #[derive(Clone, Debug)]
 pub struct Hit { pub a: usize, pub b: usize, pub frame: usize, pub depth: f32, pub frames: usize, seen: Vec<usize>, pub at: Vec3, pub how: &'static str, pub bone: usize }
@@ -163,7 +168,7 @@ impl Body {
         let mut joint = vec![vec![0usize; count]; count];
         // From the body outwards, so that the first bone of the outer part is the joint.
         for &i in m.order.iter().rev() { if let (Some(a), Some(Some(b))) = (owner[i], m.nodes[i].parent.map(|p| owner[p])) { if a != b { joined[a][b] = true; joined[b][a] = true; joint[a][b] = i; joint[b][a] = i; } } }
-        let mut body = Body { parts, joined, joint, sewn: vec![vec![false; count]; count], inside_at_rest: Vec::new() };
+        let mut body = Body { parts, joined, joint, sewn: vec![vec![false; count]; count], inside_at_rest: Vec::new(), sewn_in: Default::default() };
         let rest = body.shape(m, &m.rest());
         body.sew(m, &rest, &owner);
         for p in &mut body.parts { sort(&mut p.tris, &rest); }
@@ -292,9 +297,14 @@ impl Body {
             if !meet(x, y) { continue; }
             for (i, x) in cloth.small.iter().enumerate().skip(i * 8).take(8) { for (j, y) in skin.small.iter().enumerate().skip(j * 8).take(8) {
                 if !meet(x, y) { continue; }
+                // Wider than any rounding.
+                let slack = 1e-5 * (y.0.abs().max_element() + x.1 + y.1);
                 for (i, t) in cloth.tris.iter().enumerate().skip(i * 8).take(8) {
-                    if but.is_some_and(|x| x.contains(&i)) { continue; }
+                    let flat = Flat::of(t, slack);
+                    if flat.n.dot(y.0 - t[0]).abs() > y.1 * flat.long + flat.slack || but.is_some_and(|x| x.contains(&i)) { continue; }
                     for (j, o) in skin.tris.iter().enumerate().skip(j * 8).take(8) {
+                        // Most neighbours lie on one side of each other: only the rest is worth a look at every edge.
+                        if flat.apart(t, o) || Flat::of(o, slack).apart(o, t) { continue; }
                         let edges = |x: &[Vec3; 3], y: &[Vec3; 3]| [(0, 1), (1, 2), (2, 0)].iter().find_map(|(j, k)| pierce(x[*j], x[*k], *y));
                         if let Some(at) = edges(o, t).or_else(|| edges(t, o)) { out.push(Cut { at, out: (o[1] - o[0]).cross(o[2] - o[0]).normalize_or_zero(), cloth: i, skin: j }); }
                     }
@@ -304,8 +314,9 @@ impl Body {
         out
     }
 
-    /// Legs and cloth, and the triangles of the cloth that the skin of the leg goes through as the figure is drawn.
-    fn sewn_in(&self, m: &Model, r: &Rig) -> Vec<(usize, usize, HashSet<usize>)> {
+    fn sewn_in(&self, m: &Model, r: &Rig) -> &[Sewn] { self.sewn_in.get_or_init(|| self.find_sewn_in(m, r)) }
+
+    fn find_sewn_in(&self, m: &Model, r: &Rig) -> Vec<Sewn> {
         let n = self.parts.len();
         // Cloth is often sewn through the skin at the waist: what is so at rest stays so.
         let rest = self.shape(m, &m.rest());
@@ -313,12 +324,13 @@ impl Body {
         legs.iter().flat_map(|a| (0..n).filter(|b| self.parts[*b].kind == Kind::Cloth).map(|b| (*a, b))).map(|(a, b)| (a, b, Body::cuts(&self.balls(a, &rest), &self.balls(b, &rest), None).into_iter().map(|x| x.cloth).collect())).collect()
     }
 
-    /// Where a leg can be seen through cloth, frame by frame: which triangle of the cloth, and how far the skin is out there.
-    pub fn pokes(&self, m: &Model, r: &Rig, c: &Clip) -> Vec<Vec<(u32, [u32; 3], f32)>> {
+    /// Where legs can be seen through cloth, frame by frame. `known` has the answer for frames that were asked about before.
+    pub fn pokes(&self, m: &Model, r: &Rig, c: &Clip, known: &(dyn Fn(usize) -> Option<Vec<Poke>> + Sync)) -> Vec<Vec<Poke>> {
         let unit = r.height / 1.65;
         let sewn = self.sewn_in(m, r);
-        c.frames.par_iter().map(|p| {
+        c.frames.par_iter().enumerate().map(|(f, p)| {
             if sewn.is_empty() { return Vec::new(); }
+            if let Some(x) = known(f) { return x; }
             let s = self.shape(m, p);
             // Most of the time nothing meets: only then is the rest of the body needed to tell what can be seen.
             let some: std::collections::BTreeMap<usize, Balls> = sewn.iter().flat_map(|x| [x.0, x.1]).collect::<std::collections::BTreeSet<_>>().into_iter().map(|p| (p, self.balls(p, &s))).collect();
@@ -376,10 +388,12 @@ impl Body {
             let w = World::of(m, p);
             let solids: Vec<Option<Solid>> = self.parts.iter().map(|p| (p.kind == Kind::Solid && !p.tris.is_empty()).then(|| Solid::of(p, &s))).collect();
             let lines: Vec<Vec<Vec3>> = (0..n).map(|i| self.line(m, &w, i)).collect();
+            // Parts whose boxes do not meet have nothing in each other.
+            let boxes: Vec<(Vec3, Vec3)> = self.parts.iter().map(|p| p.verts.iter().map(|v| s[v.0 as usize][v.1 as usize]).fold((Vec3::MAX, Vec3::MIN), |x, v| (x.0.min(v), x.1.max(v)))).collect();
             let mut found = Vec::new();
             for a in 0..n { for b in 0..n {
                 if a == b || self.forgiven(a, b) { continue; }
-                if solids[b].is_some() {
+                if solids[b].as_ref().is_some_and(|x| x.min.cmple(boxes[a].1).all() && x.max.cmpge(boxes[a].0).all()) {
                     if let Some((d, at, i)) = self.into(a, b, &s, &solids, &w, unit) {
                         // Flesh gives way a little; hair, cloth and steel do not.
                         let flesh = self.parts[a].kind == Kind::Solid;
@@ -418,7 +432,7 @@ impl Body {
                 }
             } }
             let round: Vec<Balls> = if sewn.is_empty() { Vec::new() } else { (0..n).map(|p| self.balls(p, &s)).collect() };
-            for (a, b, but) in &sewn {
+            for (a, b, but) in sewn {
                 let cuts = Body::cuts(&round[*a], &round[*b], Some(but));
                 if let Some((long, at, bone)) = self.shows(*b, m, cuts, &round, unit) { found.push(Hit { a: *a, b: *b, frame: f, depth: long, frames: 1, seen: vec![f], at, how: "shows through", bone }); }
             }
@@ -524,6 +538,25 @@ pub fn pierce(a: Vec3, b: Vec3, [p, q, r]: [Vec3; 3]) -> Option<Vec3> {
     (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&t)).then(|| a + d * t)
 }
 
+/// The plane of a triangle: its normal, how long that is, and what counts as beside the plane.
+struct Flat { n: Vec3, long: f32, slack: f32 }
+
+impl Flat {
+    fn of(t: &[Vec3; 3], slack: f32) -> Flat {
+        let (a, b) = (t[1] - t[0], t[2] - t[0]);
+        let n = a.cross(b);
+        let long = n.length();
+        // A sliver has no plane worth the name.
+        Flat { n, long, slack: if long > 1e-3 * (a.length_squared() + b.length_squared()) { slack * long } else { f32::INFINITY } }
+    }
+
+    /// Whether all of the other triangle is on one side.
+    fn apart(&self, t: &[Vec3; 3], o: &[Vec3; 3]) -> bool {
+        let [a, b, c] = o.map(|v| self.n.dot(v - t[0]));
+        a.min(b).min(c) > self.slack || a.max(b).max(c) < -self.slack
+    }
+}
+
 /// One place where skin goes through cloth: where, the way out of the skin, and the two triangles.
 struct Cut { at: Vec3, out: Vec3, cloth: usize, skin: usize }
 
@@ -540,7 +573,10 @@ impl Balls {
 }
 
 /// A closed or nearly closed surface that can say whether a point is inside it.
-pub struct Solid { tris: Vec<[Vec3; 3]>, min: Vec3, max: Vec3, tree: Vec<Vec<Group>> }
+pub struct Solid { tris: Vec<[Vec3; 3]>, min: Vec3, max: Vec3, tree: Vec<Vec<Group>>, leaves: Vec<Leaf> }
+
+/// Eight triangles, coordinate by coordinate: x, y and z of the first corners, of the second, of the third.
+type Leaf = [[f32; LEAF]; 9];
 
 /// Middle, radius, area seen as one arrow, and the triangles.
 type Group = (Vec3, f32, Vec3, std::ops::Range<usize>);
@@ -577,7 +613,9 @@ impl Solid {
             if done { break; }
             size *= FAN;
         }
-        Solid { tris, min, max, tree }
+        // Where fewer are left, a triangle without size fills the place.
+        let leaves = tris.chunks(LEAF).map(|t| std::array::from_fn(|k| std::array::from_fn(|i| t.get(i).map_or(t[0][0], |t| t[k / 3])[k % 3]))).collect();
+        Solid { tris, min, max, tree, leaves }
     }
 
     /// The bunches one level below bunch `i` of level `l`.
@@ -651,21 +689,45 @@ impl Solid {
         while n > 0 {
             n -= 1;
             let (l, i) = (todo[n].0 as usize, todo[n].1 as usize);
-            let (c, rad, area, r) = &self.tree[l][i];
+            let (c, rad, area, _) = &self.tree[l][i];
             let d = *c - p;
             let l2 = d.length_squared();
             if l2 > rad * rad * 4.0 { sum += area.dot(d) / (l2 * l2.sqrt()); continue; }
             if l > 0 { for k in self.below(l, i) { if n < 64 { todo[n] = (l as u8 - 1, k as u32); n += 1; } } continue; }
-            for t in &self.tris[r.clone()] {
-                let [a, b, c] = t.map(|v| v - p);
-                let (x, y, z) = (a.length(), b.length(), c.length());
-                sum += 2.0 * a.dot(b.cross(c)).atan2(x * y * z + a.dot(b) * z + b.dot(c) * x + c.dot(a) * y);
-            }
+            sum += 2.0 * seen(&self.leaves[i], p);
         }
         sum.abs() > std::f32::consts::TAU // Half of a full sphere.
     }
 
     pub fn depth(&self, p: Vec3) -> f32 { self.nearest(p).0 }
+}
+
+/// Half of the sky that eight triangles cover together, seen from `p`: the same few steps for all of them, side by side.
+fn seen(t: &Leaf, p: Vec3) -> f32 {
+    let mut out = [0.0f32; LEAF];
+    for i in 0..LEAF {
+        let (ax, ay, az) = (t[0][i] - p.x, t[1][i] - p.y, t[2][i] - p.z);
+        let (bx, by, bz) = (t[3][i] - p.x, t[4][i] - p.y, t[5][i] - p.z);
+        let (cx, cy, cz) = (t[6][i] - p.x, t[7][i] - p.y, t[8][i] - p.z);
+        let (a, b, c) = ((ax * ax + ay * ay + az * az).sqrt(), (bx * bx + by * by + bz * bz).sqrt(), (cx * cx + cy * cy + cz * cz).sqrt());
+        let up = ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+        let on = a * b * c + (ax * bx + ay * by + az * bz) * c + (bx * cx + by * cy + bz * cz) * a + (cx * ax + cy * ay + cz * az) * b;
+        out[i] = angle(up, on);
+    }
+    out.iter().sum()
+}
+
+/// `atan2` to six digits without a branch (Abramowitz and Stegun, 4.4.49).
+#[inline(always)]
+fn angle(y: f32, x: f32) -> f32 {
+    let (u, v) = (x.abs(), y.abs());
+    let (low, high) = (if u < v { u } else { v }, if u < v { v } else { u });
+    let a = low / (high + f32::MIN_POSITIVE);
+    let s = a * a;
+    let r = a * (1.0 + s * (-0.333_331_45 + s * (0.199_935_5 + s * (-0.142_089 + s * (0.106_562_64 + s * (-0.075_289_64 + s * (0.042_909_613 + s * (-0.016_165_737 + s * 0.002_866_225_7))))))));
+    let r = if u < v { std::f32::consts::FRAC_PI_2 - r } else { r };
+    let r = if x < 0.0 { std::f32::consts::PI - r } else { r };
+    if y < 0.0 { -r } else { r }
 }
 
 pub fn closest(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
@@ -711,6 +773,11 @@ mod tests {
         let c = { let s: Vec<Vec3> = c.tris.iter().flatten().copied().collect(); let p = Part { name: String::new(), kind: Kind::Solid, bones: vec![0], holder: None, carried: false, verts: Vec::new(), tris: (0..s.len() as u32 / 3).map(|i| (0, [i * 3, i * 3 + 1, i * 3 + 2])).collect() }; Solid::of(&p, &[s]) };
         assert!(c.holds(Vec3::splat(0.5)));
         assert!(!c.holds(Vec3::new(3.0, 0.5, 0.5)));
+    }
+    #[test]
+    fn an_angle_is_as_good_as_the_exact_one() {
+        for i in 0..4000 { let a = (i as f32 - 1999.5) / 2000.0 * std::f32::consts::PI; for l in [1e-9f32, 1.0, 300.0] { let (y, x) = (a.sin() * l, a.cos() * l); assert!((angle(y, x) - y.atan2(x)).abs() < 2e-6, "{a}"); } }
+        assert_eq!(angle(0.0, 0.0), 0.0);
     }
     #[test]
     fn crossing_lines_change_sides() {

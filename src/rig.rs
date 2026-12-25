@@ -31,6 +31,8 @@ pub struct Rig {
     #[serde(skip)] pub mirrored: bool,
     /// What the file itself has put into the hands: a staff, a sword, a lamp.
     #[serde(skip)] pub things: Vec<Thing>,
+    /// What `feet::soles` has found.
+    #[serde(skip)] pub soles: std::sync::OnceLock<Vec<crate::feet::Sole>>,
 }
 
 /// A thing in a hand: the bone that carries it, the hand, and in the rest pose its two far ends, the one that leads first.
@@ -90,7 +92,7 @@ impl Rig {
         if min.x > max.x { (min, max) = (Vec3::ZERO, Vec3::ONE); }
         let root = m.order.first().copied().unwrap_or(0);
         let size = (max - min).max_element().max(1e-3);
-        Rig { kind: "no skeleton", roles: BTreeMap::from([("hips".to_owned(), root)]), legs: Vec::new(), forward: Vec3::Z, hinge: BTreeMap::new(), floor: min.y, hip_height: size * 0.5, height: (max.y - min.y).max(1e-3), metre: 1.0, size, loose: Vec::new(), mirrored: false, things: Vec::new() }
+        Rig { kind: "no skeleton", roles: BTreeMap::from([("hips".to_owned(), root)]), legs: Vec::new(), forward: Vec3::Z, hinge: BTreeMap::new(), floor: min.y, hip_height: size * 0.5, height: (max.y - min.y).max(1e-3), metre: 1.0, size, loose: Vec::new(), mirrored: false, things: Vec::new(), soles: Default::default() }
     }
 
     pub fn detect(m: &Model) -> Result<Rig, String> {
@@ -242,7 +244,7 @@ impl Rig {
         // Nobody is taller than a house or smaller than a cup: such a file only counts in other units.
         let metre = if (0.12..=12.0).contains(&height) { 1.0 } else if (12.0..=1200.0).contains(&height) { 100.0 } else { height / 1.65 };
         let hinge = hinges(&world, &roles, &legs, forward);
-        Ok(Rig { floor: lo, size, kind, hip_height: at(hips).y - lo, height, metre, roles, legs, forward, hinge, loose, mirrored, things })
+        Ok(Rig { floor: lo, size, kind, hip_height: at(hips).y - lo, height, metre, roles, legs, forward, hinge, loose, mirrored, things, soles: Default::default() })
     }
 }
 

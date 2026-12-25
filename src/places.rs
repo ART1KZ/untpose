@@ -165,7 +165,7 @@ pub fn sketch(k: &Key, s: char) -> Option<(String, Vec3, Vec3, Vec3)> {
 
 /// A hand on a place of the real body, in the spaces of the two bones: it stays there however both move.
 #[derive(Clone, Debug)]
-pub struct Lay { /** The fingers close until each of them lies on something. */ pub soft: bool, /** The upper and the lower bone of the arm. */ pub arm: [usize; 2], /** The arm only hangs; which way is ahead, in the space of the bone. */ pub hangs: Option<Vec3>, /** It closes around a thing instead of lying on it. */ pub around: bool, /** The thing it is on, if that is no flesh. */ pub thing: Option<usize>, /** The long way of that thing. */ pub axis: Vec3, pub hand: usize, pub at: Vec3, pub palm: Vec3, pub along: Vec3, pub bone: usize, pub spot: Vec3, pub out: Vec3, pub fingers: Vec3 }
+pub struct Lay { /** The fingers close until each of them lies on something. */ pub soft: bool, /** The upper and the lower bone of the arm. */ pub arm: [usize; 2], /** The arm only hangs; which way is ahead, in the space of the bone, and by how many degrees the shoulder is in front of the pelvis when the body stands. */ pub hangs: Option<(Vec3, f32)>, /** It closes around a thing instead of lying on it. */ pub around: bool, /** The thing it is on, if that is no flesh. */ pub thing: Option<usize>, /** The long way of that thing. */ pub axis: Vec3, pub hand: usize, pub at: Vec3, pub palm: Vec3, pub along: Vec3, pub bone: usize, pub spot: Vec3, pub out: Vec3, pub fingers: Vec3 }
 
 impl Lay {
     /// A hand on a place of a thing.
@@ -181,7 +181,7 @@ impl Lay {
 
     /// Where the palm goes now. An arm that is too short goes as far as it can: pulled straight with force it would only thrash about.
     pub fn goal(&self, w: &World) -> Vec3 {
-        if let Some(ahead) = self.hangs { return self.hang(w, ahead); }
+        if let Some((ahead, stood)) = self.hangs { return self.hang(w, ahead, stood); }
         let (a, e, h) = (w.at(self.arm[0]), w.at(self.arm[1]), w.at(self.hand));
         let long = (a.distance(e) + e.distance(h)) * 0.97;
         let (x, y) = (w.m[self.hand].transform_point3(self.at), w.m[self.bone].transform_point3(self.spot));
@@ -192,7 +192,7 @@ impl Lay {
     /// Where a hand is that does nothing. The numbers are those of fourteen recorded people: the elbow is bent by 14 degrees, the arm is
     /// 13 degrees off the body and 12 ahead of the plumb line; when the trunk leans, the arm goes with it only by four tenths. On a body that lies
     /// the arm lies along it. Clothes push the hand out, but never up.
-    fn hang(&self, w: &World, ahead: Vec3) -> Vec3 {
+    fn hang(&self, w: &World, ahead: Vec3, stood: f32) -> Vec3 {
         let (a, e, h) = (w.at(self.arm[0]), w.at(self.arm[1]), w.at(self.hand));
         let long = (a.distance(e) + e.distance(h)) * HANGS;
         let palm = w.m[self.hand].transform_point3(self.at) - h;
@@ -203,7 +203,7 @@ impl Lay {
         let down = (Vec3::NEG_Y * stands - trunk * (1.0 - stands)).normalize_or(Vec3::NEG_Y);
         let out = side.reject_from_normalized(down).normalize_or(side);
         let front = (q * ahead).reject_from_normalized(down).reject_from_normalized(out).normalize_or_zero();
-        let lean = trunk.dot(front).clamp(-1.0, 1.0).asin().to_degrees() * stands;
+        let lean = trunk.dot(front).clamp(-1.0, 1.0).asin().to_degrees() * stands - stood;
         let v = (down + out * 0.23 + front * (12.0 - 0.4 * lean).clamp(-8.0, 20.0).to_radians().tan()).normalize() * long;
         let more = (w.m[self.bone].transform_point3(self.spot) - (a + v + palm)).dot(out).max(0.0);
         let level = v.reject_from_normalized(down) + out * more;
@@ -236,6 +236,6 @@ impl Lay {
         // An arm that hangs does not press against the clothes.
         let spot = if name == REST { spot + out * 0.02 * k } else { spot };
         let (hq, bq) = (rest.rot(h.bone).inverse(), rest.rot(bone).inverse());
-        Some(Lay { soft: false, thing: None, axis: Vec3::ZERO, around: false, hangs: (name == REST).then(|| bq * r.forward), arm: arms, hand: h.bone, at: rest.m[h.bone].inverse().transform_vector3(h.face()), palm: hq * h.palm, along: hq * h.along, bone, spot: rest.m[bone].inverse().transform_point3(spot + out * 0.002 * k), out: bq * out, fingers: bq * fingers })
+        Some(Lay { soft: false, thing: None, axis: Vec3::ZERO, around: false, hangs: (name == REST).then(|| (bq * r.forward, { let v = rest.at(arms[0]) - rest.at(bone); v.dot(r.forward).atan2(v.y).to_degrees() })), arm: arms, hand: h.bone, at: rest.m[h.bone].inverse().transform_vector3(h.face()), palm: hq * h.palm, along: hq * h.along, bone, spot: rest.m[bone].inverse().transform_point3(spot + out * 0.002 * k), out: bq * out, fingers: bq * fingers })
     }
 }

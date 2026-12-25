@@ -1,5 +1,5 @@
 //! From keys to a finished motion on one model: the brain invents, one calculation fits it to the body, hair and cloth follow, the check chooses.
-use crate::{arms, check, cloth, face, feet, field::Fields, fill, hand::Hand, life, model::{Clip, Model, Origin}, motion, places, prop, rig::Rig, solve::Key, style::{self, Style}, touch::Body, whole, Res, Trace};
+use crate::{arms, check, cloth, face, feet, field::Fields, fill, hand::Hand, life, model::{Clip, Model, Origin, Pose}, motion, places, prop, rig::Rig, solve::Key, style::{self, Style}, touch::Body, whole, Res, Trace};
 use glam::Vec3;
 use rayon::prelude::*;
 
@@ -178,10 +178,15 @@ pub fn hands(m: &Model, r: &Rig, c: &mut Clip, keys: &[Key]) -> Res<()> {
     for s in ['l', 'r'] {
         let Some(h) = Hand::of(m, r, s) else { continue };
         let mut last = if r.things.iter().any(|t| t.side == s) { "as drawn" } else { "relaxed" }.to_owned();
-        let mut shapes = Vec::new();
+        let mut shapes: Vec<Pose> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
         let mut thumb = None;
         for k in keys {
             if let Some(g) = if s == 'l' { &k.grip_l } else { &k.grip_r } { last = g.clone(); }
+            // The same hand around the same thing is worked out once.
+            let known = names.iter().position(|n| *n == last);
+            names.push(last.clone());
+            if let Some(i) = known { shapes.push(shapes[i].clone()); continue; }
             let mut p = m.rest();
             if last != "as drawn" { h.take_after(m, &mut p, &last, r.metre, &mut thumb)?; }
             shapes.push(p);

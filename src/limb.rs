@@ -1,10 +1,20 @@
 //! Two-bone reach on a real rig and small helpers shared by the finishing steps.
-use crate::{model::{Clip, Model, Pose}, rig::Rig};
+use crate::{model::{Clip, Model, Pose, Trs}, rig::Rig};
 use glam::{Mat4, Quat, Vec3};
 
+#[derive(Default)]
 pub struct World { pub m: Vec<Mat4> }
 impl World {
     pub fn of(m: &Model, p: &Pose) -> World { World { m: m.world(p) } }
+    /// The pose between two others, put in the place of what was here.
+    pub fn between(&mut self, m: &Model, a: &Pose, b: &Pose, t: f32) {
+        self.m.resize(m.nodes.len(), Mat4::IDENTITY);
+        for &i in &m.order {
+            let (x, y) = (&a.local[i], &b.local[i]);
+            let l = if t > 0.0 { Trs { t: x.t.lerp(y.t, t), r: x.r.slerp(y.r, t), s: x.s } } else { *x }.mat();
+            self.m[i] = match m.nodes[i].parent { Some(p) => self.m[p] * l, None => l };
+        }
+    }
     pub fn at(&self, i: usize) -> Vec3 { self.m[i].w_axis.truncate() }
     pub fn rot(&self, i: usize) -> Quat { self.m[i].to_scale_rotation_translation().1 }
 }
@@ -97,7 +107,6 @@ mod tests {
         }
     }
 
-    use crate::model::Trs;
     #[test]
     fn a_loop_is_closed_without_touching_its_start() {
         let pose = |a: f32| Pose { local: vec![Trs { t: Vec3::ZERO, r: Quat::from_rotation_x(a), s: Vec3::ONE }], shapes: Vec::new() };

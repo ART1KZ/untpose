@@ -1,5 +1,6 @@
 //! Fingers: ready shapes, and a grip that closes around a handle of any thickness.
 use crate::{limb::World, model::{Model, Pose}, rig::Rig};
+use rayon::prelude::*;
 use glam::{Quat, Vec3};
 
 const FINGERS: [&str; 4] = ["index", "middle", "ring", "little"];
@@ -262,14 +263,13 @@ impl Hand {
             c + end.distance_squared(goal + self.palm * thin) / (self.size * self.size) * 0.26 + (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * 0.006 + (v[3] - 0.35).powi(2) * 0.003 + (v[4] - 0.4).powi(2) * 0.003
         };
         let limit = [0.9f32, 0.8, 0.8, 0.0, 0.0];
-        let mut best = ([0.0, 0.0, 0.0, 0.3, 0.3], f32::MAX);
         // The way around the handle and the way into the palm are both dead ends for a search that only goes downhill: it has to begin
         // on every side.
-        let starts = match was {
+        let starts: Vec<[f32; 5]> = match was {
             Some(v) => vec![*v],
             None => [-0.8, 0.0, 0.8].iter().flat_map(|a| [-0.5, 0.0, 0.5].iter().flat_map(move |b| [-0.4, 0.4].iter().map(move |c| [*a, *b, *c, 0.5, 0.7]))).collect(),
         };
-        for start in starts {
+        let tried: Vec<([f32; 5], f32)> = starts.into_par_iter().map(|start| {
             let mut v: [f32; 5] = start;
             let mut now = price(&v);
             let mut step = 0.3f32;
@@ -283,8 +283,10 @@ impl Hand {
                 } }
                 if !better { step *= 0.5; }
             }
-            if now < best.1 { best = (v, now); }
-        }
+            (v, now)
+        }).collect();
+        // Of equal ones the first.
+        let best = tried.into_iter().fold(([0.0, 0.0, 0.0, 0.3, 0.3], f32::MAX), |best, x| if x.1 < best.1 { x } else { best });
         *was = Some(best.0);
         turns(&best.0)
     }

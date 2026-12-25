@@ -18,7 +18,7 @@ pub fn outside(m: &Model, r: &Rig, c: &Clip) -> Vec<Vec2> {
     let g = 9.81 * r.hip_height / 0.93;
     (0..n).map(|f| {
         let mut pts: Vec<Vec2> = Vec::new();
-        for s in &soles { if s.lowest(&w[f]) < r.hip_height * 0.04 { pts.push(flat(s.ball_at(&w[f]))); pts.push(flat(s.heel_at(&w[f]))); } }
+        for s in soles { if s.lowest(&w[f]) < r.hip_height * 0.04 { pts.push(flat(s.ball_at(&w[f]))); pts.push(flat(s.heel_at(&w[f]))); } }
         if pts.is_empty() { return Vec2::ZERO; }
 
         let k = half.min(f).min(n - 1 - f).max(1);
@@ -54,7 +54,7 @@ pub fn effort(m: &Model, r: &Rig, c: &Clip) -> Vec<f32> {
     (0..n).map(|f| {
         if f < k || f + k >= n || fly[f.saturating_sub(near)..(f + near + 1).min(n)].contains(&true) { return 0.0; }
         let mut pts: Vec<Vec2> = Vec::new();
-        for s in &soles { if s.lowest(&w[f]) < r.hip_height * 0.05 { pts.push(flat(s.ball_at(&w[f]))); pts.push(flat(s.heel_at(&w[f]))); } }
+        for s in soles { if s.lowest(&w[f]) < r.hip_height * 0.05 { pts.push(flat(s.ball_at(&w[f]))); pts.push(flat(s.heel_at(&w[f]))); } }
         if pts.is_empty() { return 0.0; }
         let push = (flat(com[f + k]) - flat(com[f]) * 2.0 + flat(com[f - k])) * (c.fps / k as f32).powi(2) * ((com[f].y - r.floor) / g);
         let long = push.length();

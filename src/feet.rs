@@ -2,12 +2,15 @@
 use crate::{limb::World, model::{Clip, Model}, rig::Rig};
 use glam::Vec3;
 
+#[derive(Clone, Debug)]
 pub struct Sole {
     /// 0 is the left foot, 1 the right one, also when there is only one.
     pub side: usize, pub limb: [usize; 3], pub ball: Vec3, pub heel: Vec3, points: Vec<(usize, Vec3)>, floor: f32 }
 
-/// The underside of each foot, taken from the mesh so that thick boots and bare feet both work.
-pub fn soles(m: &Model, r: &Rig) -> Vec<Sole> {
+/// The underside of each foot, taken from the mesh so that thick boots and bare feet both work. Looked for once.
+pub fn soles<'a>(m: &Model, r: &'a Rig) -> &'a [Sole] { r.soles.get_or_init(|| find_soles(m, r)) }
+
+fn find_soles(m: &Model, r: &Rig) -> Vec<Sole> {
     let rest = m.rest();
     let w = World::of(m, &rest);
     ["l", "r"].iter().enumerate().filter_map(|(side, s)| {
@@ -103,7 +106,7 @@ pub fn steps(m: &Model, r: &Rig, c: &Clip, marks: &[usize], told: &mut [[bool; 2
     let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
     let half = (c.fps * 0.2).round() as usize;
     let all = soles(m, r);
-    for s in &all {
+    for s in all {
         let k = s.side;
         for x in marks.windows(2) {
             let (a, b) = (x[0], x[1]);

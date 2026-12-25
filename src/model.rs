@@ -1,5 +1,6 @@
 //! A rigged model loaded from GLB: bones, skinned meshes, face shapes and clips.
 use glam::{Mat4, Quat, Vec2, Vec3};
+use rayon::prelude::*;
 use std::{path::{Component, Path}, sync::Arc};
 
 #[derive(Clone, Copy, Debug)]
@@ -229,7 +230,7 @@ impl Model {
             Arc::new(all)
         }).collect();
         // A missing or unknown picture must not stop anyone from animating.
-        let textures: Vec<Texture> = (0..doc.images().len()).map(|i| picture(path, &doc, i, &buffers).unwrap_or(Texture { w: 1, h: 1, px: vec![[170, 170, 170, 255]] })).collect();
+        let textures: Vec<Texture> = (0..doc.images().len()).into_par_iter().map(|i| picture(path, &doc, i, &buffers).unwrap_or(Texture { w: 1, h: 1, px: vec![[170, 170, 170, 255]] })).collect();
         let mut meshes = Vec::new();
         for n in doc.nodes() {
             let Some(mesh) = n.mesh() else { continue };

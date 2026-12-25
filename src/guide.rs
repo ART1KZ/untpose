@@ -25,7 +25,7 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "style": "anime"}
                          the same key means nothing then. People touch
                          themselves all the time; a hand that stops in the air in front of the belly looks like a puppet.
                          "~cheek" slides there from the place of the key before without leaving the skin: forehead, then "~ear", wipes sweat.
-                         "rest" lets the arm hang down. The trunk does not help a hand: lean yourself when it has far to go.
+                         "rest" lets the arm hang from the shoulder, as low as it is long. The trunk does not help a hand: lean yourself when it has far to go.
                          Or a thing the body carries, a guitar or a bag: "Name:0.7:under". `livebone rig` tells the names. The number is
                          how far along its longest way, from the thick end; from the right or the bottom if both ends are alike.
                          On "front" the hand lies flat, "back", "over" and "under" close around it: say its radius, "grip:2.2" in cm.
@@ -39,14 +39,16 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "style": "anime"}
                          make a step. Let one foot stand while the other steps. In the air leave both out
   fingers.l/r palm.l/r   directions [x,y,z], for a hand that must show something
   elbow.l/r knee.l/r     a point on the side where it bends; only when the side matters.    head: the point of the head joint
-  grip.l grip.r          fist, flat, soft, relaxed, spread, claw, point, grip:<radius in cm>; stays until changed. Single fingers after
+  grip.l grip.r          fist, flat, soft, relaxed, spread, claw, point, grip:<radius in cm>; stays until changed. A hand that touches is soft
+                         by itself: its fingers close until they lie on the skin, around a neck for example. Single fingers after
                          it bend more or less, -1 to 1: "claw index+0.6 ring-0.3" plucks a string, "relaxed thumb+0.8" types
   blade                  direction of the held thing
 RECORDING "recording": {"file":"guitar.bvh", "from":2.0, "to":6.0, "clip":"name", "mirror":false}   a person who was recorded moves the body: BVH, GLB or
        VRM in the folder of the keys. "head":false leaves the head to the keys (a violinist holds the violin with the chin). The keys then say only what is different, above all what the hands touch; even no keys at all are fine
 PROP   {"kind":"blade"|"stick", "length":70, "radius":1.6, "handle":26, "hand":"r", "second":13}   centimetres; second = other hand down the handle
        {"bone":"Staff", "hand":"l"} is something the model holds already; `livebone rig` names it. "blade" in a key says where it points.
-BREATH "breath": [{"t":0,"breath":"calm|deep|fast|pant|gasp|hold|out|sigh|sob|laugh","strength":1}]   without it she breathes quietly, and out with every accent
+BREATH "breath": [{"t":0,"breath":"calm|deep|fast|pant|gasp|hold|out|sigh|sob|laugh","strength":1}]   without it she breathes quietly, and out with every accent.
+       A strong breath also opens the lips: "deep" and then "sigh" is a visible "phew"
 FACE   {"moods":[{"t":0,"mood":"smile|laugh|smirk|serious|angry|tired|sad|surprised","strength":1}],
         or a mixture: flinch scared brave shy relief pain effort shout disgust
         "gaze":[{"t":1,"to":[left,up] degrees}], "say":[{"t":0.5,"text":"..."}], "anime":0..1}
