@@ -32,6 +32,8 @@ pub struct Face {
     #[serde(default)] pub seed: u64,
     /// The lids move only when a mood moves them.
     #[serde(default)] pub still: bool,
+    /// Stretches in which nobody blinks by chance.
+    #[serde(skip)] pub quiet: Vec<(f32, f32)>,
 }
 fn one() -> f32 { 1.0 }
 
@@ -48,6 +50,7 @@ impl Face {
         for x in &mut self.moods { x.t += by; }
         for x in &mut self.gaze { x.t += by; }
         for x in &mut self.say { x.t += by; }
+        for x in &mut self.quiet { x.0 += by; x.1 += by; }
     }
 }
 
@@ -244,6 +247,7 @@ pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face, lips: &[[f32; 2]]) -> Res
     blinks.dedup_by(|a, b| *a - *b < 0.25);
 
     if f.still { blinks.clear(); }
+    blinks.retain(|b| !f.quiet.iter().any(|q| (q.0..q.1).contains(b)));
 
     let mut speech: Vec<(f32, f32, Sound)> = Vec::new();
     for l in &f.say {

@@ -34,6 +34,8 @@ pub struct Mesh {
     pub shapes: Vec<Shape>,
     /// For every vertex the first one at the same place: a seam of the texture splits a surface that is one to the eye.
     pub same: std::sync::OnceLock<Vec<u32>>,
+    /// Drawn in flat colours, as anime is: light makes two tones of it and no more.
+    pub flat: bool,
 }
 
 impl Mesh {
@@ -77,6 +79,14 @@ pub struct Model {
     pub looks: Vec<(String, Vec<(usize, usize, f32)>)>,
     /// What stands around the body. Nothing of it belongs to the file.
     pub room: Vec<crate::room::Block>,
+    /// Helper bones that go with others.
+    pub follows: Vec<crate::follow::Follow>,
+}
+
+/// Does this material want to be seen in the colours it was painted in?
+fn flat(json: &serde_json::Value, i: usize) -> bool {
+    let e = &json["materials"][i]["extensions"];
+    !e["KHR_materials_unlit"].is_null() || !e["VRMC_materials_mtoon"].is_null() || json["extensions"]["VRM"]["materialProperties"][i]["shader"].as_str().is_some_and(|s| s.contains("MToon") || s.contains("Unlit"))
 }
 
 /// The faces a VRM file names, the older kind and the newer one.
@@ -306,7 +316,7 @@ impl Model {
                     name: n.name().or(mesh.name()).unwrap_or("mesh").to_owned(), node: n.index(),
                     uv: rd.read_tex_coords(0).map(|t| t.into_f32().map(Vec2::from).collect()).unwrap_or_else(|| vec![Vec2::ZERO; pos.len()]),
                     bind: n.skin().map_or_else(|| still.clone(), |s| binds[s.index()].clone()), pos, skin, tris, color: [c[0], c[1], c[2]], cut: if outline || cut > 0.0 && c[3] < 0.05 { 2.0 } else { cut },
-                    texture: pbr.base_color_texture().map(|t| t.texture().source().index()), shapes, same: Default::default(),
+                    texture: pbr.base_color_texture().map(|t| t.texture().source().index()), shapes, same: Default::default(), flat: prim.material().index().is_some_and(|i| flat(&json, i)),
                 };
                 drop_unseen(&mut one, &textures);
                 pieces.push((mesh.index(), n.index()));
@@ -315,7 +325,7 @@ impl Model {
         }
         let count: Vec<usize> = meshes.iter().map(|m| m.shapes.len()).collect();
         let looks = looks(&json, &pieces, &count);
-        let mut m = Model { nodes, order, is_bone, meshes, apart: Vec::new(), textures, clips: Vec::new(), looks, room: Vec::new() };
+        let mut m = Model { nodes, order, is_bone, meshes, apart: Vec::new(), textures, clips: Vec::new(), looks, room: Vec::new(), follows: crate::follow::read(&json) };
         for a in doc.animations() { let c = read_clip(&m, &a, &buffers)?; m.clips.push(c); }
         Ok(m)
     }
@@ -458,7 +468,7 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
 mod tests {
     use super::*;
     fn mesh(cut: f32) -> Mesh {
-        Mesh { name: String::new(), node: 0, pos: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z], uv: vec![Vec2::ZERO, Vec2::splat(0.1), Vec2::new(0.1, 0.0), Vec2::ZERO], skin: Vec::new(), bind: Arc::new(Vec::new()), tris: vec![[0, 1, 2]], color: [1.0; 3], cut, texture: Some(0), shapes: Vec::new(), same: Default::default() }
+        Mesh { name: String::new(), node: 0, pos: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z], uv: vec![Vec2::ZERO, Vec2::splat(0.1), Vec2::new(0.1, 0.0), Vec2::ZERO], skin: Vec::new(), bind: Arc::new(Vec::new()), tris: vec![[0, 1, 2]], color: [1.0; 3], cut, texture: Some(0), shapes: Vec::new(), same: Default::default(), flat: false }
     }
     #[test]
     fn only_empty_pixels_are_holes() {

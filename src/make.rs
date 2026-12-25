@@ -143,7 +143,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
     let (takes, source) = fill::fill(keys, &poses, &w.fill)?;
     trace.step("brain", m, r, None);
     // Several takes of one idea: the one with the fewest and smallest problems wins. They do not know of each other, so all are made at once.
-    let one = |mo: &motion::Motion| -> Result<Made, String> {
+    let one = |(take, mo): (usize, &motion::Motion)| -> Result<Made, String> {
         // What stands in the room was put there by the keys, so the body is too.
         let start = (!m.room.is_empty()).then(|| s.start());
         let mut clip = motion::apply_from(m, r, mo, "move", start)?;
@@ -179,6 +179,15 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         if let (Some(p), Some(node)) = (&s.thing, held) { plan.second = whole::Second::of(m, r, p, node); }
         for a in plan.axes.iter_mut().filter(|a| Some(a.bone) == r.get("chest")) { if let Some(q) = chest.get(a.frame) { a.to = *q * a.to; } }
         plan.lays = whole::lays(m, r, body, keys, &marks);
+        // An arm that hangs is a pendulum: it stays behind when the shoulder goes, and comes to rest after it.
+        for side in ["l", "r"] {
+            let (Some(hand), Some(arm)) = (r.get(&format!("hand.{side}")), r.get(&format!("arm.{side}"))) else { continue };
+            if !plan.lays.iter().any(|l| l.2.hand == hand && l.2.hangs.is_some()) { continue; }
+            let path: Vec<Vec3> = clip.frames.iter().map(|p| crate::limb::World::of(m, p).at(arm)).collect();
+            let unit = r.height / 1.65;
+            let off = crate::soft::swing(&path, clip.fps, 0.95 / unit.max(0.1).sqrt() * r.metre.sqrt(), 0.3, false);
+            plan.sway.push((hand, off.into_iter().map(|v| (v.with_y(0.0) * 0.6).clamp_length_max(0.06 * unit)).collect()));
+        }
         plan.why = w.why.map(|(bone, t)| (bone, ((t * clip.fps).round() as usize).min(clip.frames.len() - 1)));
         plan.within_reach(m, r, &clip, body, fields);
         plan.stand(feet::stands(m, r, &clip, &contacts, &told), &crate::room::Ground::of(m, r), r.height / 1.65);
@@ -198,7 +207,11 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         notes.extend(odd);
         notes.extend(styled.map(|x| x.1));
         let when: Vec<f32> = marks.iter().map(|k| *k as f32 / clip.fps).collect();
-        notes.extend({ let mut f = mood.unwrap_or_default(); f.still |= s.off.blink; f.shift(-keys[0].t); face::act(m, r, &mut clip, &f, &lips)? });
+        notes.extend({ let mut f = mood.unwrap_or_default(); f.still |= s.off.blink;
+            // Everybody blinks at other moments, and nobody in the middle of a blow.
+            f.seed = f.seed.wrapping_add(w.fill.seed.wrapping_mul(7919)).wrapping_add(take as u64 * 104_729).wrapping_add((r.height / r.metre * 1000.0) as u64 * 31 + m.nodes.len() as u64);
+            f.quiet = keys.iter().filter(|k| k.accent.is_some_and(|a| a >= 0.3)).map(|k| (k.t - 0.3, k.t + 0.35)).collect();
+            f.shift(-keys[0].t); face::act(m, r, &mut clip, &f, &lips)? });
         crate::soft::settle(m, r, &mut clip, false, if s.off.soft { 0.0 } else { s.soft });
         let chains = cloth::dress(m, r, &mut clip, false, body, fields, s.off);
         if clip.frames.iter().any(|p| p.local.iter().any(|x| !(x.t.is_finite() && x.r.is_finite()))) { return Err("these keys lead to no motion at all: something in them contradicts itself".into()); }
@@ -209,7 +222,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         Ok(Made { clip, chains, found, notes, score, take: 0, takes: Vec::new(), source: String::new(), keys: when })
     };
     // Measured one after another, so that the times mean something.
-    let made: Vec<Made> = if trace.on { takes.iter().map(one).collect::<Result<_, _>>()? } else { takes.par_iter().map(one).collect::<Result<_, _>>()? };
+    let made: Vec<Made> = if trace.on { takes.iter().enumerate().map(one).collect::<Result<_, _>>()? } else { takes.par_iter().enumerate().map(one).collect::<Result<_, _>>()? };
     let scores: Vec<f32> = made.iter().map(|x| x.score).collect();
     let (i, mut best) = match w.take {
         Some(n) => made.into_iter().enumerate().nth(n.saturating_sub(1)).ok_or_else(|| format!("there is no take {n} of {}", scores.len()))?,

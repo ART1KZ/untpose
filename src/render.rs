@@ -53,7 +53,8 @@ fn sharp(model: &Model, pose: &Pose, cam: Camera, w: usize, h: usize) -> Canvas 
             let to = if flat.dot(back) < 0.0 { -1.0 } else { 1.0 };
             let light = [a, b, c].map(|k| {
                 let n = round[same[k] as usize].normalize_or(flat);
-                0.62 + 0.38 * (if n.dot(flat) > 0.35 { n } else { flat } * to).dot(sun).max(0.0)
+                let lit = (if n.dot(flat) > 0.35 { n } else { flat } * to).dot(sun);
+                if mesh.flat { lit } else { 0.62 + 0.38 * lit.max(0.0) }
             });
             Tri { p: [s[a], s[b], s[c]], uv: [mesh.uv[a], mesh.uv[b], mesh.uv[c]], light, mesh: i, room }
         }).collect::<Vec<_>>()
@@ -136,12 +137,16 @@ fn fill(model: &Model, t: &Tri, out: &mut [u8], z: &mut [f32], own: &mut [bool],
                     let j = (st.y.rem_euclid(1.0) * tx.h as f32) as usize;
                     let [r, g, b, a] = tx.px[j.min(tx.h - 1) * tx.w + i.min(tx.w - 1)];
                     if (a as f32) < mesh.cut * 255.0 { continue; }
-                    [r, g, b]
+                    // The colour of the material lies over its picture.
+                    let mut k = 0;
+                    [r, g, b].map(|x| { let by = mesh.color[k].clamp(0.0, 1.0); k += 1; if by > 0.999 { x } else { (f32::from(x) * by.powf(1.0 / 2.2)) as u8 } })
                 }
                 None if mesh.cut > 1.0 => continue,
                 None => mesh.color.map(|c| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8),
             };
             let light = t.light[0] * u + t.light[1] * v + t.light[2] * q;
+            // Two tones with a narrow edge between them.
+            let light = if mesh.flat { let e = ((light - 0.02) / 0.1).clamp(0.0, 1.0); 0.8 + 0.2 * e * e * (3.0 - 2.0 * e) } else { light };
             if t.room && own[k] {
                 // Once is enough, however many sides lie one behind the other.
                 own[k] = false;

@@ -20,7 +20,7 @@ pub type Seen = (Option<usize>, Vec3);
 
 /// What the motion has to do. Everything it leaves open stays as the source moves.
 #[derive(Default)]
-pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, /** Frame, what the eyes come from and what they go to, how far on the way, how firmly. */ pub looks: Vec<(usize, [Seen; 2], f32, f32)>, pub stands: Vec<Stand>,
+pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, /** How high a standing heel is raised by the keys that speak of the foot: frame and height, left and right. */ pub heels: [Vec<(usize, f32)>; 2], /** An arm that hangs swings: the hand, and in every frame how far it is from where it would come to rest. */ pub sway: Vec<(usize, Vec<Vec3>)>, /** Frame, what the eyes come from and what they go to, how far on the way, how firmly. */ pub looks: Vec<(usize, [Seen; 2], f32, f32)>, pub stands: Vec<Stand>,
     /// Hands that lie on the own body, from one frame to another.
     pub lays: Vec<(usize, usize, crate::places::Lay)>, pub second: Option<Second>,
     /// Where a held thing points between two keys that say it, within a cone: the source knows nothing of a sword in the hand.
@@ -316,6 +316,16 @@ fn between(a: &Pose, b: &Pose, t: f32) -> Pose {
     let mut p = a.clone();
     for (x, y) in p.local.iter_mut().zip(&b.local) { x.r = x.r.slerp(y.r, t); x.t = x.t.lerp(y.t, t); }
     p
+}
+
+/// The height of a heel between the keys that tell it; after the last one and before the first it comes down.
+fn raised(told: &[(usize, f32)], f: usize, fade: usize) -> f32 {
+    let (a, z) = (told.iter().rev().find(|x| x.0 <= f), told.iter().find(|x| x.0 >= f));
+    match (a, z) {
+        (Some(a), Some(z)) => if z.0 == a.0 { a.1 } else { a.1 + (z.1 - a.1) * (f - a.0) as f32 / (z.0 - a.0) as f32 },
+        (Some(x), None) | (None, Some(x)) => x.1 * (1.0 - x.0.abs_diff(f) as f32 / fade.max(1) as f32).max(0.0),
+        _ => 0.0,
+    }
 }
 
 /// By which side one part passes another, moment by moment; the key is (moving part, other part).
@@ -642,6 +652,13 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     for a in AXES { let mut row = st.row(); st.point(&mut row, bone, x, a); sum.add(&row, (to - x).dot(a), weight / unit, 0.0); }
                 };
                 for p in plan.points.iter().filter(|p| p.frame == f) {
+                    // Where an elbow or a knee points is a matter of that limb alone: the trunk does not bend for it.
+                    let base = if p.name.starts_with("elbow") { b.shoulder[p.bone] } else if p.name.starts_with("knee") { Some(b.hips) } else { None };
+                    if let Some(base) = base {
+                        let x = w.m[p.bone].transform_point3(p.at);
+                        for a in AXES { let mut row = st.row(); st.point(&mut row, p.bone, x, a); st.point(&mut row, base, x, -a); sum.add(&row, (p.to - x).dot(a), p.weight / unit, 0.0); }
+                        continue;
+                    }
                     let off = w.m[p.bone].transform_point3(p.at) - p.to;
                     if off.length() >= p.slack { pin(&mut sum, p.bone, p.at, p.to + off.clamp_length_max(p.slack), p.weight); }
                 }
@@ -667,6 +684,12 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     let to = (*to - w.at(h) - Vec3::Y * 0.08 * unit).normalize_or(v);
                     // Only the neck and the head follow the eyes, and not beyond what a neck can do: a chest that goes along wrings the waist.
                     for a in AXES { let mut row = st.row(); st.turn(&mut row, h, v, a, above); sum.add(&row, (to - v).clamp_length_max(0.6).dot(a), *weight, 0.0); }
+                    // And the horizon stays level, as far as the body stands: a direction alone lets the head fall to a shoulder.
+                    let side = w.rot(h) * (rest.rot(h).inverse() * Vec3::Y.cross(r.forward));
+                    let up = ribs.map_or(1.0, |(c, _)| (w.rot(c) * (rest.rot(c).inverse() * Vec3::Y)).y).clamp(0.0, 1.0);
+                    let mut row = st.row();
+                    st.turn(&mut row, h, side, Vec3::Y, above);
+                    sum.add(&row, (-side.y).clamp(-0.5, 0.5), *weight * 0.8 * up, 0.0);
                 } }
                 for s in plan.stands.iter().filter(|s| f >= s.from && f <= s.to) {
                     let Some(k) = b.soles.iter().position(|x| x.side == s.foot) else { continue };
@@ -681,7 +704,9 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                         for a in AXES { let mut row = st.row(); st.turn(&mut row, toe, v, a, 1); sum.add(&row, (Vec3::Y - v).clamp_length_max(1.0).dot(a), 2.5, 0.0); }
                     }
                     let x = sole.heel_at(w);
-                    if x.y - heel < 0.05 * unit { let mut row = st.row(); st.point(&mut row, foot, x, Vec3::Y); sum.add(&row, heel - x.y, 12.0 / unit, 0.0); }
+                    // Down, unless the keys have raised it: between two of them it goes from one height to the other.
+                    let asked = raised(&plan.heels[sole.side], f, (0.2 * c.fps) as usize);
+                    if asked > 0.0 || x.y - heel < 0.05 * unit { let mut row = st.row(); st.point(&mut row, foot, x, Vec3::Y); sum.add(&row, heel + asked - x.y, 12.0 / unit, 0.0); }
                 }
                 // Nothing goes under the ground.
                 for (k, sole) in b.soles.iter().enumerate() {
@@ -750,7 +775,8 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     }
                 }
                 for (_, _, l) in plan.lays.iter().filter(|l| f >= l.0 && f <= l.1) {
-                    let (x, y) = (w.m[l.hand].transform_point3(l.at), l.goal(w));
+                    let sway = if l.hangs.is_some() { plan.sway.iter().find(|s| s.0 == l.hand).and_then(|s| s.1.get(f)).copied().unwrap_or_default() } else { Vec3::ZERO };
+                    let (x, y) = (w.m[l.hand].transform_point3(l.at), l.goal(w) + sway);
                     // The last joint of the trunk before the arm begins.
                     let both = b.shoulder[l.hand].unwrap_or(b.hips);
                     let (palm, out) = (w.rot(l.hand) * l.palm, w.rot(l.bone) * -l.out);
@@ -851,13 +877,13 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let told: Vec<String> = (0..notes_why.len()).filter(|i| *i == 0 || *i == last || place(&notes_why[*i]) != place(&notes_why[i - 1])).map(|i| notes_why[i].clone()).collect();
     notes.extend(told);
     // The numbers of the keys are those of an average person: a hand that stops a little earlier goes where it was meant to go.
-    let mut names: Vec<&String> = plan.short.iter().filter(|x| x.2 / r.metre > 0.12).map(|x| &x.0).collect();
+    let mut names: Vec<&String> = plan.short.iter().filter(|x| x.2 / r.metre > 0.04).map(|x| &x.0).collect();
     names.sort();
     names.dedup();
     for name in names {
         let Some(far) = plan.short.iter().filter(|x| x.0 == *name).max_by(|a, b| a.2.total_cmp(&b.2)) else { continue };
         let when = if plan.apart { format!("in pose {}", far.1) } else { format!("at {:.2} s", far.1 as f32 / c.fps) };
-        notes.push(format!("this body is too short for {name} {when} by {:.0} cm: it goes that way as far as it can; bring the place nearer or lean there", far.2 / r.metre * 100.0));
+        notes.push(format!("{name} {when} ends {:.0} cm from where it was asked: the limb is too short for it, or the body or clothes are in the way; bring the place nearer, lean there or move it off the body", far.2 / r.metre * 100.0));
     }
     let mut told: Vec<usize> = Vec::new();
     for (from, _, l) in &plan.lays {
@@ -1034,7 +1060,9 @@ pub fn unasked(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], c: &Clip, busy
         let up: Vec<bool> = w.iter().map(|w| w.at(hand).y > w.at(arm).y).collect();
         for (a, z) in feet::runs(&up, 2) {
             let long = (z - a) as f32 / c.fps;
-            if long > 0.4 && !spoken.iter().any(|f| (a..=z).contains(f)) { out.push(format!("from {:.2} to {:.2} s nobody said where the {name} hand is, and it went up by itself, perhaps to the face or the chest: say hand.{side} there, or \"touch.{side}\": \"rest\" to let it hang", keys[0].t + a as f32 / c.fps, keys[0].t + z as f32 / c.fps)); }
+            // Between two keys that speak of it somebody did say it.
+            let told = |f: usize| spoken.iter().any(|x| *x <= f) && spoken.iter().any(|x| *x >= f);
+            if long > 0.4 && !spoken.iter().any(|f| (a..=z).contains(f)) && !(told(a) && told(z)) { out.push(format!("from {:.2} to {:.2} s nobody said where the {name} hand is, and it went up by itself, perhaps to the face or the chest: say hand.{side} there, or \"touch.{side}\": \"rest\" to let it hang", keys[0].t + a as f32 / c.fps, keys[0].t + z as f32 / c.fps)); }
         }
     }
     out
@@ -1161,6 +1189,7 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
                 match stood[i] { Some((spot, ball)) if !apart && (ball.y - at.y).abs() < 0.02 * k && (spot[0] - f.at[0]).hypot(spot[1] - f.at[1]) < 0.02 => at = ball, _ => stood[i] = Some((f.at, at)) }
             } else { stood[i] = None; }
             let raise = f.heel.to_radians();
+            if f.stands() { p.heels[i].push((frame, long * raise.sin().max(0.0))); }
             let bone = s.limb[2];
             let name = if i == 0 { "foot.l" } else { "foot.r" };
             p.points.push(Point { frame, bone, at: s.ball, to: Vec3::new(at.x, at.y - floor + ball.y, at.z), weight: 30.0, slack: 0.0, name: name.into() });
@@ -1294,6 +1323,13 @@ mod tests {
         let at = |f: usize| World::of(&m, &c.frames[f]).at(hips);
         let far = (0..=30).map(|f| at(f).distance(at(0))).fold(0.0, f32::max);
         assert!(far < 0.04, "the pelvis leaves the seat by {far:.3} m");
+    }
+
+    #[test]
+    fn a_heel_goes_from_key_to_key() {
+        let k = [(10, 0.0), (20, 0.06), (30, 0.06)];
+        for (f, y) in [(15, 0.03), (25, 0.06), (33, 0.03)] { assert!((raised(&k, f, 6) - y).abs() < 1e-5, "frame {f}: {}", raised(&k, f, 6)); }
+        assert_eq!((raised(&k, 40, 6), raised(&k, 2, 6), raised(&[], 5, 6)), (0.0, 0.0, 0.0));
     }
 
     #[test]

@@ -646,6 +646,7 @@ fn without(ch: Vec<Chain>, off: impl Fn(&Chain) -> bool) -> Vec<Chain> {
 
 /// Lays hair and cloth on the body. A hand that is where a skirt has to be for the legs goes aside, and the cloth falls again.
 pub fn dress(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &Fields, off: crate::make::Off) -> usize {
+    crate::follow::settle(m, c);
     let ch = without(chains(m, r, b), |h| { let hair = b.parts.iter().any(|p| p.kind == Kind::Hair && p.bones.contains(&h.bones[0])); if hair { off.hair } else { off.cloth } });
     if ch.is_empty() { return 0; }
     let wear = Wear::of(m, r, b, fields, ch);

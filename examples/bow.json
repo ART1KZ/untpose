@@ -1,10 +1,10 @@
 {
-  "about": "A deep bow, held for a moment, and a smile on the way up. Almost everything is left to the brain.",
-  "face": {"moods": [{"t": 0, "mood": "serious"}, {"t": 1.8, "mood": "smile"}]},
+  "about": "A deep bow from the hips, held for a moment, and a smile on the way up, slower than down.",
+  "face": {"moods": [{"t": 0, "mood": "serious"}, {"t": 2.1, "mood": "smile"}]},
   "keys": [
-    {"t": 0, "hips": [0, 0.98, 0], "look": [0, 1.5, 4]},
-    {"t": 0.8, "hips": [0, 0.97, -0.08], "chest_lean": 55, "look": [0, 0.2, 1.2]},
-    {"t": 1.3, "hips": [0, 0.97, -0.08], "chest_lean": 55, "look": [0, 0.2, 1.2]},
-    {"t": 2.2, "hips": [0, 0.98, 0], "look": [0, 1.5, 4]}
+    {"t": 0, "hips": [0, 1.01, 0], "look": [0, 1.5, 4], "foot.l": {"at": [0.08, 0.02], "yaw": 8}, "foot.r": {"at": [-0.08, 0.0], "yaw": -10}, "touch.l": "rest", "touch.r": "rest"},
+    {"t": 0.8, "hips": [0, 0.99, -0.12], "chest_lean": 50, "look": [0, 0.2, 1.2], "foot.l": {"at": [0.08, 0.02], "yaw": 8}, "foot.r": {"at": [-0.08, 0.0], "yaw": -10}, "touch.l": "rest", "touch.r": "rest", "hips_lean": 35},
+    {"t": 1.45, "hips": [0, 0.99, -0.12], "chest_lean": 50, "look": [0, 0.2, 1.2], "foot.l": {"at": [0.08, 0.02], "yaw": 8}, "foot.r": {"at": [-0.08, 0.0], "yaw": -10}, "touch.l": "rest", "touch.r": "rest", "hips_lean": 35},
+    {"t": 2.6, "hips": [0, 1.01, 0], "look": [0, 1.5, 4], "foot.l": {"at": [0.08, 0.02], "yaw": 8}, "foot.r": {"at": [-0.08, 0.0], "yaw": -10}, "touch.l": "rest", "touch.r": "rest"}
   ]
 }

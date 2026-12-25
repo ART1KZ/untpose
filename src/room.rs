@@ -71,7 +71,7 @@ impl Block {
             for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] { let mut p = Vec3::ZERO; p[i] = s * h[i]; p[u] = a * h[u]; p[v] = b * h[v]; pos.push(p); }
             tris.extend(if s > 0.0 { [[first, first + 1, first + 2], [first, first + 2, first + 3]] } else { [[first, first + 2, first + 1], [first, first + 3, first + 2]] });
         } }
-        Mesh { name: self.name.clone(), node: self.node, bind: Default::default(), uv: vec![glam::Vec2::ZERO; pos.len()], pos, skin: Vec::new(), tris, color: [0.42, 0.47, 0.55], cut: 0.0, texture: None, shapes: Vec::new(), same: Default::default() }
+        Mesh { name: self.name.clone(), node: self.node, bind: Default::default(), uv: vec![glam::Vec2::ZERO; pos.len()], pos, skin: Vec::new(), tris, color: [0.42, 0.47, 0.55], cut: 0.0, texture: None, shapes: Vec::new(), same: Default::default(), flat: false }
     }
 }
 

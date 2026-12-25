@@ -55,9 +55,18 @@ fn hips_of(keys: &[Key]) -> Vec<Option<[f32; 3]>> {
 /// A first draft shows how a person would stand in every key; the key changes in it only what it speaks about.
 fn redraw(keys: &[Key], at: &[usize], draft: &Motion) -> Vec<Solved> {
     keys.iter().zip(at).zip(hips_of(keys)).map(|((k, &f), h)| {
-        let w: Vec<Quat> = draft.rotations[f].iter().map(|q| Quat::from_array(*q)).collect();
+        let mut w: Vec<Quat> = draft.rotations[f].iter().map(|q| Quat::from_array(*q)).collect();
         let mut k = k.clone();
         k.hips = k.hips.or(h);
+        // Arms that hold each other can do so anywhere, also in front of the face: they begin where a plain person has them.
+        if crate::places::across(&k) {
+            let plain = solve::solve(&k, None);
+            let roles = solve::roles();
+            if let Some(c) = roles.iter().position(|r| r == "chest").filter(|_| roles.len() == w.len()) {
+                let turn = w[c] * plain.world[c].inverse();
+                for (i, r) in roles.iter().enumerate() { if ["clavicle.", "arm.", "forearm.", "hand."].iter().any(|x| r.starts_with(x)) { w[i] = turn * plain.world[i]; } }
+            }
+        }
         let mut s = solve::solve(&k, Some((Vec3::from(draft.root[f]), &w)));
         (s.points, s.turns) = solve::asked(&k);
         s
@@ -65,8 +74,34 @@ fn redraw(keys: &[Key], at: &[usize], draft: &Motion) -> Vec<Solved> {
 }
 
 /// Several takes of the same idea. They pass near the keys, not through them: `whole` finishes that on the real body.
+///
+/// A body that stands at the end of a clip has come to rest there. The brain is told so: it hears the first and the last pose a little
+/// longer than they are shown. Who runs through the picture goes on running.
 pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>, String), Box<dyn std::error::Error>> {
     if let Brain::Given(mo) = &o.brain { return Ok((vec![mo.as_ref().clone()], "from a recording".into())); }
+    const REST: usize = 9;
+    let n = keys.len();
+    if matches!(o.brain, Brain::Nobody) || n < 2 || (keys[n - 1].t - keys[0].t) * FPS + 2.0 * REST as f32 > 299.0 { return through(keys, poses, o); }
+    let at = hips_of(keys);
+    let still = |a: usize, b: usize| match (at[a], at[b]) { (Some(p), Some(q)) => (p[0] - q[0]).hypot(p[2] - q[2]) < 0.4 * (keys[b].t - keys[a].t).abs(), _ => true };
+    let long = REST as f32 / FPS;
+    let (first, last) = (still(0, 1), still(n - 2, n - 1));
+    let (mut k, mut p) = (keys.to_vec(), poses.to_vec());
+    if last { let mut x = k[n - 1].clone(); x.t += long; k.push(x); p.push(p[n - 1].clone()); }
+    if first { let mut x = k[0].clone(); x.t -= long; k.insert(0, x); p.insert(0, p[0].clone()); }
+    let (mut all, said) = through(&k, &p, o)?;
+    let shown = ((keys[n - 1].t - keys[0].t) * FPS).round() as usize + 1;
+    let from = if first { REST } else { 0 };
+    for mo in &mut all {
+        let to = (from + shown).min(mo.root.len());
+        mo.root = mo.root[from..to].to_vec();
+        mo.rotations = mo.rotations[from..to].to_vec();
+        if mo.contacts.len() >= to { mo.contacts = mo.contacts[from..to].to_vec(); }
+    }
+    Ok((all, said))
+}
+
+fn through(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>, String), Box<dyn std::error::Error>> {
     if keys.len() < 2 { return Err("a motion needs at least two keys".into()); }
     if keys.windows(2).any(|w| w[1].t <= w[0].t) { return Err("key times must grow".into()); }
     if keys.iter().any(|k| !k.t.is_finite()) { return Err("a key time is not a number".into()); }

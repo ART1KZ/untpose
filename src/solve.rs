@@ -85,7 +85,7 @@ impl Key {
         self.hips_yaw.or((!feet.is_empty()).then(|| feet.iter().sum::<f32>() / feet.len() as f32))
     }
     /// Does it speak about more of the body than the pelvis, the hands and the feet?
-    pub fn whole(&self) -> bool { self.trunk() || self.hips_lean.is_some() || self.head.is_some() || self.elbow_l.is_some() || self.elbow_r.is_some() || self.knee_l.is_some() || self.knee_r.is_some() }
+    pub fn whole(&self) -> bool { crate::places::across(self) || self.trunk() || self.hips_lean.is_some() || self.head.is_some() || self.elbow_l.is_some() || self.elbow_r.is_some() || self.knee_l.is_some() || self.knee_r.is_some() }
 }
 
 /// A trunk may lean so far without being asked, in radians.
@@ -96,6 +96,7 @@ enum Goal { Point(usize, Vec3, f32), Axis(usize, Vec3, Vec3, f32),
     /// place would run away from the hand with it.
     Lay(usize, Vec3, f32), Turn(usize, Vec3, Vec3, f32) }
 
+#[derive(Clone)]
 pub struct Solved { pub root: Vec3, pub world: [Quat; N], #[cfg_attr(not(test), allow(dead_code))] pub pos: [Vec3; N], #[cfg_attr(not(test), allow(dead_code))] pub misses: BTreeMap<&'static str, f32>,
     /// Joints whose place and joints whose turn the key speaks about.
     pub points: Vec<&'static str>, pub turns: Vec<&'static str>, pub heading: bool }
@@ -204,7 +205,12 @@ pub fn solve(k: &Key, from: Option<(Vec3, &[Quat])>) -> Solved {
     for step in 0..80 {
         let (w, p) = forward(root, &local);
         goals.truncate(fixed);
-        if let Some(l) = look { goals.push(Goal::Axis(id("head"), Vec3::Z, (l - p[id("head")] - Vec3::Y * 0.08).normalize_or_zero(), 1.0)); }
+        if let Some(l) = look {
+            let way = (l - p[id("head")] - Vec3::Y * 0.08).normalize_or_zero();
+            goals.push(Goal::Axis(id("head"), Vec3::Z, way, 1.0));
+            // Eyes that look somewhere keep the horizon level: a head may only fall to a shoulder when somebody says so.
+            goals.push(Goal::Axis(id("head"), Vec3::X, Vec3::Y.cross(way).normalize_or(Vec3::X), 0.4));
+        }
         for s in ['l', 'r'] {
             let Some((joint, at, palm, fingers)) = crate::places::sketch(k, s) else { continue };
             let (j, h) = (id(&joint), id(&format!("hand.{s}")));
@@ -366,6 +372,15 @@ mod tests {
         assert!(s.root.y > 0.95, "sits at {}", s.root.y);
         assert!((s.root.z - 0.02).abs() < 0.05, "hips are {} m behind the feet", 0.02 - s.root.z);
         assert!((s.pos[id("head")].z - s.root.z).abs() < 0.12);
+    }
+
+    #[test]
+    fn eyes_that_go_aside_do_not_let_the_head_fall() {
+        for (yaw, at) in [(40.0, [-1.5, 1.4, 1.5]), (-30.0, [2.0, 1.2, 1.0]), (0.0, [1.5, 0.6, 1.0])] {
+            let k: Key = serde_json::from_str(&format!(r#"{{"t":0,"hips":[0,1.0,0],"chest_yaw":{yaw},"look":{at:?}}}"#)).unwrap();
+            let side = solve(&k, None).world[id("head")] * Vec3::X;
+            assert!(side.y.abs() < 0.12, "chest at {yaw}, eyes at {at:?}: the head leans {:.0} degrees", side.y.asin().to_degrees());
+        }
     }
 
     #[test]

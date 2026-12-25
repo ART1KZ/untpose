@@ -20,6 +20,7 @@ mod field;
 mod files;
 mod fill;
 mod fingers;
+mod follow;
 mod gait;
 mod guide;
 mod hand;

@@ -164,6 +164,9 @@ pub fn find(m: &Model, r: &Rig, keys: &mut [Key]) -> Result<(), String> {
     Ok(())
 }
 
+/// Does a hand lie on the other arm? Then the arms carry each other, and only the whole pose tells where both of them are.
+pub fn across(k: &Key) -> bool { [&k.touch_l, &k.touch_r].into_iter().flatten().any(|t| matches!(t.as_str(), "arm" | "forearm" | "hand" | "shoulder")) }
+
 pub fn known(name: &str) -> Result<(), String> { if on_thing(name).is_some() || PLACES.iter().any(|p| p.0 == name) { Ok(()) } else { Err(format!("no place '{name}' to touch, there are: {}; or a thing on the body as name:0.8:front, back, over or under, and name:0.8:front:0.5 half way to its upper edge", PLACES.map(|p| p.0).join(", "))) } }
 
 /// The place as the hand on side `s` (`l` or `r`) finds it: the joints it may belong to, best first, then where, out and fingers.

@@ -41,7 +41,7 @@ fn lumps(m: &Model, r: &Rig, unit: f32) -> Vec<Lump> {
 }
 
 /// A weight on a spring whose other end goes along `path`: how far it is from there, frame by frame.
-fn swing(path: &[Vec3], fps: f32, often: f32, dies: f32, looped: bool) -> Vec<Vec3> {
+pub fn swing(path: &[Vec3], fps: f32, often: f32, dies: f32, looped: bool) -> Vec<Vec3> {
     let n = path.len();
     let last = n as i64 - 1;
     // Before its first frame and after its last one the body goes on as it went: it does not run into a wall.
