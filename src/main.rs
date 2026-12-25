@@ -58,6 +58,7 @@ type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn main() {
     memory::read_limit();
+    mcp::mind_the_parent();
     if let Err(e) = run() { eprintln!("error: {e}"); std::process::exit(1); }
 }
 

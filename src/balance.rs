@@ -89,7 +89,7 @@ fn airborne(m: &Model, r: &Rig, c: &Clip) -> Vec<(f32, bool)> {
 pub fn floating(m: &Model, r: &Rig, c: &Clip) -> Option<(usize, f32, usize)> {
     let air = airborne(m, r, c);
     let hangs: Vec<bool> = air.iter().map(|(up, falls)| *up > r.hip_height * 0.02 && !falls).collect();
-    let (a, z) = feet::runs(&hangs, 1).into_iter().max_by_key(|x| x.1 - x.0)?;
+    let (a, z) = feet::runs(&hangs, 0).into_iter().max_by_key(|x| x.1 - x.0)?;
     ((z - a) as f32 > c.fps * 0.17).then(|| { let mut v: Vec<f32> = air[a..=z].iter().map(|x| x.0).collect(); v.sort_by(f32::total_cmp); (a, v[v.len() / 2], z - a + 1) })
 }
 

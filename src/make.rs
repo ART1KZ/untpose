@@ -68,6 +68,9 @@ impl Script {
         let breath: Option<Vec<life::Breath>> = breath.map(serde_json::from_value).transpose().map_err(|e| format!("breath: {e}"))?;
         if let Some(b) = &breath { life::known(b)?; }
         if let Some((i, _)) = keys.iter().enumerate().find(|(_, k)| k.shoulders.is_some_and(|s| s.iter().any(|x| x.abs() > 1.0))) { return Err(format!("key {i}: shoulders go from -1 to 1, up and forward").into()); }
+        if let Some(i) = (1..keys.len()).find(|i| keys[*i].t.partial_cmp(&keys[i - 1].t) != Some(std::cmp::Ordering::Greater)) { return Err(format!("key {i} at {} s does not come after the one before it at {} s", keys[i].t, keys[i - 1].t).into()); }
+        // A hand that touches is where it touches, whatever point stands beside it.
+        for k in &mut keys { if k.touch_l.is_some() { k.hand_l = None; } if k.touch_r.is_some() { k.hand_r = None; } }
         let mut auto = [false; 2];
         for i in 1..keys.len() { for s in 0..2 {
             let of = |k: &Key| if s == 0 { k.touch_l.clone() } else { k.touch_r.clone() };

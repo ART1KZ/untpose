@@ -2,7 +2,7 @@
 //! missing here: every call runs the command and answers with its text and a picture.
 use crate::cli::{self, Command, Kind};
 use serde_json::{Value, json};
-use std::{io::{BufRead, Write}, path::{Component, Path, PathBuf}};
+use std::{collections::VecDeque, io::{BufRead, Write}, path::{Component, Path, PathBuf}, sync::{Arc, Condvar, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}};
 
 /// Where the picture of an answer comes from.
 enum Seen { Nothing, /** The command draws it itself. */ Show, /** It is what the command makes. */ Made, /** Another command draws what was made. */ By(&'static [&'static str]) }
@@ -71,7 +71,76 @@ fn inside(root: &Path, p: &str) -> Result<PathBuf, String> {
     if real.starts_with(root) { Ok(full) } else { Err(format!("'{p}' leads outside the served folder")) }
 }
 
-fn call(root: &Path, name: &str, a: &Value) -> Result<Vec<Value>, String> {
+/// The one command that runs at the moment, so that somebody who does not want it any more can end it.
+#[derive(Default)]
+struct Job { child: Mutex<Option<std::process::Child>>, id: Mutex<Option<Value>>, ended: AtomicBool }
+
+/// Longer than this no command of this program works on anything sensible.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(900);
+
+impl Job {
+    fn run(&self, me: &Path, args: &[String]) -> Result<String, String> {
+        use std::process::{Command, Stdio};
+        if self.ended.load(Relaxed) { return Err("cancelled".into()); }
+        let mut c = Command::new(me).args(args).env(ORPHAN, std::process::id().to_string()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+        // Both are read at once: a full pipe would stop the command.
+        fn read(from: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<String> { std::thread::spawn(move || { let mut b = Vec::new(); if let Some(mut f) = from { let _ = f.read_to_end(&mut b); } String::from_utf8_lossy(&b).trim().to_owned() }) }
+        let (out, err) = (read(c.stdout.take()), read(c.stderr.take()));
+        *lock(&self.child) = Some(c);
+        let start = std::time::Instant::now();
+        let status = loop {
+            let mut child = lock(&self.child);
+            let Some(c) = child.as_mut() else { return Err("cancelled".into()) };
+            if start.elapsed() > PATIENCE { let _ = c.kill(); }
+            if let Some(s) = c.try_wait().map_err(|e| e.to_string())? { *child = None; break s; }
+            drop(child);
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        };
+        let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+        if self.ended.load(Relaxed) { return Err("cancelled".into()); }
+        if status.success() { Ok(out) } else { Err(format!("{}{}", if out.is_empty() { String::new() } else { format!("{out}\n") }, if err.is_empty() { format!("the command ended with {status}") } else { err })) }
+    }
+    fn end(&self) { self.ended.store(true, Relaxed); if let Some(c) = lock(&self.child).as_mut() { let _ = c.kill(); } }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(std::sync::PoisonError::into_inner) }
+
+/// The name under which a command is told whose child it is.
+const ORPHAN: &str = "LIVEBONE_PARENT";
+
+/// A command whose server was killed ends too, instead of working on for nobody.
+pub fn mind_the_parent() {
+    if std::env::var_os(ORPHAN).is_none() { return; }
+    #[cfg(unix)]
+    std::thread::spawn(|| { let was = std::os::unix::process::parent_id(); loop { std::thread::sleep(std::time::Duration::from_secs(1)); if std::os::unix::process::parent_id() != was { std::process::exit(1); } } });
+}
+
+/// On Windows everything a program starts can be tied to it: when the last handle of the job goes, so do they.
+#[cfg(windows)]
+fn tie_children() {
+    use std::ffi::c_void;
+    #[repr(C)]
+    #[derive(Default)]
+    struct Limits { process_time: i64, job_time: i64, flags: u32, min: usize, max: usize, active: u32, affinity: usize, priority: u32, class: u32, io: [u64; 6], process_memory: usize, job_memory: usize, peak_process: usize, peak_job: usize }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateJobObjectW(a: *const c_void, name: *const u16) -> *mut c_void;
+        fn SetInformationJobObject(job: *mut c_void, class: i32, info: *const c_void, len: u32) -> i32;
+        fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
+        fn GetCurrentProcess() -> *mut c_void;
+    }
+    const KILL_ON_CLOSE: u32 = 0x2000;
+    let l = Limits { flags: KILL_ON_CLOSE, ..Default::default() };
+    // SAFETY: plain calls of the system with a structure of its own layout; the handle is meant to live as long as the process.
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if !job.is_null() && SetInformationJobObject(job, 9, (&raw const l).cast(), size_of::<Limits>() as u32) != 0 { AssignProcessToJobObject(job, GetCurrentProcess()); }
+    }
+}
+#[cfg(not(windows))]
+fn tie_children() {}
+
+fn call(root: &Path, job: &Job, name: &str, a: &Value) -> Result<Vec<Value>, String> {
     let (c, seen) = TOOLS.iter().find(|t| t.0 == name).and_then(|t| Some((command(t.0)?, &t.1))).ok_or_else(|| format!("unknown tool '{name}'"))?;
     let empty = serde_json::Map::new();
     let given = a.as_object().unwrap_or(&empty);
@@ -80,11 +149,7 @@ fn call(root: &Path, name: &str, a: &Value) -> Result<Vec<Value>, String> {
     let known: Vec<&str> = form["inputSchema"]["properties"].as_object().into_iter().flatten().map(|x| x.0.as_str()).collect();
     if let Some(x) = given.keys().find(|x| !known.contains(&x.as_str())) { return Err(format!("{name} knows no '{x}'{}; it has: {}", cli::near(x, known.iter().copied()).map_or(String::new(), |n| format!(", did you mean '{n}'?")), known.join(", "))); }
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let run = |args: Vec<String>| -> Result<String, String> {
-        let o = std::process::Command::new(&me).args(&args).output().map_err(|e| e.to_string())?;
-        let text = String::from_utf8_lossy(&o.stdout).trim().to_owned();
-        if o.status.success() { Ok(text) } else { Err(format!("{}{}", if text.is_empty() { String::new() } else { format!("{text}\n") }, String::from_utf8_lossy(&o.stderr).trim())) }
-    };
+    let run = |args: Vec<String>| job.run(&me, &args);
     let here = Temp::new();
     let (picture, spec) = (here.0.join("picture.jpg"), here.0.join("spec.json"));
     let text = |p: &Path| p.to_string_lossy().into_owned();
@@ -143,7 +208,7 @@ impl Drop for Temp { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.
 
 const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-fn answer(root: &Path, q: &Value) -> Option<Value> {
+fn answer(root: &Path, job: &Job, q: &Value) -> Option<Value> {
     let id = q.get("id").filter(|i| !i.is_null())?; // Notifications need no answer.
     let fail = |code: i32, m: String| json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": m}});
     let result = match q["method"].as_str() {
@@ -154,7 +219,7 @@ fn answer(root: &Path, q: &Value) -> Option<Value> {
         }
         Some("ping") => json!({}),
         Some("tools/list") => json!({"tools": tools()}),
-        Some("tools/call") => match call(root, q["params"]["name"].as_str().unwrap_or(""), &q["params"]["arguments"]) {
+        Some("tools/call") => match call(root, job, q["params"]["name"].as_str().unwrap_or(""), &q["params"]["arguments"]) {
             Ok(c) => json!({"content": c}),
             Err(e) => json!({"content": [{"type": "text", "text": e}], "isError": true}),
         },
@@ -168,10 +233,22 @@ pub fn serve(root: &str) -> Result<(), Box<dyn std::error::Error>> {
     let say = |v: &Value| { let mut o = std::io::stdout().lock(); let _ = writeln!(o, "{v}"); let _ = o.flush(); };
     let mut input = std::io::stdin().lock();
     let mut line = Vec::new();
-    let (send, work) = std::sync::mpsc::channel::<Value>();
-    // Long jobs run one after another beside the reader, so a ping is answered at once.
-    let folder = root.clone();
-    let worker = std::thread::spawn(move || for q in work { if let Some(a) = answer(&folder, &q) { say(&a); } });
+    tie_children();
+    // Long jobs run one after another beside the reader, so a ping is answered at once and a job can be called off.
+    let line_up: Arc<(Mutex<(VecDeque<Value>, bool)>, Condvar)> = Arc::default();
+    let running: Arc<Mutex<Arc<Job>>> = Arc::default();
+    let worker = { let (folder, line_up, running) = (root.clone(), line_up.clone(), running.clone()); std::thread::spawn(move || loop {
+        let q = {
+            let mut l = lock(&line_up.0);
+            loop { if let Some(q) = l.0.pop_front() { break q; } if l.1 { return; } l = line_up.1.wait(l).unwrap_or_else(std::sync::PoisonError::into_inner); }
+        };
+        let job = Arc::new(Job { id: Mutex::new(Some(q["id"].clone())), ..Default::default() });
+        *lock(&running) = job.clone();
+        let a = answer(&folder, &job, &q);
+        // Who has called it off does not want to hear of it.
+        if let Some(a) = a.filter(|_| !job.ended.load(Relaxed)) { say(&a); }
+        *lock(&job.id) = None;
+    }) };
     loop {
         line.clear();
         if input.read_until(b'\n', &mut line)? == 0 { break; }
@@ -179,11 +256,20 @@ pub fn serve(root: &str) -> Result<(), Box<dyn std::error::Error>> {
         match serde_json::from_slice::<Value>(&line) {
             Err(e) => say(&json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("not JSON: {e}")}})),
             Ok(q) if !q.is_object() => say(&json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "send one request per line"}})),
-            Ok(q) if q["method"] == "tools/call" => { let _ = send.send(q); }
-            Ok(q) => if let Some(a) = answer(&root, &q) { say(&a); }
+            Ok(q) if q["method"] == "tools/call" => { lock(&line_up.0).0.push_back(q); line_up.1.notify_one(); }
+            Ok(q) if q["method"] == "notifications/cancelled" => {
+                let id = &q["params"]["requestId"];
+                lock(&line_up.0).0.retain(|x| x["id"] != *id);
+                let job = lock(&running).clone();
+                if lock(&job.id).as_ref() == Some(id) { job.end(); }
+            }
+            Ok(q) => if let Some(a) = answer(&root, &Job::default(), &q) { say(&a); }
         }
     }
-    drop(send);
+    // Nobody listens any more: what waits is forgotten, what runs is ended.
+    { let mut l = lock(&line_up.0); l.0.clear(); l.1 = true; }
+    line_up.1.notify_all();
+    lock(&running).end();
     let _ = worker.join();
     Ok(())
 }
@@ -217,9 +303,9 @@ mod tests {
     #[test]
     fn a_word_nobody_knows_is_told() {
         let root = std::env::temp_dir().canonicalize().unwrap();
-        let e = call(&root, "move", &json!({"model": "a.glb", "out": "b.glb", "keys": [], "breth": []})).unwrap_err();
+        let e = call(&root, &Job::default(), "move", &json!({"model": "a.glb", "out": "b.glb", "keys": [], "breth": []})).unwrap_err();
         assert!(e.contains("breth") && e.contains("'breath'"), "{e}");
-        assert!(call(&root, "move", &json!({"model": "a.glb", "out": "b.glb", "recording": {"file": "../secret.bvh"}})).unwrap_err().contains("inside"));
+        assert!(call(&root, &Job::default(), "move", &json!({"model": "a.glb", "out": "b.glb", "recording": {"file": "../secret.bvh"}})).unwrap_err().contains("inside"));
     }
 
     #[test]

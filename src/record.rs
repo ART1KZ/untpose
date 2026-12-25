@@ -124,6 +124,7 @@ fn mirror(mo: &mut Motion) {
     let flip = |q: [f32; 4]| [q[0], -q[1], -q[2], q[3]];
     mo.rest = from.iter().map(|i| { let p = mo.rest[*i]; [-p[0], p[1], p[2]] }).collect();
     for p in &mut mo.root { p[0] = -p[0]; }
+    for c in &mut mo.contacts { c.swap(0, 1); }
     for f in &mut mo.rotations { *f = from.iter().map(|i| flip(f[*i])).collect(); }
 }
 

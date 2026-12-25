@@ -18,6 +18,8 @@ pub struct Part {
     pub bones: Vec<usize>,
     /// A thing on the body, not a piece of it.
     pub carried: bool,
+    /// How far a thick sleeve is squeezed before the arm in it touches anything.
+    pub padding: f32,
     /// The bone from which hair or cloth hangs.
     pub holder: Option<usize>,
     /// (mesh, vertex)
@@ -80,7 +82,7 @@ impl Body {
         let mut add = |name: &str, kind: Kind, bones: Vec<usize>, owner: &mut Vec<Option<usize>>| {
             if bones.is_empty() { return; }
             for b in &bones { owner[*b] = Some(parts.len()); }
-            parts.push(Part { name: name.to_owned(), kind, bones, holder: None, carried: false, verts: Vec::new(), tris: Vec::new() });
+            parts.push(Part { name: name.to_owned(), kind, bones, holder: None, carried: false, padding: 0.0, verts: Vec::new(), tris: Vec::new() });
         };
         let own = |list: &[&str]| -> Vec<usize> { m.order.iter().copied().filter(|i| r.roles.iter().any(|(k, v)| v == i && list.iter().any(|x| k == x || k.split('.').next() == Some(*x) && !x.contains('.') && !k.ends_with(".l") && !k.ends_with(".r")))).collect() };
         add("the body", Kind::Solid, own(&["hips", "spine", "chest", "upperchest", "neck", "clavicle.l", "clavicle.r"]), &mut owner);
@@ -172,6 +174,18 @@ impl Body {
         let rest = body.shape(m, &m.rest());
         body.sew(m, &rest, &owner);
         for p in &mut body.parts { sort(&mut p.tris, &rest); }
+        // An arm is as thick as an arm; what is more than that is a sleeve, and a sleeve gives way.
+        let (w, unit) = (World::of(m, &m.rest()), r.height / 1.65);
+        for i in 0..count {
+            let flesh = if body.parts[i].name.ends_with("upper arm") { 0.05 } else if body.parts[i].name.ends_with("forearm") { 0.043 } else { continue };
+            let line = body.line(m, &w, i);
+            let [a, b, ..] = line[..] else { continue };
+            let along = (b - a).normalize_or_zero();
+            let mut far: Vec<f32> = body.parts[i].verts.iter().map(|v| rest[v.0 as usize][v.1 as usize] - a).filter(|x| (0.25..0.9).contains(&(x.dot(along) / a.distance(b).max(1e-6)))).map(|x| x.reject_from_normalized(along).length() / unit).collect();
+            if far.len() < 8 { continue; }
+            far.sort_by(f32::total_cmp);
+            body.parts[i].padding = ((far[far.len() * 3 / 4] - flesh) * 0.8).clamp(0.0, 0.06) * unit;
+        }
         let solids: Vec<Option<Solid>> = body.parts.iter().map(|p| (p.kind == Kind::Solid).then(|| Solid::of(p, &rest))).collect();
         body.inside_at_rest = (0..count).map(|a| (0..count).map(|b| match &solids[b] {
             Some(near) if a != b => body.parts[a].verts.par_iter().map(|v| near.holds(rest[v.0 as usize][v.1 as usize])).collect(),
@@ -397,7 +411,7 @@ impl Body {
                     if let Some((d, at, i)) = self.into(a, b, &s, &solids, &w, unit) {
                         // Flesh gives way a little; hair, cloth and steel do not.
                         let flesh = self.parts[a].kind == Kind::Solid;
-                        let limit = match (flesh, self.joined[a][b]) { (true, true) if !self.trunk(a) && !self.trunk(b) => 0.05, (true, true) => 0.035, (true, false) => 0.012, _ => 0.007 } * unit;
+                        let limit = match (flesh, self.joined[a][b]) { (true, true) if !self.trunk(a) && !self.trunk(b) => 0.05, (true, true) => 0.035, (true, false) => 0.012, _ => 0.007 } * unit + if flesh { self.parts[a].padding + self.parts[b].padding } else { 0.0 };
                         if d > limit { found.push(Hit { a, b, frame: f, depth: d, frames: 1, seen: vec![f], at, how: "goes into", bone: { let v = self.parts[a].verts[i]; let mesh = &m.meshes[v.0 as usize]; mesh.skin.get(v.1 as usize).map_or(mesh.node, main_bone) } }); }
                     }
                 }
@@ -757,7 +771,7 @@ mod tests {
         let v = |i: usize| Vec3::new((i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2 & 1) as f32);
         let q = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
         let tris: Vec<(u32, [u32; 3])> = q.iter().flat_map(|f| [(0, [f[0], f[1], f[2]]), (0, [f[0], f[2], f[3]])]).collect();
-        let p = Part { name: String::new(), kind: Kind::Solid, bones: vec![0], holder: None, carried: false, verts: Vec::new(), tris };
+        let p = Part { name: String::new(), kind: Kind::Solid, bones: vec![0], holder: None, carried: false, padding: 0.0, verts: Vec::new(), tris };
         Solid::of(&p, &[(0..8).map(v).collect()])
     }
     #[test]
@@ -770,7 +784,7 @@ mod tests {
     fn an_open_end_does_not_confuse_it() {
         let mut c = cube();
         c.tris.truncate(10);
-        let c = { let s: Vec<Vec3> = c.tris.iter().flatten().copied().collect(); let p = Part { name: String::new(), kind: Kind::Solid, bones: vec![0], holder: None, carried: false, verts: Vec::new(), tris: (0..s.len() as u32 / 3).map(|i| (0, [i * 3, i * 3 + 1, i * 3 + 2])).collect() }; Solid::of(&p, &[s]) };
+        let c = { let s: Vec<Vec3> = c.tris.iter().flatten().copied().collect(); let p = Part { name: String::new(), kind: Kind::Solid, bones: vec![0], holder: None, carried: false, padding: 0.0, verts: Vec::new(), tris: (0..s.len() as u32 / 3).map(|i| (0, [i * 3, i * 3 + 1, i * 3 + 2])).collect() }; Solid::of(&p, &[s]) };
         assert!(c.holds(Vec3::splat(0.5)));
         assert!(!c.holds(Vec3::new(3.0, 0.5, 0.5)));
     }

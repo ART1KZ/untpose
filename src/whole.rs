@@ -189,7 +189,7 @@ impl Body1 {
                 let sewn = (0..b.parts.len()).filter(|q| b.sewn[p][*q]).fold(0u128, |s, q| s | bit(q));
                 // How deep is still a touch: flesh gives way, hair gives way more, steel does not. A skirt stands off further than at
                 // rest as soon as a leg bends, so a hand stays on top of it.
-                limits.push((0..b.parts.len()).map(|q| unit * if fields.shells & bit(q) != 0 { if b.parts[q].kind == Kind::Hair { 0.02 } else { 0.004 } } else if prop { 0.003 } else if b.joined[p][q] { 0.028 } else { 0.006 }).collect());
+                limits.push((0..b.parts.len()).map(|q| unit * if fields.shells & bit(q) != 0 { if b.parts[q].kind == Kind::Hair { 0.02 } else { 0.004 } } else if prop { 0.003 } else if b.joined[p][q] { 0.028 } else { 0.006 } + if prop || fields.shells & bit(q) != 0 { 0.0 } else { b.parts[p].padding + b.parts[q].padding }).collect());
                 let cell = r.height * if ci < arms && k == 2 { 0.008 } else { 0.012 };
                 let mut seen = std::collections::HashSet::new();
                 for v in &b.parts[p].verts {
@@ -330,7 +330,8 @@ fn raised(told: &[(usize, f32)], f: usize, fade: usize) -> f32 {
 
 /// By which side one part passes another, moment by moment; the key is (moving part, other part).
 /// The nearest way out changes sides in the middle of a crossing, so one side is chosen for all of it.
-type Sides = HashMap<(usize, usize), Vec<Option<Vec3>>>;
+/// In order, so that sums come out the same every time.
+type Sides = std::collections::BTreeMap<(usize, usize), Vec<Option<Vec3>>>;
 
 /// Most of the body is nowhere near one part of a limb: only what is within `more` of it is asked.
 fn close<'a>(b: &Body1, l: usize, part: usize, w: &World, p: &'a Placed, more: f32, skip: u128) -> Near<'a> {
@@ -1058,7 +1059,7 @@ pub fn unasked(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], c: &Clip, busy
         let (Some(hand), Some(arm)) = (r.get(&format!("hand.{side}")), r.get(&format!("arm.{side}"))) else { continue };
         let spoken: Vec<usize> = keys.iter().zip(marks).filter(|(k, _)| { let (hand, touch) = if side == "l" { (&k.hand_l, &k.touch_l) } else { (&k.hand_r, &k.touch_r) }; hand.is_some() || touch.as_deref().is_some_and(|t| t != crate::places::REST) }).map(|x| *x.1).collect();
         let up: Vec<bool> = w.iter().map(|w| w.at(hand).y > w.at(arm).y).collect();
-        for (a, z) in feet::runs(&up, 2) {
+        for (a, z) in feet::runs(&up, 1) {
             let long = (z - a) as f32 / c.fps;
             // Between two keys that speak of it somebody did say it.
             let told = |f: usize| spoken.iter().any(|x| *x <= f) && spoken.iter().any(|x| *x >= f);
@@ -1118,11 +1119,13 @@ pub fn lays(m: &Model, r: &Rig, body: &Body, keys: &[Key], marks: &[usize]) -> V
     let mut out: Vec<(usize, usize, crate::places::Lay)> = Vec::new();
     for s in ['l', 'r'] {
         let mut last: Option<&str> = None;
+        // The touch of this hand that goes on.
+        let mut open: Option<usize> = None;
         let hand = Hand::of(m, r, s);
         for (k, f) in keys.iter().zip(marks) {
             let now = if s == 'l' { k.touch_l.as_deref() } else { k.touch_r.as_deref() };
             match now {
-                Some(n) if last == now => if let Some(l) = out.last_mut() { let _ = n; l.1 = *f; },
+                Some(_) if last == now => if let Some(l) = open.and_then(|i: usize| out.get_mut(i)) { l.1 = *f; },
                 Some(n) => {
                     let l = match if s == 'l' { &k.spot_l } else { &k.spot_r } { Some(spot) => crate::places::Lay::on(m, r, spot, s), None => crate::places::Lay::of(m, r, body, n, s) };
                     if let Some(mut l) = l {
@@ -1133,10 +1136,11 @@ pub fn lays(m: &Model, r: &Rig, body: &Body, keys: &[Key], marks: &[usize]) -> V
                         if let Some((_, end, was)) = out.last().filter(|o| o.2.hand == l.hand && last.is_some_and(|x| x.split(':').next() == n.split(':').next() && n.contains(':') || k.slid[usize::from(s == 'r')] && o.2.bone == l.bone)).cloned() {
                             for g in end + 1..*f { let u = (g - end) as f32 / (*f - end) as f32; out.push((g, g, was.toward(&l, u * u * (3.0 - 2.0 * u)))); }
                         }
+                        open = Some(out.len());
                         out.push((*f, *f, l));
-                    }
+                    } else { open = None; }
                 }
-                None => {}
+                None => open = None,
             }
             last = now;
         }

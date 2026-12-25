@@ -6,9 +6,9 @@ use glam::{Quat, Vec3};
 /// Which words name it, how often it swings in a second on a grown person, how soon that dies away (1 is without any swing), and how
 /// far it goes, in metres. Clothes hold it, so all of this is less than on bare skin.
 const SOFT: [(&[&str], f32, f32, f32); 3] = [
-    (&["bust", "breast", "breasts", "boob", "boobs"], 5.2, 0.4, 0.014),
-    (&["butt", "buttock", "buttocks", "glute", "glutes"], 6.5, 0.5, 0.008),
-    (&["belly"], 5.5, 0.5, 0.008),
+    (&["bust", "breast", "breasts", "boob", "boobs"], 3.1, 0.3, 0.021),
+    (&["butt", "buttock", "buttocks", "glute", "glutes"], 4.5, 0.4, 0.011),
+    (&["belly"], 3.8, 0.4, 0.010),
 ];
 
 struct Lump { bone: usize, parent: usize, often: f32, dies: f32, most: f32, /** How much there is that can swing: a flat chest has hardly anything. */ full: f32, /** The joint and the middle of the flesh, from the bone it sits on. */ from: Vec3, middle: Vec3 }
@@ -97,7 +97,8 @@ pub fn settle(m: &Model, r: &Rig, c: &mut Clip, looped: bool, amount: f32) -> us
             let turned = w.rot(l.parent) * rest.rot(l.parent).inverse();
             let sinks = (Vec3::NEG_Y - turned * Vec3::NEG_Y) * unit * 0.006;
             let most = unit * l.most * l.full;
-            let d = (off[f] + sinks) * l.full * amount;
+            // Clothes take a good third of it.
+            let d = (off[f] + sinks) * l.full * amount * 0.62;
             let d = d.normalize_or_zero() * most * (d.length() / most).tanh();
             let lever = path[f] - w.m[l.parent].transform_point3(l.from);
             // A bone at the root of it turns, one in the middle of it is moved.
@@ -118,24 +119,32 @@ pub fn settle(m: &Model, r: &Rig, c: &mut Clip, looped: bool, amount: f32) -> us
 mod tests {
     use super::*;
 
+    /// Down while the body pushes off, for it stays behind; up in the air, where nothing weighs; down again at the landing, then it settles.
     #[test]
-    fn it_comes_later_swings_on_and_settles() {
-        // Somebody lands: down fast, then still for a second and a half.
-        let path: Vec<Vec3> = (0..60).map(|f| Vec3::Y * if f < 10 { 1.0 - 0.03 * f as f32 } else { 0.7 }).collect();
-        let off: Vec<f32> = swing(&path, 30.0, 5.2, 0.4, false).iter().map(|v| v.y).collect();
-        let low = off.iter().copied().fold(0.0, f32::min);
-        assert!(low < -0.006, "it does not swing on: {low}");
-        assert!(off[12..30].iter().any(|y| *y > 0.0005), "it does not come back over the middle");
-        assert!(off[45..].iter().all(|y| y.abs() < 0.0015), "it still swings after more than a second");
+    fn it_goes_through_a_jump_as_flesh_does() {
+        let (fps, g) = (60.0, 9.81f32);
+        // A quarter of a second to push off, four tenths in the air, a tenth to come to rest, then standing.
+        let (push, air, land) = (0.25f32, 0.4f32, 0.1f32);
+        let up = g * air / 2.0;
+        let y = |t: f32| if t < push { up * t * t / (2.0 * push) } else if t < push + air { let s = t - push; up * push / 2.0 + up * s - g * s * s / 2.0 } else { let s = (t - push - air).min(land); up * push / 2.0 - up * s + up * s * s / (2.0 * land) };
+        let path: Vec<Vec3> = (0..150).map(|f| Vec3::Y * y(f as f32 / fps)).collect();
+        let off: Vec<f32> = swing(&path, fps, 3.1, 0.3, false).iter().map(|v| v.y).collect();
+        let at = |t: f32| (t * fps) as usize;
+        let mean = |a: f32, z: f32| off[at(a)..at(z)].iter().sum::<f32>() / (at(z) - at(a)) as f32;
+        assert!(mean(0.08, push) < -0.005, "pushing off: {}", mean(0.08, push));
+        assert!(mean(push + 0.12, push + air) > 0.005, "in the air: {}", mean(push + 0.12, push + air));
+        let landed = push + air;
+        assert!(off[at(landed + 0.03)..at(landed + 0.25)].iter().copied().fold(0.0, f32::min) < -0.02, "the landing is not felt");
+        assert!(off[at(landed + 1.0)..].iter().all(|y| y.abs() < 0.004), "it still swings a second after the landing");
         // Who moves evenly or stands still has nothing to swing.
         let even: Vec<Vec3> = (0..60).map(|f| Vec3::X * 0.04 * f as f32).collect();
-        assert!(swing(&even, 30.0, 5.2, 0.4, false).iter().all(|v| v.length() < 0.001));
+        assert!(swing(&even, 30.0, 3.1, 0.3, false).iter().all(|v| v.length() < 0.001));
     }
 
     #[test]
     fn a_loop_stays_a_loop() {
         let path: Vec<Vec3> = (0..=30).map(|f| Vec3::Y * 0.03 * (f as f32 / 15.0 * std::f32::consts::TAU).cos()).collect();
-        let off = swing(&path, 30.0, 5.2, 0.4, true);
+        let off = swing(&path, 30.0, 3.1, 0.3, true);
         assert!(off[0].distance(off[30]) < 0.001, "{} and {}", off[0], off[30]);
     }
 }

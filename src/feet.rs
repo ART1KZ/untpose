@@ -78,12 +78,12 @@ pub fn standing(m: &Model, r: &Rig, c: &Clip, s: &Sole, hint: Option<&[bool]>, t
     runs
 }
 
-/// Stretches that are on, joined over gaps up to `gap`.
+/// Stretches that are on, joined over up to `gap` moments that are off.
 pub fn runs(on: &[bool], gap: usize) -> Vec<(usize, usize)> {
     let mut out: Vec<(usize, usize)> = Vec::new();
     for (i, x) in on.iter().enumerate() {
         if !x { continue; }
-        match out.last_mut() { Some(r) if i - r.1 <= gap => r.1 = i, _ => out.push((i, i)) }
+        match out.last_mut() { Some(r) if i - r.1 <= gap + 1 => r.1 = i, _ => out.push((i, i)) }
     }
     out
 }
@@ -178,4 +178,17 @@ pub fn stands(m: &Model, r: &Rig, c: &Clip, contacts: &[[bool; 2]], told: &[[boo
             (s.side, a, b, mid.iter().map(|w| s.ball_at(w)).sum::<Vec3>() / mid.len() as f32)
         }).collect::<Vec<_>>()
     }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neighbours_are_one_stretch() {
+        let on = [true, true, true, false, true, false, false, true];
+        assert_eq!(runs(&on, 0), [(0, 2), (4, 4), (7, 7)]);
+        assert_eq!(runs(&on, 1), [(0, 4), (7, 7)]);
+        assert_eq!(runs(&on, 2), [(0, 7)]);
+    }
 }
