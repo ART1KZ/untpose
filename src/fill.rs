@@ -51,16 +51,14 @@ fn hips_of(keys: &[Key]) -> Vec<Option<[f32; 3]>> {
 }
 
 /// A first draft shows how a person would stand in every key; the key changes in it only what it speaks about.
-/// `true` says that the brain has to hear of the whole pose.
-fn redraw(keys: &[Key], at: &[usize], draft: &Motion) -> Vec<(Solved, bool)> {
+fn redraw(keys: &[Key], at: &[usize], draft: &Motion) -> Vec<Solved> {
     keys.iter().zip(at).zip(hips_of(keys)).map(|((k, &f), h)| {
         let w: Vec<Quat> = draft.rotations[f].iter().map(|q| Quat::from_array(*q)).collect();
-        let bent = ["hips", "chest"].iter().filter_map(|r| draft.roles.iter().position(|x| x == r)).any(|i| (w[i] * Vec3::Y).angle_between(Vec3::Y) > solve::UNASKED + 0.1);
         let mut k = k.clone();
         k.hips = k.hips.or(h);
         let mut s = solve::solve(&k, Some((Vec3::from(draft.root[f]), &w)));
         (s.points, s.turns) = solve::asked(&k);
-        (s, k.whole() || bent)
+        s
     }).collect()
 }
 
@@ -77,9 +75,9 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>,
     if !matches!(o.brain, Brain::Nobody) {
         if n > 300 { return Err(format!("{:.1} s is too long for the motion brain: at most 10 s at a time", n as f32 / FPS).into()); }
         let mut spent = 0.0;
-        let mut think = |poses: &[(&Solved, bool)], takes: usize| -> Result<Vec<Motion>, Box<dyn std::error::Error>> {
+        let mut think = |poses: &[Solved], whole: bool, takes: usize| -> Result<Vec<Motion>, Box<dyn std::error::Error>> {
             let job = json!({"frames": n, "roles": solve::roles(), "seed": o.seed, "takes": takes, "steps": o.steps, "follow": o.follow, "brain": 3, "keys":
-                poses.iter().zip(&at).map(|((p, whole), f)| json!({"frame": f, "root": p.root.to_array(), "rotations": p.world.iter().map(|q| q.to_array()).collect::<Vec<_>>(),
+                poses.iter().zip(&at).map(|(p, f)| json!({"frame": f, "root": p.root.to_array(), "rotations": p.world.iter().map(|q| q.to_array()).collect::<Vec<_>>(),
                     "points": p.points, "turns": p.turns, "heading": p.heading, "whole": whole})).collect::<Vec<_>>()});
             // Whoever was asked before need not even be awake.
             let (a, old) = remembered(&job.to_string(), || match &o.brain {
@@ -95,12 +93,12 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>,
                 Ok(mo)
             }).collect::<Result<Vec<_>, serde_json::Error>>()?)
         };
-        let plain: Vec<(&Solved, bool)> = poses.iter().map(|p| (p, false)).collect();
         // The brain knows hands, feet, the pelvis and whole poses. What a key says about the trunk, an elbow or a knee is
-        // put into a pose the brain itself has drawn, so that it comes back as something a body does.
+        // put into the pose the brain itself has drawn there, so that it comes back as something a body does. The other keys
+        // then hold their drawn poses too: otherwise a bow that was asked for would begin long before its time.
         let done = if keys.iter().any(Key::whole) {
-            think(&plain, 1).and_then(|d| { let p = redraw(keys, &at, &d[0]); think(&p.iter().map(|x| (&x.0, x.1)).collect::<Vec<_>>(), o.takes) })
-        } else { think(&plain, o.takes) };
+            think(poses, false, 1).and_then(|d| think(&redraw(keys, &at, &d[0]), true, o.takes))
+        } else { think(poses, false, o.takes) };
         return match done {
             Err(_) if !why.is_empty() => Ok((vec![splines(poses, &at, n)], format!("no motion brain ({why}): plain curves between the keys, which look like a puppet"))),
             Err(e) => Err(e),

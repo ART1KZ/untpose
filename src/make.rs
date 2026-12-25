@@ -57,6 +57,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         feet::steps(m, r, &clip, &marks, &mut told);
         if let (Some(p), Some(node)) = (&s.thing, held) { prop::second_hand(m, r, &mut clip, p, node).map_err(|e| e.to_string())?; }
         let mut plan = whole::plan(m, r, keys, &marks, Vec3::from(mo.root[0]), held, false);
+        plan.within_reach(m, r, &clip);
         plan.stand(feet::stands(m, r, &clip, &mo.contacts, &told), r.floor, r.height / 1.65);
         if let (Some(p), Some(node)) = (&s.thing, held) { plan.second = whole::Second::of(m, r, p, node); }
         trace.step("plan", m, r, Some(&clip));

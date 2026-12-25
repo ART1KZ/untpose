@@ -20,9 +20,36 @@ pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, pub looks: Vec<(u
     /// The frames are separate poses, not a motion.
     pub apart: bool,
     /// Seconds of the clip before the part somebody will see, and how long that part is; notes speak about it only.
-    pub before: f32, pub shown: Option<f32> }
+    pub before: f32, pub shown: Option<f32>,
+    /// Hands that this body cannot bring where the keys want them: name, frame, how far they stay away.
+    pub short: Vec<(String, usize, f32)> }
 
 impl Plan {
+    /// The numbers of the keys are those of an average person. Where the arm of this body is shorter, the hand goes as far
+    /// as it goes in that direction; the trunk does not bend double for a few centimetres nobody meant.
+    pub fn within_reach(&mut self, m: &Model, r: &Rig, c: &Clip) {
+        let (rest, unit) = (World::of(m, &m.rest()), r.height / 1.65);
+        let limbs: Vec<[usize; 3]> = [["arm.l", "forearm.l", "hand.l"], ["arm.r", "forearm.r", "hand.r"], ["thigh.l", "shin.l", "foot.l"], ["thigh.r", "shin.r", "foot.r"]].iter()
+            .filter_map(|x| Some([r.get(x[0])?, r.get(x[1])?, r.get(x[2])?])).collect();
+        let hips: Vec<(usize, Vec3)> = self.points.iter().filter(|p| p.name == "hips").map(|p| (p.frame, p.to)).collect();
+        let mut short = Vec::new();
+        for p in &mut self.points {
+            let Some((l, elbow)) = limbs.iter().find_map(|l| (l[1] == p.bone).then_some((l, true)).or((l[2] == p.bone && !p.name.starts_with("foot")).then_some((l, false)))) else { continue };
+            if p.at != Vec3::ZERO { continue; }
+            let w = World::of(m, &c.frames[p.frame]);
+            let root = w.at(l[0]) + hips.iter().find(|h| h.0 == p.frame).map_or(Vec3::ZERO, |h| h.1 - w.at(r.roles["hips"]));
+            let (upper, lower) = (rest.at(l[0]).distance(rest.at(l[1])), rest.at(l[1]).distance(rest.at(l[2])));
+            let d = p.to - root;
+            // An elbow or a knee only tells the side.
+            if elbow { p.to = root + d.normalize_or(Vec3::NEG_Y) * upper; continue; }
+            let most = (upper + lower) * 0.985 + 0.02 * unit;
+            if d.length() <= most { continue; }
+            if !p.name.is_empty() { short.push((p.name.clone(), p.frame, d.length() - most)); }
+            p.to = root + d * (most / d.length());
+        }
+        self.short = short;
+    }
+
     /// A foot that a key speaks about stands where the key says, every other one where the source puts it.
     /// Two keys with two places mean a step between them, whatever the source thinks.
     pub fn stand(&mut self, stands: Vec<(usize, usize, usize, Vec3)>, floor: f32, unit: f32) {
@@ -547,6 +574,11 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         }
         if big < 0.004 && round > 6 { break; }
     }
+    if let Some(far) = plan.short.iter().max_by(|a, b| a.2.total_cmp(&b.2)) {
+        let mut when: Vec<String> = plan.short.iter().map(|x| if plan.apart { format!("pose {}", x.1) } else { format!("{:.2} s", x.1 as f32 / c.fps) }).collect();
+        when.dedup();
+        notes.push(format!("the arms of this body are too short for {} by up to {:.0} cm ({}): they reach that way as far as they can", if plan.short.iter().all(|x| x.0 == far.0) { &far.0 } else { "the hands" }, far.2 / r.metre * 100.0, when.join(", ")));
+    }
     for p in &plan.points {
         let when = if plan.apart { format!("in pose {}", p.frame) } else { format!("at {:.2} s", p.frame as f32 / c.fps) };
         let far = World::of(m, &c.frames[p.frame]).m[p.bone].transform_point3(p.at).distance(p.to);
@@ -602,6 +634,9 @@ pub fn solve_long(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields
 }
 
 /// Turns keys, told in metres of a person facing +Z, into wishes for this body.
+/// How far the head is from the pelvis on the person of the keys.
+const HEAD: f32 = 0.6;
+
 pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thing: Option<usize>, apart: bool) -> Plan {
     let rest = World::of(m, &m.rest());
     let hips = r.roles["hips"];
@@ -616,7 +651,12 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
         for (role, to, weight, name) in [("hips", key.hips, 20.0, "hips"), ("head", key.head, 15.0, "head"), ("hand.l", key.hand_l, 30.0, "hand.l"), ("hand.r", key.hand_r, 30.0, "hand.r"),
             ("forearm.l", key.elbow_l, 8.0, "elbow.l"), ("forearm.r", key.elbow_r, 8.0, "elbow.r"), ("shin.l", key.knee_l, 8.0, "knee.l"), ("shin.r", key.knee_r, 8.0, "knee.r")] {
             let (Some(to), Some(bone)) = (to, r.get(role)) else { continue };
-            p.points.push(Point { frame, bone, at: Vec3::ZERO, to: place(to), weight, name: name.into() });
+            let mut to = place(to);
+            // The head is as far from the pelvis as it is on this body.
+            if let (Some(hips_at), Some(h)) = (key.hips, key.head.filter(|_| name == "head")) {
+                to = place(hips_at) + turn * (Vec3::from(h) - Vec3::from(hips_at)) * rest.at(hips).distance(rest.at(bone)) / HEAD;
+            }
+            p.points.push(Point { frame, bone, at: Vec3::ZERO, to, weight, name: name.into() });
         }
         let mut axis = |bone: Option<usize>, v: Vec3, to: Vec3, weight: f32| if let Some(bone) = bone { p.axes.push(Axis { frame, bone, at: local(bone, v), to: to.normalize_or(v), weight }); };
         if key.hips_yaw.is_some() || key.hips_lean.is_some() { axis(Some(hips), r.forward, aim(key.hips_yaw.unwrap_or(0.0), key.hips_lean.unwrap_or(0.0)), 4.0); }
@@ -684,6 +724,7 @@ mod tests {
         let fields = Fields::of(m, r, &body);
         let marks: Vec<usize> = s.keys.iter().map(|k| ((k.t - s.keys[0].t) * 30.0).round() as usize).collect();
         let mut p = plan(m, r, &s.keys, &marks, Vec3::from(mo[0].root[0]), None, false);
+        p.within_reach(m, r, &c);
         p.stand(feet::stands(m, r, &c, &[], &crate::fill::told(&s.keys, c.frames.len())), r.floor, r.height / 1.65);
         let notes = solve(m, r, &mut c, &body, &fields, &p);
         (c, notes, body)
@@ -707,7 +748,17 @@ mod tests {
         let w = World::of(&m, &c.frames[18]);
         assert!(w.at(r.get("hand.r").unwrap()).distance(Vec3::new(-0.1, 1.1, 0.6) * k + Vec3::Y * r.floor) < 0.03);
         let (_, notes, _) = act(&m, &r, r#"[{"t":0},{"t":0.6,"hips":[0,0.95,0],"hand.r":[-0.1,1.1,2.5]}]"#);
-        assert!(notes.iter().any(|n| n.starts_with("hand.r")), "{notes:?}");
+        assert!(notes.iter().any(|n| n.contains("hand.r")), "{notes:?}");
+    }
+
+    #[test]
+    fn nobody_bends_double_because_an_arm_is_short() {
+        let (m, r) = person("short");
+        let (c, notes, _) = act(&m, &r, r#"[{"t":0,"hips":[0,0.98,0],"hand.l":[0.24,0.72,0.05],"hand.r":[-0.24,0.72,0.05]},{"t":0.6,"hips":[0,0.98,0]}]"#);
+        assert!(notes.iter().any(|n| n.contains("too short")), "{notes:?}");
+        let chest = r.get("chest").unwrap();
+        let up = World::of(&m, &m.rest()).rot(chest).inverse() * Vec3::Y;
+        assert!((World::of(&m, &c.frames[0]).rot(chest) * up).angle_between(Vec3::Y) < 0.35);
     }
 
     #[test]
