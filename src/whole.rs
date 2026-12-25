@@ -17,6 +17,8 @@ pub struct Second { hand: usize, at: Vec3, axis: Vec3, thing: usize, down: Vec3 
 /// What the motion has to do. Everything it leaves open stays as the source moves.
 #[derive(Default)]
 pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, pub looks: Vec<(usize, Vec3, f32)>, pub stands: Vec<Stand>, pub second: Option<Second>,
+    /// Where a held thing points between two keys that say it, within a cone: the source knows nothing of a sword in the hand.
+    pub blades: Vec<(usize, usize, Vec3)>,
     /// The frames are separate poses, not a motion.
     pub apart: bool,
     /// Seconds of the clip before the part somebody will see, and how long that part is; notes speak about it only.
@@ -449,6 +451,13 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     let v = w.rot(p.bone) * p.at;
                     for a in AXES { let mut row = st.row(); st.turn(&mut row, p.bone, v, a, 99); sum.add(&row, (p.to - v).dot(a), p.weight, 0.0); }
                 }
+                for (_, node, to) in plan.blades.iter().filter(|x| x.0 == f) {
+                    let v = w.m[*node].transform_vector3(Vec3::Y).normalize_or(*to);
+                    let off = v.angle_between(*to) - CONE;
+                    if off <= 0.0 { continue; }
+                    let to = Quat::from_axis_angle(v.cross(*to).normalize_or(v.any_orthonormal_vector()), off.min(0.6)) * v;
+                    for a in AXES { let mut row = st.row(); st.turn(&mut row, *node, v, a, 99); sum.add(&row, (to - v).dot(a), 4.0, 0.0); }
+                }
                 if let Some((h, axis)) = head { for (_, to, weight) in plan.looks.iter().filter(|x| x.0 == f) {
                     let v = w.rot(h) * axis;
                     let to = (*to - w.at(h) - Vec3::Y * 0.08 * unit).normalize_or(v);
@@ -591,6 +600,8 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
 }
 const ROUNDS: usize = 16;
 const PROX: f64 = 6.0;
+/// How freely a held thing may move between its keys, in radians.
+const CONE: f32 = 0.7;
 
 impl Second {
     pub fn of(m: &Model, r: &Rig, p: &Prop, node: usize) -> Option<Second> {
@@ -696,6 +707,13 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
         if Vec3::from(a).distance(b.into()) > 0.05 { continue; }
         for frame in at[0] + 1..at[1] { let u = (frame - at[0]) as f32 / (at[1] - at[0]) as f32; p.points.push(Point { frame, bone, at: Vec3::ZERO, to: place(a).lerp(place(b), u), weight: 10.0, name: String::new() }); }
     } } }
+    if let (Some(node), false) = (thing, apart) {
+        let told: Vec<(usize, Vec3)> = keys.iter().zip(marks).filter_map(|(k, f)| Some((*f, turn * Vec3::from(k.blade?).normalize_or_zero()))).collect();
+        for x in told.windows(2) { for f in x[0].0 + 1..x[1].0 {
+            let u = (f - x[0].0) as f32 / (x[1].0 - x[0].0) as f32;
+            p.blades.push((f, node, x[0].1.slerp(x[1].1, u * u * (3.0 - 2.0 * u))));
+        } }
+    }
     // The eyes go from one thing to the next; between two looks they are on the way.
     let looks: Vec<(usize, Vec3)> = keys.iter().zip(marks).filter_map(|(k, f)| Some((*f, place(k.look?)))).collect();
     if apart { p.looks = looks.into_iter().map(|x| (x.0, x.1, 2.5)).collect(); return p; }
