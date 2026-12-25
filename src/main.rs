@@ -19,6 +19,7 @@ mod model;
 mod motion;
 mod prop;
 mod render;
+mod rhythm;
 mod rig;
 mod solve;
 use glam::Vec3;
@@ -29,14 +30,14 @@ const HELP: &str = "livebone <command>
   look  <model.glb> [out.png]                       four views of the rest pose
   rig   <model.glb>                                 what every bone is for
   pose  <model.glb> <keys.json> <out.glb>           whole poses from a few hints, one frame per key
-  move  <model.glb> <keys.json> <out.glb> [--brain 127.0.0.1:8791] [--seed 1] [--takes 1] [--steps 12] [--follow 4]
+  move  <model.glb> <keys.json> <out.glb> [--brain 127.0.0.1:8791] [--seed 1] [--takes 1] [--steps 12] [--follow 4] [--snap 0..1]
                                                     a full motion through the keys
   face  <model.glb> <face.json> <out.glb> [--time 4] moods, gaze, blinking and lips, over a clip or over the rest pose
   walk  <model.glb> <out.glb> [--gait walk|trot|gallop] [--speed 1] [--time 3] [--seed 1]   any number of legs
   mcp   <folder>                                    serve these commands to an agent over stdio, inside one folder
   demo  <dog|spider> <out.glb>                      a simple rigged creature to try things on
   apply <model.glb> <motion.json> <out.glb>         put a motion on this model
-  fix   <model.glb> <out.glb> [--hands fist]        clean an existing clip: feet, elbows, snaps, hair and cloth
+  fix   <model.glb> <out.glb> [--hands fist] [--snap 0..1]  clean an existing clip: feet, elbows, snaps, hair and cloth
   check <model.glb> [--json]                        sliding, jumps, body and cloth passing through
   sheet <model.glb> <out.jpg> [--count 16]          frames of a clip side by side
   film  <model.glb> <out.gif>                       the clip as a moving picture
@@ -215,6 +216,11 @@ fn run() -> Res<()> {
                     if far > 0.01 { say!("  the second hand misses the handle by up to {:.0} cm: bring the hands closer", far * 100.0); }
                 }
                 if thing.is_some() { arms::clear(&m, &r, &mut clip, &caps, &['l', 'r']); }
+                let snap = num("--snap", 0.0);
+                if snap > 0.0 {
+                    let at = rhythm::snap(&m, &r, &mut clip, snap);
+                    if seed == o.seed { say!("  keys now at {}", marks.iter().map(|k| format!("{:.2}", at[*k] / clip.fps + keys[0].t)).collect::<Vec<_>>().join(", ")); }
+                }
                 for n in { let mut f = mood.clone().unwrap_or_default(); f.shift(-keys[0].t); face::act(&m, &r, &mut clip, &f)? } { say!("  {n}"); }
                 let chains = cloth::follow(&m, &r, &mut clip, false);
                 let score: f32 = check::run(&m, &r, &clip).iter().map(|p| 1.0 + p.amount / if p.unit == "cm" { 4.0 } else { 60.0 }).sum();
@@ -261,6 +267,7 @@ fn run() -> Res<()> {
             }
             feet::plant(&m, &r, &mut clip, &[], &[], &[], looped);
             arms::clear(&m, &r, &mut clip, &cloth::body(&m, &r), &[]);
+            if !looped { rhythm::snap(&m, &r, &mut clip, num("--snap", 0.0)); }
             if looped { limb::close_loop(&mut clip); }
             cloth::follow(&m, &r, &mut clip, looped);
             if looped { limb::close_loop(&mut clip); }
