@@ -65,6 +65,7 @@ fn eyes_on(m: &Model, r: &Rig, rest: &World, name: &str) -> Result<(usize, Vec3)
     }
     if let Some(b) = r.get(name) { return Ok((b, Vec3::ZERO)); }
     let (n, along) = name.split_once(':').map_or((name, Some(0.5)), |(n, a)| (n, a.parse::<f32>().ok().filter(|a| (0.0..=1.0).contains(a))));
+    if let Some(b) = m.room.iter().find(|b| b.name == n) { let (a, axis, long) = b.longest(r); return Ok(from(b.node, a + axis * long * along.unwrap_or(0.5))); }
     let node = things(m, r).into_iter().find(|t| t.name == n).and_then(|_| m.find(n));
     match (node, along) {
         (Some(node), Some(a)) => {
@@ -115,33 +116,50 @@ pub fn things(m: &Model, r: &Rig) -> Vec<Thing> {
 pub fn find(m: &Model, r: &Rig, keys: &mut [Key]) -> Result<(), String> {
     let rest = World::of(m, &m.rest());
     for k in keys.iter_mut() { if let Some(crate::solve::Look::At(n)) = &k.look { k.look_on = Some(eyes_on(m, r, &rest, n)?); } }
-    for k in keys { for (s, touch, spot) in [('l', &k.touch_l, &mut k.spot_l), ('r', &k.touch_r, &mut k.spot_r)] {
+    let start = keys.first().and_then(|k| k.hips).map_or([0.0; 2], |h| [h[0], h[2]]);
+    for k in keys { for (s, touch, grip, spot) in [('l', &k.touch_l, &k.grip_l, &mut k.spot_l), ('r', &k.touch_r, &k.grip_r, &mut k.spot_r)] {
         let Some((name, along, side, across)) = touch.as_deref().and_then(on_thing) else { continue };
         let things = || match things(m, r) { t if t.is_empty() => "nothing; `livebone carry` puts a thing on it".to_owned(), t => t.into_iter().map(|t| t.name).collect::<Vec<_>>().join(", ") };
-        let node = m.nodes.iter().position(|n| n.name == name).ok_or_else(|| format!("no thing '{name}' to touch; this model carries: {}", things()))?;
+        let node = m.nodes.iter().position(|n| n.name == name).ok_or_else(|| format!("no thing '{name}' to touch; this model carries: {}{}", things(), if m.room.is_empty() { "; what stands around it is told in \"room\"".to_owned() } else { format!("; in the room: {}", m.room.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ")) }))?;
+        let block = m.room.iter().find(|b| b.node == node);
         let tris = shape_of(m, &rest, node);
         if tris.is_empty() { return Err(format!("'{name}' has no shape of its own; this model carries: {}", things())); }
-        let (a, axis, long) = longest(r, &tris);
+        let (a, axis, long) = block.map_or_else(|| longest(r, &tris), |b| b.longest(r));
         // Across it the middle of what is there.
         let near: Vec<Vec3> = tris.iter().filter(|t| { let u: Vec<f32> = t.iter().map(|p| (*p - a).dot(axis) / long).collect(); u.iter().copied().fold(f32::MAX, f32::min) <= along + 0.02 && u.iter().copied().fold(f32::MIN, f32::max) >= along - 0.02 }).flatten().copied().collect();
         let at = a + axis * long * along;
         let mid = near.iter().map(|p| *p - axis * (*p - at).dot(axis)).fold((Vec3::MAX, Vec3::MIN), |x, p| (x.0.min(p), x.1.max(p)));
         let mid = if near.is_empty() { at } else { (mid.0 + mid.1) * 0.5 };
-        let way = match side { "front" => r.forward, "back" => -r.forward, "over" => Vec3::Y, _ => Vec3::NEG_Y };
+        // The front of what stands in the room is the side the body is on.
+        let here = Vec3::from(k.hips.unwrap_or([start[0], 1.0, start[1]])) - Vec3::new(start[0], 0.0, start[1]);
+        let here = rest.at(r.roles["hips"]).with_y(r.floor) + glam::Quat::from_rotation_y(r.forward.x.atan2(r.forward.z)) * here * r.hip_height;
+        let toward = block.map(|b| { let d = here - b.middle; let d = Vec3::new(d.x, 0.0, d.z); (d - axis * d.dot(axis)).normalize_or(-r.forward) });
+        let front = toward.unwrap_or(r.forward);
+        let way = match side { "front" => front, "back" => -front, "over" => Vec3::Y, _ => Vec3::NEG_Y };
         let out = (way - axis * way.dot(axis)).normalize_or(way);
         let k_ = r.hip_height;
         let over = { let v = axis.cross(out); let up = if out.y.abs() < 0.7 { Vec3::Y } else { r.forward }; if v.dot(up) < 0.0 { -v } else { v } };
         let edge = near.iter().map(|p| (*p - mid).dot(over) * across.signum()).fold(0.0, f32::max);
         let mid = mid + over * edge * across;
-        let spot_at = tris.iter().filter_map(|t| pierce(mid + out * 0.4 * k_, mid - out * 0.1 * k_, *t)).min_by(|x, y| x.distance_squared(mid + out * 0.4 * k_).total_cmp(&y.distance_squared(mid + out * 0.4 * k_))).unwrap_or(mid);
+        let spot_at = block.map_or_else(|| tris.iter().filter_map(|t| pierce(mid + out * 0.4 * k_, mid - out * 0.1 * k_, *t)).min_by(|x, y| x.distance_squared(mid + out * 0.4 * k_).total_cmp(&y.distance_squared(mid + out * 0.4 * k_))).unwrap_or(mid), |b| b.spot(r, along, out, over, across));
         // Fingers go across it: over the top they reach away from the body, below it too, in front they hang down, behind they stand up.
-        let want = match side { "front" => Vec3::NEG_Y, "back" => Vec3::Y, _ => r.forward };
+        // A palm against a wall has its fingers up, one on a table has them away from the body.
+        let want = match (side, toward) { ("front" | "back", Some(_)) => Vec3::Y, (_, Some(t)) => -t, ("front", _) => Vec3::NEG_Y, ("back", _) => Vec3::Y, _ => r.forward };
         let fingers = (want - axis * want.dot(axis) - out * want.dot(out)).normalize_or(axis);
-        let bone = { let mut b = m.nodes[node].parent; while let Some(i) = b { if r.roles.values().any(|x| *x == i) { break; } b = m.nodes[i].parent; } b.unwrap_or(r.roles["hips"]) };
+        let bone = if block.is_some() { node } else { let mut b = m.nodes[node].parent; while let Some(i) = b { if r.roles.values().any(|x| *x == i) { break; } b = m.nodes[i].parent; } b.unwrap_or(r.roles["hips"]) };
         let q = rest.rot(bone).inverse();
         let turn = glam::Quat::from_rotation_y(r.forward.x.atan2(r.forward.z)).inverse();
-        *spot = Some(Found { node, bone, around: side != "front", spot: rest.m[bone].inverse().transform_point3(spot_at + out * 0.002 * k_), out: q * out, fingers: q * fingers, axis: q * axis, plain: (turn * (spot_at - rest.at(r.roles["hips"])) / k_, turn * out, turn * fingers) });
+        *spot = Some(Found { node, bone, around: match block { None => side != "front", Some(_) => grip.as_deref().is_some_and(|g| g.starts_with("grip:")) }, spot: rest.m[bone].inverse().transform_point3(spot_at + out * 0.002 * k_), out: q * out, fingers: q * fingers, axis: q * axis, plain: (turn * (spot_at - rest.at(r.roles["hips"])) / k_, turn * out, turn * fingers) });
         let _ = s;
+        // The first sketch of the pose is told where the wrist goes in the room, for the pelvis moves and the thing does not.
+        if block.is_some() {
+            let f = spot.as_ref().map(|f| f.plain);
+            if let Some((at, out, fingers)) = f {
+                let wrist = at + out * 0.025 - fingers * 0.085;
+                let hand = Some([wrist.x + start[0], wrist.y + 1.0, wrist.z + start[1]]);
+                if s == 'l' { k.hand_l = hand; } else { k.hand_r = hand; }
+            }
+        }
     } }
     Ok(())
 }
@@ -158,7 +176,7 @@ fn seen(name: &str, s: char) -> Option<(Vec<String>, Vec3, Vec3, Vec3)> {
 
 /// For the first sketch of a pose: the joint of the plain body, where the wrist is from there, where the palm and the fingers point.
 pub fn sketch(k: &Key, s: char) -> Option<(String, Vec3, Vec3, Vec3)> {
-    if let Some(f) = if s == 'l' { &k.spot_l } else { &k.spot_r } { let (at, out, fingers) = f.plain; return Some(("hips".into(), at + out * 0.025 - fingers * 0.085, -out, fingers)); }
+    if let Some(f) = if s == 'l' { &k.spot_l } else { &k.spot_r } { if f.bone == f.node { return None; } let (at, out, fingers) = f.plain; return Some(("hips".into(), at + out * 0.025 - fingers * 0.085, -out, fingers)); }
     let (joints, at, out, fingers) = seen(if s == 'l' { k.touch_l.as_deref()? } else { k.touch_r.as_deref()? }, s)?;
     Some((joints[0].clone(), at + out * 0.025 - fingers * 0.085, -out, fingers))
 }

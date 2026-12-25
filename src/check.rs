@@ -34,21 +34,24 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
         if long < (r.hip_height * 0.12).powi(2) { return 1.0; }
         if (c.x * d.x + c.z * d.z) / long < 0.42 { 0.3 } else { 1.0 }
     };
+    let ground = crate::room::Ground::of(m, r);
     for (name, points) in touching(m, r) {
         let at: Vec<Vec3> = (0..n).map(|f| low(&points, f)).collect();
+        // From here on the height is counted from what is under it, a step or the floor.
         let near = r.floor + r.hip_height * 0.022;
+        let high = |x: Vec3| x.y - (ground.at(x) - r.floor);
         // A tip that rests on the ground for a while may roll, but not travel.
         let (mut worst, mut f) = ((0.0f32, 0), 0);
         while f < n {
-            if at[f].y > near { f += 1; continue; }
+            if high(at[f]) > near { f += 1; continue; }
             let a = f;
-            while f + 1 < n && at[f + 1].y <= near { f += 1; }
+            while f + 1 < n && high(at[f + 1]) <= near { f += 1; }
             if (f - a) as f32 >= c.fps * 0.1 {
                 // A foot that turns on its ball or rolls over its toes has a spot that stays; one that slides has none.
                 let way: f32 = (a..f).map(|k| {
                     let still = points.iter().filter_map(|(bone, p)| {
                         let (x, y) = (w[k].m[*bone].transform_point3(*p), w[k + 1].m[*bone].transform_point3(*p));
-                        (x.y <= near).then(|| Vec3::new(y.x - x.x, 0.0, y.z - x.z).length())
+                        (high(x) <= near).then(|| Vec3::new(y.x - x.x, 0.0, y.z - x.z).length())
                     }).fold(f32::MAX, f32::min);
                     if still == f32::MAX { 0.0 } else { still * load(&name, k) }
                 }).filter(|d| d * c.fps > r.hip_height * 0.12).sum();
@@ -63,7 +66,7 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
             let both = soles.iter().any(|s| m.nodes[s.limb[2]].name == name) && soles.iter().filter(|s| m.nodes[s.limb[2]].name != name).any(|s| speed(s) > r.hip_height * 0.5);
             add(&mut out, "slides", name.clone(), f, worst.0 * cm, "cm", if both { "run fix; if it stays, both feet move at once here: keep one of them on its spot in both keys" } else { "run fix, or add a key where the foot lands" }, at[f]);
         }
-        let (f, y) = at.iter().enumerate().map(|(f, p)| (f, p.y - r.floor)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
+        let (f, y) = at.iter().enumerate().map(|(f, p)| (f, high(*p) - r.floor)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
         if y < -r.height * 0.008 { add(&mut out, "under the ground", name, f, -y * cm, "cm", "run fix, or raise the foot", at[f]); }
     }
 
@@ -141,6 +144,19 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
         let hint = format!("it has no weight from {from:.2} to {to:.2} s: give this stretch {by:.1} times as long (--natural does it), or move the hips less");
         out.push(Problem { what: "speeds up", part: "the body".into(), into: None, frame: a, frames: z - a + 1, amount: v, unit: "times harder than legs can push", hint, bone: None, at: hips, time: Some((from, to, by)) });
     }
+    // What stands in the room is hard: flesh gives way by a finger's breadth, not more.
+    for block in &m.room { for p in body.parts.iter().filter(|p| p.kind == Kind::Solid) {
+        let skin: Vec<(usize, Vec3)> = { let rest = World::of(m, &m.rest()); let mut seen = std::collections::HashSet::new(); p.verts.iter().filter_map(|v| {
+            let mesh = &m.meshes[v.0 as usize];
+            let bone = mesh.skin.get(v.1 as usize)?.iter().max_by(|a, b| a.1.total_cmp(&b.1))?.0 as usize;
+            let x = (rest.m[bone] * *mesh.bind.get(bone)?).transform_point3(mesh.pos[v.1 as usize]);
+            let k = (x / (0.02 * r.height)).floor().as_ivec3();
+            seen.insert((k.x, k.y, k.z)).then(|| (bone, rest.m[bone].inverse().transform_point3(x)))
+        }).collect() };
+        let deep: Vec<(f32, Vec3)> = w.par_iter().map(|w| skin.iter().filter_map(|(b, at)| { let x = w.m[*b].transform_point3(*at); Some((block.deep(x), x)) }).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((0.0, Vec3::ZERO))).collect();
+        let (f, (d, x)) = deep.iter().copied().enumerate().max_by(|a, b| a.1.0.total_cmp(&b.1.0)).unwrap_or((0, (0.0, Vec3::ZERO)));
+        if d > r.height * 0.017 { out.push(Problem { what: "goes into", part: p.name.clone(), into: Some(block.name.clone()), frame: f, frames: deep.iter().filter(|x| x.0 > r.height * 0.017).count(), amount: d * cm, unit: "cm", hint: "raise it, move it aside, or move the thing in \"room\"".into(), bone: Some(m.nodes[p.bones[0]].name.clone()), at: x, time: None }); }
+    } }
     for h in body.hits(m, r, c) {
         let (a, b) = (&body.parts[h.a], &body.parts[h.b]);
         let soft = |p: &touch::Part| matches!(p.kind, Kind::Hair | Kind::Cloth);

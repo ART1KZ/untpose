@@ -1,11 +1,11 @@
 //! Plants the feet: a standing foot neither slides, floats nor sinks.
-use crate::{limb::World, model::{Clip, Model}, rig::Rig};
+use crate::{limb::World, model::{Clip, Model}, rig::Rig, room::Ground};
 use glam::Vec3;
 
 #[derive(Clone, Debug)]
 pub struct Sole {
     /// 0 is the left foot, 1 the right one, also when there is only one.
-    pub side: usize, pub limb: [usize; 3], pub ball: Vec3, pub heel: Vec3, points: Vec<(usize, Vec3)>, floor: f32 }
+    pub side: usize, pub limb: [usize; 3], pub ball: Vec3, pub heel: Vec3, points: Vec<(usize, Vec3)>, ground: Ground }
 
 /// The underside of each foot, taken from the mesh so that thick boots and bare feet both work. Looked for once.
 pub fn soles<'a>(m: &Model, r: &'a Rig) -> &'a [Sole] { r.soles.get_or_init(|| find_soles(m, r)) }
@@ -41,14 +41,14 @@ fn find_soles(m: &Model, r: &Rig) -> Vec<Sole> {
         let ball = inv.transform_point3(back.lerp(front, 0.78));
         let heel = inv.transform_point3(back);
         let points = pts.iter().map(|(b, p)| (*b, w.m[*b].inverse().transform_point3(*p))).collect();
-        Some(Sole { side, limb: [thigh, shin, foot], ball, heel, points, floor: r.floor })
+        Some(Sole { side, limb: [thigh, shin, foot], ball, heel, points, ground: Ground::of(m, r) })
     }).collect()
 }
 
 impl Sole {
     pub fn points(&self) -> impl Iterator<Item = (usize, Vec3)> + '_ { self.points.iter().copied() }
     /// Height of the lowest point over the ground.
-    pub fn lowest(&self, w: &World) -> f32 { -self.floor + self.points.iter().map(|(b, p)| w.m[*b].transform_point3(*p).y).fold(f32::MAX, f32::min) }
+    pub fn lowest(&self, w: &World) -> f32 { self.points.iter().map(|(b, p)| { let x = w.m[*b].transform_point3(*p); x.y - self.ground.at(x) }).fold(f32::MAX, f32::min) }
     pub fn ball_at(&self, w: &World) -> Vec3 { w.m[self.limb[2]].transform_point3(self.ball) }
     pub fn heel_at(&self, w: &World) -> Vec3 { w.m[self.limb[2]].transform_point3(self.heel) }
 }
@@ -67,7 +67,7 @@ pub fn standing(m: &Model, r: &Rig, c: &Clip, s: &Sole, hint: Option<&[bool]>, t
         let slow = speed < unit * if hint.is_some_and(|h| h[f]) { 1.0 } else { 0.4 };
         // Where the source itself says that the foot rests, a few centimetres more come from other proportions, not from a step.
         let more = if hint.is_some_and(|h| h[f]) { 1.7 } else { 1.0 };
-        told.is_some_and(|t| t[f]) || slow && low < unit * 0.07 * more && b.y - r.floor < unit * 0.12 * more
+        told.is_some_and(|t| t[f]) || slow && low < unit * 0.07 * more && b.y - s.ground.at(b) < unit * 0.12 * more
     }).collect();
     let gap = (c.fps * 0.08) as usize;
     fill_gaps(&mut on, true, gap);

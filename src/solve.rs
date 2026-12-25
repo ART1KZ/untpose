@@ -29,7 +29,11 @@ pub struct Foot {
     #[serde(default)] pub heel: f32,
     /// Height of the whole foot over the ground.
     #[serde(default)] pub up: f32,
+    /// How high what it stands on is over the floor: a step, a bench. Found in the room, not told.
+    #[serde(skip)] pub on: f32,
 }
+
+impl Foot { pub fn stands(&self) -> bool { self.up - self.on < 0.02 } }
 
 /// Where the eyes go: a point of the room, or something that moves along: a hand, a thing on the body, ahead or down.
 #[derive(Clone, Debug, Deserialize)]
@@ -181,7 +185,7 @@ pub fn solve(k: &Key, from: Option<(Vec3, &[Quat])>) -> Solved {
     }
     // What nobody asked about stays natural: weight over the feet, back upright.
     if k.hips.is_none() && from.is_none() {
-        let feet: Vec<[f32; 2]> = [k.foot_l, k.foot_r].iter().flatten().filter(|f| f.up < 0.05).map(|f| f.at).collect();
+        let feet: Vec<[f32; 2]> = [k.foot_l, k.foot_r].iter().flatten().filter(|f| f.up - f.on < 0.05).map(|f| f.at).collect();
         if !feet.is_empty() {
             let n = feet.len() as f32;
             let (x, z) = feet.iter().fold((0.0, 0.0), |s, p| (s.0 + p[0] / n, s.1 + p[1] / n));
@@ -330,7 +334,7 @@ mod tests {
 
     #[test]
     fn reaches_what_it_is_asked_for() {
-        let foot = |x, z| Some(Foot { at: [x, z], yaw: 0.0, heel: 0.0, up: 0.0 });
+        let foot = |x, z| Some(Foot { at: [x, z], yaw: 0.0, heel: 0.0, up: 0.0, on: 0.0 });
         let k = Key { hips: Some([0.0, 0.85, 0.0]), foot_l: foot(0.1, 0.25), foot_r: foot(-0.1, -0.2), hand_r: Some([-0.05, 1.3, 0.5]), ..Key::default() };
         let s = solve(&k, None);
         assert!(s.misses.is_empty(), "{:?}", s.misses);
@@ -338,7 +342,7 @@ mod tests {
 
     #[test]
     fn knees_never_bend_backwards() {
-        let k = Key { hips: Some([0.0, 0.6, 0.0]), foot_l: Some(Foot { at: [0.1, 0.0], yaw: 0.0, heel: 0.0, up: 0.0 }), foot_r: Some(Foot { at: [-0.1, 0.0], yaw: 0.0, heel: 0.0, up: 0.0 }), ..Key::default() };
+        let k = Key { hips: Some([0.0, 0.6, 0.0]), foot_l: Some(Foot { at: [0.1, 0.0], yaw: 0.0, heel: 0.0, up: 0.0, on: 0.0 }), foot_r: Some(Foot { at: [-0.1, 0.0], yaw: 0.0, heel: 0.0, up: 0.0, on: 0.0 }), ..Key::default() };
         let s = solve(&k, None);
         for side in ["l", "r"] { assert!(s.pos[id(&format!("shin.{side}"))].z > s.pos[id(&format!("foot.{side}"))].z); }
     }
@@ -357,7 +361,7 @@ mod tests {
 
     #[test]
     fn with_no_wishes_it_stands_upright_over_its_feet() {
-        let foot = |x| Some(Foot { at: [x, 0.02], yaw: 0.0, heel: 0.0, up: 0.0 });
+        let foot = |x| Some(Foot { at: [x, 0.02], yaw: 0.0, heel: 0.0, up: 0.0, on: 0.0 });
         let s = solve(&Key { foot_l: foot(0.1), foot_r: foot(-0.1), ..Key::default() }, None);
         assert!(s.root.y > 0.95, "sits at {}", s.root.y);
         assert!((s.root.z - 0.02).abs() < 0.05, "hips are {} m behind the feet", 0.02 - s.root.z);

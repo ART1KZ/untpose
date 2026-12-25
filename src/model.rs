@@ -57,7 +57,7 @@ impl Clip {
 
 /// Which command made a clip and whether both hands hold the thing in it. Kept in the file, so that advice fits the clip.
 #[derive(Clone, Default, Debug, PartialEq)]
-pub struct Origin { pub by: String, pub both_hands: bool }
+pub struct Origin { pub by: String, pub both_hands: bool, /** Where it was made. */ pub room: Vec<crate::room::Block> }
 
 /// Local transforms of every node plus the weights of the face shapes, by mesh.
 #[derive(Clone)]
@@ -75,6 +75,8 @@ pub struct Model {
     pub clips: Vec<Clip>,
     /// Faces the author of an avatar has put together: a name in small letters, and which shape of which mesh by how much.
     pub looks: Vec<(String, Vec<(usize, usize, f32)>)>,
+    /// What stands around the body. Nothing of it belongs to the file.
+    pub room: Vec<crate::room::Block>,
 }
 
 /// The faces a VRM file names, the older kind and the newer one.
@@ -313,7 +315,7 @@ impl Model {
         }
         let count: Vec<usize> = meshes.iter().map(|m| m.shapes.len()).collect();
         let looks = looks(&json, &pieces, &count);
-        let mut m = Model { nodes, order, is_bone, meshes, apart: Vec::new(), textures, clips: Vec::new(), looks };
+        let mut m = Model { nodes, order, is_bone, meshes, apart: Vec::new(), textures, clips: Vec::new(), looks, room: Vec::new() };
         for a in doc.animations() { let c = read_clip(&m, &a, &buffers)?; m.clips.push(c); }
         Ok(m)
     }
@@ -447,7 +449,7 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
     if frames.iter().any(|p: &Pose| p.local.iter().any(|t| !(t.t.is_finite() && t.r.is_finite() && t.s.is_finite()))) { return Err(format!("the clip '{name}' has values that are not numbers").into()); }
     let mut c = Clip::new(name, fps, frames);
     if let Some(v) = a.extras().as_ref().and_then(|e| serde_json::from_str::<serde_json::Value>(e.get()).ok()) {
-        c.origin = Origin { by: v["livebone"].as_str().unwrap_or("").to_owned(), both_hands: v["bothHands"] == true };
+        c.origin = Origin { by: v["livebone"].as_str().unwrap_or("").to_owned(), both_hands: v["bothHands"] == true, room: serde_json::from_value(v["room"].clone()).unwrap_or_default() };
     }
     Ok(c)
 }

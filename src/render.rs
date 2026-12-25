@@ -10,7 +10,7 @@ pub struct Camera { pub yaw: f32, pub pitch: f32, pub center: Vec3, pub height: 
 
 pub struct Canvas { pub w: usize, pub h: usize, pub rgb: Vec<u8> }
 
-struct Tri { p: [Vec3; 3], uv: [Vec2; 3], light: [f32; 3], mesh: usize }
+struct Tri { p: [Vec3; 3], uv: [Vec2; 3], light: [f32; 3], mesh: usize, /** Of something in the room: it does not hide the body behind it. */ room: bool }
 
 /// Every point of a picture is seen this many times across and down, so that edges are smooth.
 const FINE: usize = 2;
@@ -42,6 +42,7 @@ fn sharp(model: &Model, pose: &Pose, cam: Camera, w: usize, h: usize) -> Canvas 
     let tris: Vec<Tri> = model.meshes.par_iter().enumerate().flat_map_iter(|(i, mesh)| {
         let v = model.deform(mesh, i, pose, &world);
         let s: Vec<Vec3> = v.iter().map(|p| to_screen(*p)).collect();
+        let room = model.room.iter().any(|b| b.node == mesh.node);
         // A surface is round although it is made of flat pieces: every corner takes the middle of the pieces around it, unless there is a real edge.
         let same = mesh.same();
         let mut round = vec![Vec3::ZERO; v.len()];
@@ -54,7 +55,7 @@ fn sharp(model: &Model, pose: &Pose, cam: Camera, w: usize, h: usize) -> Canvas 
                 let n = round[same[k] as usize].normalize_or(flat);
                 0.62 + 0.38 * (if n.dot(flat) > 0.35 { n } else { flat } * to).dot(sun).max(0.0)
             });
-            Tri { p: [s[a], s[b], s[c]], uv: [mesh.uv[a], mesh.uv[b], mesh.uv[c]], light, mesh: i }
+            Tri { p: [s[a], s[b], s[c]], uv: [mesh.uv[a], mesh.uv[b], mesh.uv[c]], light, mesh: i, room }
         }).collect::<Vec<_>>()
     }).collect();
 
@@ -85,7 +86,9 @@ fn sharp(model: &Model, pose: &Pose, cam: Camera, w: usize, h: usize) -> Canvas 
             }
         }
         let mut z = vec![f32::NEG_INFINITY; w * rows];
-        for t in &tris { fill(model, t, out, &mut z, w, y0, rows); }
+        // Which points show the body: what stands before it is only a veil over them.
+        let mut own = vec![false; w * rows];
+        for t in &tris { fill(model, t, out, &mut z, &mut own, w, y0, rows); }
     });
     Canvas { w, h, rgb }
 }
@@ -105,7 +108,7 @@ fn shadows(model: &Model, world: &[glam::Mat4], pose: &Pose, floor: f32, tile: f
     v
 }
 
-fn fill(model: &Model, t: &Tri, out: &mut [u8], z: &mut [f32], w: usize, y0: usize, rows: usize) {
+fn fill(model: &Model, t: &Tri, out: &mut [u8], z: &mut [f32], own: &mut [bool], w: usize, y0: usize, rows: usize) {
     let [a, b, c] = t.p;
     let ymin = a.y.min(b.y).min(c.y).floor().max(y0 as f32);
     let ymax = a.y.max(b.y).max(c.y).ceil().min((y0 + rows) as f32 - 1.0);
@@ -138,8 +141,16 @@ fn fill(model: &Model, t: &Tri, out: &mut [u8], z: &mut [f32], w: usize, y0: usi
                 None if mesh.cut > 1.0 => continue,
                 None => mesh.color.map(|c| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8),
             };
-            z[k] = depth;
             let light = t.light[0] * u + t.light[1] * v + t.light[2] * q;
+            if t.room && own[k] {
+                // Once is enough, however many sides lie one behind the other.
+                own[k] = false;
+                z[k] = f32::MAX;
+                for (o, c) in out[k * 3..k * 3 + 3].iter_mut().zip(base) { *o = (f32::from(*o) * 0.7 + f32::from(c) * light * 0.3) as u8; }
+                continue;
+            }
+            z[k] = depth;
+            own[k] = !t.room;
             for (o, c) in out[k * 3..k * 3 + 3].iter_mut().zip(base) { *o = (c as f32 * light) as u8; }
         }
     }

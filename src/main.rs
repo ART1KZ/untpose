@@ -37,6 +37,7 @@ mod prop;
 mod record;
 mod render;
 mod rig;
+mod room;
 mod shape;
 mod soft;
 mod solve;
@@ -200,6 +201,11 @@ fn run() -> Res<()> {
         let b = ((end * c.fps).min(1e6) as usize + 1).clamp(a + 1, c.frames.len());
         c.frames = c.frames[a..b].to_vec();
     }
+    // A clip that was made between things is seen and judged between them.
+    if matches!(cmd, "check" | "sheet" | "film" | "fix" | "face") {
+        let room = pick(&m, a.maybe("clip")).map(|c| c.origin.room.clone()).unwrap_or_default();
+        room::furnish(&mut m, room);
+    }
     // One camera for the whole clip: what is raised or swung stays in the picture.
     let camera = |c: &model::Clip, w: usize, h: usize| -> Res<Shot> {
         let at = a.text("at").map(|n| part(&m, &r, n)).transpose()?;
@@ -248,14 +254,17 @@ fn run() -> Res<()> {
         }
         "pose" => {
             let out = file(2);
-            let make::Script { mut keys, thing, .. } = make::Script::read(file(1))?;
+            let mut script = make::Script::read(file(1))?;
+            let held = match &script.thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
+            script.furnish(&mut m, &r)?;
+            let make::Script { mut keys, thing, .. } = script;
             places::find(&m, &r, &mut keys)?;
-            let held = match &thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
             let solved = fill::solve_keys(&keys);
             let mo = motion::Motion { fps: 1.0, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0,
                 root: solved.iter().map(|s| s.root.to_array()).collect(), rotations: solved.iter().map(|s| s.world.iter().map(|q| q.to_array()).collect()).collect(), contacts: Vec::new() };
-            let mut clip = motion::apply(&m, &r, &mo, "keys")?;
-            clip.origin = model::Origin { by: "pose".into(), both_hands: thing.as_ref().is_some_and(|p| p.second.is_some()) };
+            let start = (!m.room.is_empty()).then(|| keys[0].hips.map_or([0.0; 2], |h| [h[0], h[2]]));
+            let mut clip = motion::apply_from(&m, &r, &mo, "keys", start)?;
+            clip.origin = model::Origin { by: "pose".into(), both_hands: thing.as_ref().is_some_and(|p| p.second.is_some()), room: m.room.clone() };
             let mut timed = keys.clone();
             for (i, k) in timed.iter_mut().enumerate() { k.t = i as f32; fill::ground(k); }
             make::hands(&m, &r, &mut clip, &timed)?;
@@ -263,7 +272,7 @@ fn run() -> Res<()> {
             let body = touch::Body::of(&m, &r);
             let fields = field::Fields::of(&m, &r, &body);
             let marks: Vec<usize> = (0..timed.len()).collect();
-            let mut plan = whole::plan(&m, &r, &timed, &marks, solved[0].root, held, true);
+            let mut plan = whole::plan(&m, &r, &timed, &marks, start.map_or(solved[0].root, |s| glam::Vec3::new(s[0], 0.0, s[1])), held, true);
             plan.lays = whole::lays(&m, &r, &body, &timed, &marks);
             if let (Some(p), Some(node)) = (&thing, held) { plan.second = whole::Second::of(&m, &r, p, node); }
             plan.within_reach(&m, &r, &clip, &body, &fields);
@@ -300,6 +309,7 @@ fn run() -> Res<()> {
             if let Some(w) = a.maybe("off") { script.off.add(w.split(','))?; }
             let held = match &script.thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
             let recorded = script.record(file(1))?;
+            script.furnish(&mut m, &r)?;
             let who = if let Some(b) = recorded { b } else { match a.text("brain").map(String::as_str) { Some("none") => fill::Brain::Nobody, Some(b) => fill::Brain::At(b.to_owned()), None => fill::Brain::Here } };
             if a.text("style").is_some() && a.text("snap").is_some() { return Err("--snap is a part of a style: say one of them".into()); }
             let style = match a.text("style") { Some(w) => style::Style::read(w)?, None if a.text("snap").is_some() => style::Style::even(a.num("snap", 0.0)), None => script.style.unwrap_or_default() };

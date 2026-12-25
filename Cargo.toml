@@ -6,7 +6,7 @@ license = "MIT"
 description = "Character animation for AI agents: pose, check, fix and preview any rig from the command line"
 
 [dependencies]
-glam = "0.34"
+glam = { version = "0.34", features = ["serde"] }
 gltf = { version = "1.4", features = ["extras", "names"] }
 matrixmultiply = "0.3"
 memmap2 = "0.9"
