@@ -321,12 +321,14 @@ fn run() -> Res<()> {
             let out = file(1);
             let c = pick(&m, a.text("clip"))?;
             let body = touch::Body::of(&m, &r);
-            let before = check::run(&m, &r, c, &body).len();
+            let before = check::run(&m, &r, c, &body);
+            let (shaking, before) = (before.iter().any(|p| p.what == "shakes"), before.len());
             let mut clip = c.clone();
             clip.origin.by = "fix".into();
             let looped = limb::is_loop(c);
             trace.step("load, check", &m, &r, Some(&clip));
             arms::unsnap(&r, &mut clip);
+            if shaking { motion::settle(&m, &r, &mut clip); }
             if let Some(shape) = a.text("hands") {
                 let k = solve::Key { grip_l: Some(shape.clone()), grip_r: Some(shape.clone()), ..Default::default() };
                 make::hands(&m, &r, &mut clip, &[k.clone(), solve::Key { t: 1e6, ..k }])?;

@@ -145,7 +145,8 @@ pub fn treadmill(m: &Model, r: &Rig, c: &Clip) -> Option<Vec<Vec3>> {
     // A body that glides goes with its feet; on a treadmill the feet go and the body stays.
     let (mut with, mut all) = (0.0f32, 1e-9f32);
     for f in 1..n { let v = raw[f]; with += flat(w[f].at(hips) - w[f - 1].at(hips)).dot(v); all += v.length_squared(); }
-    (ground > r.hip_height * 0.06 && with / all < 0.45).then_some(gone)
+    // The way was read off a foot frame by frame; the body on it moves as evenly as any body.
+    (ground > r.hip_height * 0.06 && with / all < 0.45).then(|| crate::motion::even_path(&gone, crate::motion::HEAVY / c.fps))
 }
 
 /// The clip with the given way added to its hips.

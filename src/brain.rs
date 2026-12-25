@@ -34,6 +34,20 @@ fn sleep() {
     while answers(HOME) && start.elapsed() < Duration::from_secs(20) { std::thread::sleep(Duration::from_millis(200)); }
 }
 
+/// On Windows a new process gets every open handle that may be inherited, ours too: whoever reads our output through a pipe
+/// would then wait until the brain falls asleep.
+fn keep_output() {
+    #[cfg(windows)]
+    {
+        unsafe extern "system" {
+            fn GetStdHandle(which: u32) -> *mut std::ffi::c_void;
+            fn SetHandleInformation(handle: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32;
+        }
+        // SAFETY: both calls only take a number or a handle of this very process, and a handle that is missing is refused.
+        for which in [-10i32, -11, -12] { unsafe { SetHandleInformation(GetStdHandle(which as u32), 1, 0); } }
+    }
+}
+
 /// Starts the server on its own and waits until it can think. It goes to sleep again after half an hour without work.
 fn wake(home: &std::path::Path, python: &str, kimodo: &str, weights: &str) -> Result<String, String> {
     let server = home.join("server.py");
@@ -46,6 +60,7 @@ fn wake(home: &std::path::Path, python: &str, kimodo: &str, weights: &str) -> Re
     { use std::os::windows::process::CommandExt; run.creation_flags(0x0000_0008 | 0x0000_0200); } // Its own console-less group: it outlives this command.
     #[cfg(unix)]
     { use std::os::unix::process::CommandExt; run.process_group(0); }
+    keep_output();
     let mut child = run.spawn().map_err(|e| format!("{python}: {e}"))?;
     let _ = writeln!(std::io::stderr(), "  waking the motion brain, it stays awake for the next motions");
     let start = Instant::now();

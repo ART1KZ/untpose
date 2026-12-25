@@ -90,6 +90,8 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>,
                 mo.root = serde_json::from_value(t["root"].clone())?;
                 mo.rotations = serde_json::from_value(t["rotations"].clone())?;
                 mo.contacts = serde_json::from_value(t["contacts"].clone())?;
+                if mo.root.is_empty() || mo.root.len() != mo.rotations.len() || mo.rotations.iter().any(|r| r.len() != mo.roles.len()) { return Err(serde::de::Error::custom("the motion brain sent an incomplete motion")); }
+                mo.calm();
                 Ok(mo)
             }).collect::<Result<Vec<_>, serde_json::Error>>()?)
         };
