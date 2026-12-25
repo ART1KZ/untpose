@@ -365,10 +365,12 @@ impl Body {
             let w = World::of(m, p);
             let solids: Vec<Option<Solid>> = self.parts.iter().map(|p| (p.kind == Kind::Solid && !p.tris.is_empty()).then(|| Solid::of(p, &s))).collect();
             let lines: Vec<Vec<Vec3>> = (0..n).map(|i| self.line(m, &w, i)).collect();
+            // Parts whose boxes do not meet have nothing in each other.
+            let boxes: Vec<(Vec3, Vec3)> = self.parts.iter().map(|p| p.verts.iter().map(|v| s[v.0 as usize][v.1 as usize]).fold((Vec3::MAX, Vec3::MIN), |x, v| (x.0.min(v), x.1.max(v)))).collect();
             let mut found = Vec::new();
             for a in 0..n { for b in 0..n {
                 if a == b || self.forgiven(a, b) { continue; }
-                if solids[b].is_some() {
+                if solids[b].as_ref().is_some_and(|x| x.min.cmple(boxes[a].1).all() && x.max.cmpge(boxes[a].0).all()) {
                     if let Some((d, at, i)) = self.into(a, b, &s, &solids, &w, unit) {
                         // Flesh gives way a little; hair, cloth and steel do not.
                         let flesh = self.parts[a].kind == Kind::Solid;

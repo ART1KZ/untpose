@@ -231,6 +231,9 @@ impl Placed<'_> {
             balls: self.of.balls.iter().enumerate().filter(|(k, b)| skip & bit(b.1) == 0 && close(self.balls[*k], b.2)).map(|x| x.0 as u32).collect() }
     }
 
+    /// Everything but what `skip` names, wherever it is.
+    pub fn all(&self, skip: u128) -> Near<'_> { self.near(Vec3::ZERO, f32::INFINITY, skip) }
+
     /// How close outside of which part a point is, up to `most`.
     pub fn beside(&self, x: Vec3, most: f32) -> Vec<(usize, f32)> {
         let mut out: Vec<(usize, f32)> = Vec::new();
@@ -279,6 +282,15 @@ pub struct Near<'a> { all: &'a Placed<'a>, grids: Vec<u32>, balls: Vec<u32> }
 
 impl Near<'_> {
     pub fn is_empty(&self) -> bool { self.grids.is_empty() && self.balls.is_empty() }
+
+    /// Of these the ones within `far` of `c`, put into a list that is used again and again.
+    pub fn within(&self, c: Vec3, far: f32, out: &mut Near) {
+        let close = |x: Vec3, r: f32| x.distance_squared(c) <= (r + far) * (r + far);
+        out.grids.clear();
+        out.grids.extend(self.grids.iter().filter(|k| close(self.all.mid[**k as usize].0, self.all.of.grids[**k as usize].rad)));
+        out.balls.clear();
+        out.balls.extend(self.balls.iter().filter(|k| close(self.all.balls[**k as usize], self.all.of.balls[**k as usize].2)));
+    }
 
     pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> { self.all.pick(x, self.grids.iter().map(|k| *k as usize), self.balls.iter().map(|k| *k as usize), skip, free) }
 

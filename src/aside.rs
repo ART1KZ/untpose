@@ -112,13 +112,16 @@ pub fn make_room(m: &Model, room: &Room, c: &mut Clip, looped: bool) -> bool {
         let arm = *arm;
         let mut turn = vec![Vec3::ZERO; n];
         const ROUNDS: usize = 14;
+        // With which turn nothing was in the way. As long as that stays, there is nothing to look for again.
+        let mut calm: Vec<Option<Vec3>> = vec![None; n];
         for round in 0..ROUNDS {
-            turn.par_iter_mut().enumerate().for_each(|(f, t)| {
+            turn.par_iter_mut().zip(&mut calm).enumerate().for_each(|(f, (t, calm))| {
+                if *calm == Some(*t) { return; }
                 let root = worlds[f].at(arm);
                 for _ in 0..4 {
                     let q = Quat::from_scaled_axis(*t);
                     let worst = skin.iter().flat_map(|(bone, at)| { let x = root + q * (worlds[f].m[*bone].transform_point3(*at) - root); skirts.iter().zip(&pieces[f]).filter_map(move |(s, p)| s.wants(x, p).map(|(need, out)| (need, out, x - root))) }).max_by(|a, b| a.0.total_cmp(&b.0));
-                    let Some((need, out, lever)) = worst else { break };
+                    let Some((need, out, lever)) = worst else { *calm = Some(*t); break };
                     let by = lever.cross(out) / (lever.cross(out).length_squared() + (0.05 * unit).powi(2)) * need;
                     *t = (Quat::from_scaled_axis(by.clamp_length_max(0.2)) * q).to_scaled_axis().clamp_length_max(MOST);
                 }

@@ -326,6 +326,9 @@ impl Ring<'_> {
         let hang: Vec<Option<Hang>> = (0..self.g.len()).map(|n| (k < self.ch[self.g[n]].bones.len()).then(|| self.hang(mo, n, k, &|j| above(n, j), push[n]))).collect();
         let mut out: Vec<Sweep> = match known { Some(s) => s.iter().map(|x| Sweep { legs: x.legs, ..Default::default() }).collect(), None => vec![Sweep::default(); self.g.len()] };
         let way: [(f32, f32); TURNS] = std::array::from_fn(|j| turn_of(j).sin_cos());
+        // The trunk the cloth is tied to neither opens it nor presses it in.
+        let (all_legs, all_rest) = (mo.placed().all(self.shells | !first.inside), mo.placed().all(self.shells | first.inside | first.trunk));
+        let (mut legs, mut rest) = (mo.placed().all(!0), mo.placed().all(!0));
         for (s, level) in &self.spots {
             if *level != k { continue; }
             let mut still: Vec3 = s.other.iter().map(|(o, w, at)| mo.others[*o].transform_point3(*at) * *w).sum();
@@ -343,10 +346,9 @@ impl Ring<'_> {
             // A spot next to the hinge cannot be freed by opening.
             if moves.iter().map(|(_, b, v, w)| (*v - b.axis * v.dot(b.axis)).length() * w).sum::<f32>() < 0.03 * self.unit { continue; }
             let (mid, far) = (still + moves.iter().map(|(_, b, _, w)| b.p * *w).sum::<Vec3>(), moves.iter().map(|(_, _, v, w)| v.length() * w).sum::<f32>());
-            let legs = mo.placed().near(mid, far, self.shells | !first.inside);
-            // The trunk the cloth is tied to neither opens it nor presses it in.
-            let rest = mo.placed().near(mid, far, self.shells | first.inside | first.trunk);
-            let (legs, rest) = ((known.is_none() && !legs.is_empty()).then_some(legs), (!rest.is_empty()).then_some(rest));
+            if known.is_none() { all_legs.within(mid, far, &mut legs); }
+            all_rest.within(mid, far, &mut rest);
+            let (legs, rest) = ((known.is_none() && !legs.is_empty()).then_some(&legs), (!rest.is_empty()).then_some(&rest));
             if legs.is_none() && rest.is_none() { continue; }
             // Cloth swings to both sides a little, so the place has to be good for that too.
             for side in [-SWAY * 0.6, 0.0, SWAY * 0.6] {
@@ -361,7 +363,7 @@ impl Ring<'_> {
                 }
                 if by > 0.0 { for (n, b, _, w) in &moves { let out = self.off(mo, *n, 0.0) * by * *w; k1 += out; k2 += b.axis.cross(out); } }
                 let round: [Vec3; TURNS] = std::array::from_fn(|j| k0 + k1 * way[j].1 + k2 * way[j].0);
-                for (what, arms) in [(&legs, false), (&rest, true)] {
+                for (what, arms) in [(legs, false), (rest, true)] {
                     let Some(what) = what else { continue };
                     let held = |a: f32| { let (sin, cos) = a.sin_cos(); what.holds(k0 + k1 * cos + k2 * sin, |part| s.free(part, self.unit)) };
                     let row = what.round(&round, |part| s.free(part, self.unit));
