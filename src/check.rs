@@ -1,5 +1,5 @@
 //! Finds what the eye misses on a sheet of frames: sliding feet, sudden jumps, body and cloth going through each other.
-use crate::{cloth, feet, limb::World, model::{Clip, Model}, rig::Rig};
+use crate::{balance, cloth, feet, limb::World, model::{Clip, Model}, rig::Rig};
 use glam::Vec3;
 use rayon::prelude::*;
 
@@ -32,6 +32,10 @@ pub fn run(m: &Model, r: &Rig, c: &Clip) -> Vec<Problem> {
         let (f, y) = at.iter().enumerate().map(|(f, p)| (f, p.y - r.floor)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
         if y < -r.height * 0.008 { add("under the ground", name, f, -y * 100.0, "cm", "run fix, or raise the foot"); }
     }
+
+    // Losing balance for a moment is part of a strike; standing like that is not.
+    let (f, d) = balance::lasting(&balance::outside(m, r, c), c.fps);
+    if d > r.hip_height * balance::LIMIT { add("would fall over", "the body".into(), f, d * 100.0, "cm outside the feet", "lean less, move the pelvis against the lean, or let a foot step"); }
 
     // A jump is a turn far larger than what the bone does right before and after it.
     let fast = 30.0 / c.fps;
