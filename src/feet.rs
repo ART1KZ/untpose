@@ -139,6 +139,46 @@ fn sink(m: &Model, r: &Rig, c: &mut Clip, told: &[[bool; 2]]) {
     }
 }
 
+/// Clips for games often run in place, as on a treadmill: the hips stay and the ground is meant to move.
+/// Tells how far the ground has gone by every frame, or nothing for a clip that travels by itself.
+pub fn treadmill(m: &Model, r: &Rig, c: &Clip) -> Option<Vec<Vec3>> {
+    let soles = soles(m, r);
+    let n = c.frames.len();
+    if soles.is_empty() || n < 6 { return None; }
+    let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
+    let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z);
+    let mut speed = vec![None; n];
+    for f in 1..n {
+        // The foot that carries the body moves with the ground; of two feet on the ground the slower one tells it.
+        let on: Vec<Vec3> = soles.iter().filter(|s| s.lowest(&w[f]) < r.hip_height * 0.035 && s.lowest(&w[f - 1]) < r.hip_height * 0.035).map(|s| flat(s.ball_at(&w[f]) - s.ball_at(&w[f - 1]))).collect();
+        if let [a, b] = on[..] { if a.distance(b) < 0.35 * (a.length() + b.length()) * 0.5 + r.hip_height * 0.0006 { speed[f] = Some((a + b) * 0.5); continue; } }
+        speed[f] = on.into_iter().min_by(|a, b| a.length().total_cmp(&b.length()));
+    }
+    // In the air the ground keeps the speed it had.
+    let known: Vec<usize> = (1..n).filter(|f| speed[*f].is_some()).collect();
+    if known.len() * 3 < n { return None; }
+    let at = |f: usize| speed[*known.iter().min_by_key(|k| k.abs_diff(f)).unwrap_or(&known[0])].unwrap_or_default();
+    let raw: Vec<Vec3> = (0..n).map(|f| if f == 0 { Vec3::ZERO } else { at(f) }).collect();
+    let mut sum = Vec3::ZERO;
+    let gone: Vec<Vec3> = raw.iter().map(|v| { sum -= *v; sum }).collect();
+    let hips = r.roles["hips"];
+    let ground = gone.iter().map(|v| v.length()).fold(0.0, f32::max);
+    // A body that glides goes with its feet; on a treadmill the feet go and the body stays.
+    let (mut with, mut all) = (0.0f32, 1e-9f32);
+    for f in 1..n { let v = raw[f]; with += flat(w[f].at(hips) - w[f - 1].at(hips)).dot(v); all += v.length_squared(); }
+    (ground > r.hip_height * 0.06 && with / all < 0.45).then_some(gone)
+}
+
+/// The clip with the given way added to its hips.
+pub fn walk_along(m: &Model, r: &Rig, c: &mut Clip, way: &[Vec3], sign: f32) {
+    let hips = r.roles["hips"];
+    for (p, d) in c.frames.iter_mut().zip(way) {
+        let w = World::of(m, p);
+        let parent = m.nodes[hips].parent.map_or(glam::Mat4::IDENTITY, |k| w.m[k]);
+        p.local[hips].t = parent.inverse().transform_point3(w.at(hips) + *d * sign);
+    }
+}
+
 /// Where and when each foot stands: (foot, first frame, last frame, spot of its ball).
 pub fn stands(m: &Model, r: &Rig, c: &Clip, contacts: &[[bool; 2]], told: &[[bool; 2]]) -> Vec<(usize, usize, usize, Vec3)> {
     let n = c.frames.len();

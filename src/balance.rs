@@ -63,15 +63,34 @@ pub fn effort(m: &Model, r: &Rig, c: &Clip) -> Vec<f32> {
     }).collect()
 }
 
+/// The longest stretch in which the body hangs over the ground without falling: first frame, height, length in frames.
+pub fn floating(m: &Model, r: &Rig, c: &Clip) -> Option<(usize, f32, usize)> {
+    let soles = feet::soles(m, r);
+    let n = c.frames.len();
+    let k = ((c.fps * 0.07) as usize).max(1);
+    if soles.is_empty() || n < 2 * k + 3 { return None; }
+    let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
+    let com: Vec<f32> = w.iter().map(|w| air::centre(r, w).y).collect();
+    let g = 9.81 * r.hip_height / 0.93;
+    let up: Vec<f32> = w.iter().map(|w| soles.iter().map(|s| s.lowest(w)).fold(f32::MAX, f32::min)).collect();
+    let hangs: Vec<bool> = (0..n).map(|f| {
+        let q = f.clamp(k, n - 1 - k);
+        let fall = -(com[q + k] - 2.0 * com[q] + com[q - k]) * (c.fps / k as f32).powi(2) / g;
+        up[f] > r.hip_height * 0.02 && fall < 0.4
+    }).collect();
+    let (a, z) = feet::runs(&hangs, 1).into_iter().max_by_key(|x| x.1 - x.0)?;
+    ((z - a) as f32 > c.fps * 0.25).then(|| { let mut v = up[a..=z].to_vec(); v.sort_by(f32::total_cmp); (a, v[v.len() / 2], z - a + 1) })
+}
+
 /// The stretch where legs would have to push hardest: first frame, last frame, how many times harder than a body stands it.
-/// Recorded fighters reach six for a moment and three for a quarter of a second.
+/// Recorded fighters reach eight for a moment and four and a half for a quarter of a second.
 pub fn hardest(m: &Model, r: &Rig, c: &Clip) -> Option<(usize, usize, f32)> {
     let e = effort(m, r, c);
     let long = ((c.fps * 0.24) as usize).max(2);
     if e.len() <= long { return None; }
     let mean = |a: usize| e[a..a + long].iter().map(|x| x.min(8.0)).sum::<f32>() / long as f32;
     let (a, v) = (0..e.len() - long).map(|a| (a, mean(a))).max_by(|x, y| x.1.total_cmp(&y.1))?;
-    (v > 3.4).then(|| {
+    (v > 5.0).then(|| {
         let (mut from, mut to) = (a, a + long - 1);
         while from > 0 && e[from - 1] > 1.5 { from -= 1; }
         while to + 1 < e.len() && e[to + 1] > 1.5 { to += 1; }

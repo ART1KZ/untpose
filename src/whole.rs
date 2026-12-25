@@ -1,6 +1,6 @@
 //! One calculation for the whole motion. Keys, standing feet, the ground, flight, balance, a second hand on a handle
 //! and bodies that must not pass through themselves are weighed together over all frames, so no wish undoes another.
-use crate::{air, band::Band, balance, feet, field::{Fields, Placed}, hand::Hand, limb::World, model::{Clip, Model, Pose}, prop::Prop, rig::Rig, solve::Key, touch::{self, Body, Kind}};
+use crate::{air, band::Band, balance, feet, field::{Fields, Placed}, hand::Hand, joint::{self, Range}, limb::World, model::{Clip, Model, Pose}, prop::Prop, rig::Rig, solve::Key, touch::{self, Body, Kind}};
 use glam::{Mat3, Quat, Vec3};
 use rayon::prelude::*;
 
@@ -49,9 +49,6 @@ struct Joint { node: usize, stay: Mat3 }
 /// Skin of an arm or a leg that must stay out of everything else.
 struct Limb { skin: Vec<Skin> }
 struct Skin { bone: usize, at: Vec3, skip: u128, limits: usize, part: usize }
-
-/// How far a bone may turn away from where its neighbour carries it: `from` is that direction seen from the neighbour.
-struct Range { bone: usize, base: usize, axis: Vec3, from: Vec3, most: f32 }
 
 struct Body1 { joints: Vec<Joint>, chain: Vec<Vec<usize>>, hips: usize, limbs: Vec<Limb>, limits: Vec<Vec<f32>>, bends: Vec<([usize; 3], Vec3)>, ranges: Vec<Range>, sticks: Vec<Option<(usize, Vec3)>>, roots: Vec<usize>, soles: Vec<feet::Sole>, unit: f32, floor: f32 }
 
@@ -132,13 +129,7 @@ impl Body1 {
             }
             Some(Limb { skin })
         }).collect();
-        // Wrists, neck, waist and ankles turn only so far, whatever the source or a wish says.
-        let mut ranges: Vec<Range> = [("hand.l", "forearm.l", 62.0f32), ("hand.r", "forearm.r", 62.0), ("head", "chest", 68.0), ("chest", "hips", 62.0), ("foot.l", "shin.l", 48.0), ("foot.r", "shin.r", 48.0)].iter().filter_map(|(a, z, most)| {
-            let (bone, base) = (r.get(a)?, r.get(z)?);
-            // A hand and a foot are watched along their length, the trunk by where it faces.
-            let dir = if a.starts_with("hand") { (w.at(bone) - w.at(base)).normalize_or(Vec3::Y) } else { r.forward };
-            Some(Range { bone, base, axis: w.rot(bone).inverse() * dir, from: w.rot(base).inverse() * dir, most: most.to_radians() })
-        }).collect();
+        let mut ranges = joint::ranges(m, r);
         // A knee or an elbow closes until calf meets thigh: how far that is depends on how thick this body is.
         for c in chains.iter().filter(|c| c.len() > 2) {
             let (up, low) = (c[0], c[1]);
@@ -153,7 +144,7 @@ impl Body1 {
             let side = if (Quat::from_axis_angle(hinge, -1.0) * end).dot(w.rot(up) * *h) < 0.0 { 1.0 } else { -1.0 };
             let most = (18..=33).map(|k| k as f32 * 5.0).find(|a| shut(*a * side) > 0.024 * unit).unwrap_or(165.0) - 3.0;
             let dir = end.normalize_or(Vec3::Y);
-            ranges.push(Range { bone: low, base: up, axis: w.rot(low).inverse() * dir, from: w.rot(up).inverse() * along, most: most.to_radians() });
+            ranges.push(Range { name: String::new(), bone: low, base: up, axis: w.rot(low).inverse() * dir, from: w.rot(up).inverse() * along, most: most.to_radians() });
             if std::env::var("DBG").is_ok() { eprintln!("{} closes to {most:.0}", m.nodes[low].name); }
         }
         Body1 { joints, chain, hips, limbs, limits, bends, ranges, sticks: b.sticks(m), roots: b.parts.iter().map(|p| p.bones[0]).collect(), soles: feet::soles(m, r), unit, floor: r.floor }
@@ -363,6 +354,8 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let source = c.frames.clone();
     let parent = |w: &World, i: usize| m.nodes[i].parent.map_or(glam::Mat4::IDENTITY, |p| w.m[p]);
     let start: Vec<Vec3> = source.iter().map(|p| World::of(m, p).at(b.hips)).collect();
+    // Unless the source flies, something of it is always on the ground.
+    let flies: Vec<bool> = source.iter().map(|p| { let w = World::of(m, p); b.soles.iter().all(|s| s.lowest(&w) > r.hip_height * 0.05) }).collect();
     let rest = World::of(m, &m.rest());
     let height: Vec<(f32, f32)> = b.soles.iter().map(|s| (s.ball_at(&rest).y, s.heel_at(&rest).y)).collect();
     // A correction spreads over about a third of a second.
@@ -391,10 +384,11 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
             let deep = (0..fine).into_par_iter().map(|i| (0..b.limbs.len()).flat_map(|l| hits(&b, l, &worlds[i], &placed[i], &sides, i)).map(|h| h.over).fold(0.0, f32::max)).reduce(|| 0.0, f32::max);
             eprintln!("round {round:>2}  miss mean {:.1} max {:.1} cm   deepest {:.1} cm   step {last_step:.2} {}", miss.iter().sum::<f32>() / miss.len().max(1) as f32 * 100.0, miss.iter().copied().fold(0.0, f32::max) * 100.0, deep * 100.0, String::new());
         }
-        // A foot on its way somewhere else is carried, not dragged.
+        // A foot on its way somewhere else is carried, not dragged, as long as something else stands or the body flies.
         let carry: Vec<Vec<f32>> = b.soles.iter().enumerate().map(|(k, s)| (0..n).map(|f| {
             if plan.apart || plan.stands.iter().any(|x| x.foot == k && f + 1 >= x.from && f <= x.to + 1) { return 0.0; }
             let (p, q) = (s.ball_at(&worlds[f.saturating_sub(1) * FINE]), s.ball_at(&worlds[(f + 1).min(n - 1) * FINE]));
+            if !flies[f] && !plan.stands.iter().any(|x| x.foot != k && f >= x.from && f <= x.to) { return 0.0; }
             let speed = Vec3::new(q.x - p.x, 0.0, q.z - p.z).length() * c.fps * 0.5 / r.hip_height;
             r.hip_height * 0.05 * ((speed - 0.1) / 0.5).clamp(0.0, 1.0)
         }).collect()).collect();
@@ -443,6 +437,9 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     low.sort_by(|a, b| a.0.total_cmp(&b.0));
                     for (y, bone, x) in low.into_iter().take(4) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, ground - y, 25.0 / unit, 0.0); }
                 }
+                if !flies[f] && !plan.stands.iter().any(|x| f >= x.from && f <= x.to) {
+                    if let Some((y, bone, x)) = b.soles.iter().flat_map(|s| s.points()).map(|(bone, p)| { let x = w.m[bone].transform_point3(p); (x.y, bone, x) }).min_by(|a, b| a.0.total_cmp(&b.0)) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, b.floor - y, 12.0 / unit, 0.0); }
+                }
                 for l in &b.limbs {
                     if let Some((x, bone)) = l.skin.iter().map(|s| (w.m[s.bone].transform_point3(s.at), s.bone)).min_by(|a, b| a.0.y.total_cmp(&b.0.y)).filter(|x| x.0.y < b.floor) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, b.floor - x.y, 15.0 / unit, 0.0); }
                 }
@@ -463,11 +460,10 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     }
                 }
                 for x in &b.ranges {
-                    let (v, home) = (w.rot(x.bone) * x.axis, w.rot(x.base) * x.from);
-                    let far = v.angle_between(home);
-                    if far <= x.most { continue; }
-                    let back = v.cross(home).normalize_or(Vec3::Y);
-                    let to = Quat::from_axis_angle(back, far - x.most) * v;
+                    let over = x.over(w);
+                    if over <= 0.0 { continue; }
+                    let (v, home) = x.now(w);
+                    let to = Quat::from_axis_angle(v.cross(home).normalize_or(Vec3::Y), over) * v;
                     for a in AXES {
                         let mut row = st.row();
                         st.turn(&mut row, x.bone, v, a, 99);

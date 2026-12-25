@@ -15,6 +15,7 @@ mod field;
 mod fill;
 mod gait;
 mod hand;
+mod joint;
 mod limb;
 mod make;
 mod mcp;
@@ -159,6 +160,12 @@ fn run() -> Res<()> {
             plan.apart = true;
             if let (Some(p), Some(node)) = (&thing, held) { plan.second = whole::Second::of(&m, &r, p, node); }
             for n in whole::solve(&m, &r, &mut clip, &body, &fields, &plan) { say!("  {n}"); }
+            // Hair and cloth settle in every pose for itself.
+            for p in &mut clip.frames {
+                let mut still = model::Clip { name: String::new(), fps: 30.0, frames: vec![p.clone(); 12] };
+                cloth::follow(&m, &r, &mut still, false, &body, &fields);
+                if let Some(q) = still.frames.pop() { *p = q; }
+            }
             export::save(Path::new(file), Path::new(out), &m, &[clip])?;
             say!("{out}: {} poses, {} ms", keys.len(), t.elapsed().as_millis());
         }
@@ -224,6 +231,9 @@ fn run() -> Res<()> {
             }
             let fields = field::Fields::of(&m, &r, &body);
             trace.step("fields", &m, &r, None);
+            // A clip that runs in place is cleaned on the ground that moves under it, then put back.
+            let way = if looped { None } else { feet::treadmill(&m, &r, &clip) };
+            if let Some(w) = &way { feet::walk_along(&m, &r, &mut clip, w, 1.0); }
             let notes = if looped { whole::solve_loop(&m, &r, &mut clip, &body, &fields) } else {
                 let mut plan = whole::Plan::default();
                 plan.stand(feet::stands(&m, &r, &clip, &[], &[]), r.floor, r.height / 1.65);
@@ -231,6 +241,11 @@ fn run() -> Res<()> {
             };
             for n in notes { say!("  {n}"); }
             trace.step("whole", &m, &r, Some(&clip));
+            if let Some(w) = &way {
+                let far = w.iter().map(|v| v.length()).fold(0.0, f32::max);
+                if rest.iter().any(|x| x == "--travel") { say!("  this clip ran in place; now it travels {far:.2} m"); }
+                else { feet::walk_along(&m, &r, &mut clip, w, -1.0); say!("  this clip runs in place, the ground under it moves {far:.2} m; --travel makes the body move instead"); }
+            }
             if !looped { rhythm::snap(&m, &r, &mut clip, num("--snap", 0.0)); }
             if looped { limb::close_loop(&mut clip); }
             cloth::follow(&m, &r, &mut clip, looped, &body, &fields);

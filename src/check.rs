@@ -1,5 +1,5 @@
 //! Finds what the eye misses on a sheet of frames: sliding feet, sudden jumps, body and cloth going through each other.
-use crate::{balance, feet, limb::World, model::{Clip, Model}, rig::Rig, touch::{self, Body, Kind}};
+use crate::{balance, feet, joint, limb::World, model::{Clip, Model}, rig::Rig, touch::{self, Body, Kind}};
 use glam::Vec3;
 use rayon::prelude::*;
 
@@ -10,10 +10,15 @@ pub struct Problem { pub what: &'static str, pub part: String, #[serde(skip_seri
 
 /// `fixed` tells that the cleaning has been done already, so that nobody is sent there again.
 pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body, fixed: bool) -> Vec<Problem> {
+    // A clip that runs in place is judged on the ground that moves under it.
+    let way = feet::treadmill(m, r, c);
+    let mut along = Clip { name: c.name.clone(), fps: c.fps, frames: c.frames.clone() };
+    if let Some(w) = &way { feet::walk_along(m, r, &mut along, w, 1.0); }
+    let c = &along;
     let w: Vec<World> = c.frames.par_iter().map(|p| World::of(m, p)).collect();
     let n = w.len();
     let mut out = Vec::new();
-    let mut add = |what, part: String, frame, amount, unit, hint: &str, at| out.push(Problem { what, part, into: None, frame, frames: 1, amount, unit, hint: hint.to_owned(), bone: None, at, time: None });
+    let add = |out: &mut Vec<Problem>, what, part: String, frame, amount, unit, hint: &str, at| out.push(Problem { what, part, into: None, frame, frames: 1, amount, unit, hint: hint.to_owned(), bone: None, at, time: None });
 
     let low = |points: &[(usize, Vec3)], f: usize| points.iter().map(|(b, p)| w[f].m[*b].transform_point3(*p)).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or_default();
     for (name, points) in touching(m, r) {
@@ -31,14 +36,24 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body, fixed: bool) -> Vec<Proble
             }
             f += 1;
         }
-        if worst.0 > r.hip_height * 0.045 { add("slides", name.clone(), worst.1, worst.0 * 100.0, "cm", "run fix, or add a key where the foot lands", at[worst.1.min(n - 1)]); }
+        if worst.0 > r.hip_height * 0.045 { add(&mut out, "slides", name.clone(), worst.1, worst.0 * 100.0, "cm", "run fix, or add a key where the foot lands", at[worst.1.min(n - 1)]); }
         let (f, y) = at.iter().enumerate().map(|(f, p)| (f, p.y - r.floor)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
-        if y < -r.height * 0.008 { add("under the ground", name, f, -y * 100.0, "cm", "run fix, or raise the foot", at[f]); }
+        if y < -r.height * 0.008 { add(&mut out, "under the ground", name, f, -y * 100.0, "cm", "run fix, or raise the foot", at[f]); }
     }
+
+    // A joint past its range looks broken, even for a moment.
+    for x in joint::ranges(m, r) {
+        let over: Vec<f32> = w.iter().map(|w| x.over(w).to_degrees()).collect();
+        let (f, d) = over.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
+        if d > 12.0 { add(&mut out, "bends too far", x.name.clone(), f, d, "deg past what a human joint does", "run fix, or give this hand or head another direction in the nearest key", w[f].at(x.bone)); if let Some(p) = out.last_mut() { p.frames = over.iter().filter(|o| **o > 6.0).count(); } }
+    }
+
+    // Standing still in the air is no jump: in a jump the body falls.
+    if let Some((f, up, long)) = balance::floating(m, r, c) { add(&mut out, "floats", "the body".into(), f, up * 100.0, "cm over the ground", "run fix, or lower the hips", r.get("hips").map_or(Vec3::ZERO, |h| w[f].at(h))); if let Some(p) = out.last_mut() { p.frames = long; } }
 
     // Losing balance for a moment is part of a strike; standing like that is not.
     let (f, d) = balance::lasting(&balance::outside(m, r, c), c.fps);
-    if d > r.hip_height * balance::LIMIT { add("would fall over", "the body".into(), f, d * 100.0, "cm outside the feet", "lean less, move the pelvis against the lean, or let a foot step", r.get("hips").map_or(Vec3::ZERO, |h| w[f].at(h))); }
+    if d > r.hip_height * balance::LIMIT { add(&mut out, "would fall over", "the body".into(), f, d * 100.0, "cm outside the feet", "lean less, move the pelvis against the lean, or let a foot step", r.get("hips").map_or(Vec3::ZERO, |h| w[f].at(h))); }
 
     // A strike speeds up over several frames and may stop dead; a glitch comes out of nowhere, or is faster than any arm.
     let fast = 30.0 / c.fps;
@@ -47,14 +62,14 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body, fixed: bool) -> Vec<Proble
         let turn: Vec<f32> = w.windows(2).map(|x| x[0].rot(b).angle_between(x[1].rot(b)).to_degrees()).collect();
         for f in 0..turn.len() {
             let near = if f > 0 { turn[f - 1] } else { 0.0 }.max(*turn.get(f + 1).unwrap_or(&0.0));
-            if turn[f] > 55.0 * fast && turn[f] > near * 2.5 + 10.0 || turn[f] > 100.0 * fast { add("jumps", role.clone(), f + 1, turn[f], "deg in a frame", "the joint flips: give the elbow or knee a place in the keys around it", w[f + 1].at(b)); break; }
+            if turn[f] > 55.0 * fast && turn[f] > near * 2.5 + 10.0 || turn[f] > 100.0 * fast { add(&mut out, "jumps", role.clone(), f + 1, turn[f], "deg in a frame", "the joint flips: give the elbow or knee a place in the keys around it", w[f + 1].at(b)); break; }
         }
     }
 
     if let Some((a, z, v)) = balance::hardest(m, r, c) {
         let hips = r.get("hips").map_or(Vec3::ZERO, |h| w[a].at(h));
         // Twice the time needs a quarter of the push.
-        let (from, to, by) = (a as f32 / c.fps, z as f32 / c.fps, (v / 2.6).sqrt());
+        let (from, to, by) = (a as f32 / c.fps, z as f32 / c.fps, (v / 3.2).sqrt());
         let hint = format!("it has no weight from {from:.2} to {to:.2} s: give this stretch {by:.1} times as long (--natural does it), or move the hips less");
         out.push(Problem { what: "speeds up", part: "the body".into(), into: None, frame: a, frames: z - a + 1, amount: v, unit: "times harder than legs can push", hint, bone: None, at: hips, time: Some((from, to, by)) });
     }
@@ -64,6 +79,8 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body, fixed: bool) -> Vec<Proble
         let hint = if soft(a) || soft(b) { "run fix; if it stays, move the limb away from the hair or cloth in the nearest key" } else if a.kind == Kind::Prop || b.kind == Kind::Prop { "turn or move the held thing in the nearest key" } else { "run fix; if it stays, give both parts more room in the nearest key" };
         out.push(Problem { what: h.how, part: a.name.clone(), into: Some(b.name.clone()), frame: h.frame, frames: h.frames, amount: h.depth * 100.0, unit: "cm", hint: hint.to_owned(), bone: Some(m.nodes[h.bone].name.clone()), at: h.at, time: None });
     }
+    // Pictures are taken of the clip as it is.
+    if let Some(g) = &way { for p in &mut out { p.at -= g[p.frame.min(n - 1)]; } }
     if fixed { for p in &mut out { p.hint = p.hint.replace("run fix; if it stays, ", "").replace("run fix, or ", ""); } }
     out.sort_by(|a, b| b.weight().total_cmp(&a.weight()));
     out
