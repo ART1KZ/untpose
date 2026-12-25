@@ -245,8 +245,10 @@ impl Strands<'_> {
                     }
                 }
             });
-            if round + 1 == ROUNDS || n < 3 { break; }
-            for _ in 0..if round < 8 { 2 } else { 1 } {
+            if n < 3 { break; }
+            // The last word has smoothness: a strand that jumps from one side of a shoulder to the other is seen at once, a strand that
+            // brushes the skin is not.
+            for _ in 0..if round + 1 == ROUNDS { 4 } else if round < 8 { 2 } else { 1 } {
                 let gone: Vec<Vec<Vec<Vec3>>> = (0..n).into_par_iter().map(|f| self.g.iter().enumerate().map(|(a, i)| {
                     let q = at[f].root[*i].1;
                     swung[f][a].iter().zip(&free[f][a]).map(|(x, y)| { let d = (q.inverse() * *x * y.inverse() * q).normalize(); if d.w < 0.0 { -d } else { d }.to_scaled_axis() }).collect()
