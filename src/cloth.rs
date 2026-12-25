@@ -168,7 +168,15 @@ fn touch(g: &[usize], worn: &[&Skin], rounds: usize, mo: &Moment, ch: &[Chain], 
             for (o, w, at) in &s.other { x += mo.others[*o].transform_point3(*at) * *w; }
             let Some((deep, out)) = s.deep(&mo.placed, x, free) else { continue };
             wet.push(i);
-            let go = out * (deep + gap);
+            let go = if ch[g[0]].ring {
+                // A hand or an arm lies outside of a skirt: the cloth gives way towards the body, never around the arm.
+                let mut way = mo.root[g[0]].0 - x;
+                way.y = 0.0;
+                let way = way.normalize_or(-out);
+                let step = gap * 2.0;
+                let far = (1..40).map(|k| k as f32 * step).find(|f| s.deep(&mo.placed, x + way * *f, free).is_none());
+                match far { Some(f) => way * (f + gap), None => continue }
+            } else { out * (deep + gap) };
             // A bone also moves what its children carry.
             let mut part: Vec<(usize, usize, f32)> = Vec::new();
             for (c, k, w, _) in &s.chain { let Some(n) = slot(*c) else { continue }; for up in 0..=*k {
@@ -258,13 +266,14 @@ impl Skin {
     }
 }
 
-struct Bar { p: Vec3, q: Vec3, ra: f32, rb: f32, turn: Quat }
+struct Bar { p: Vec3, q: Vec3, ra: f32, rb: f32, turn: Quat, arm: bool }
 
 /// With `looped` the cloth first plays the whole clip once, so its end flows into its start.
 pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &Fields) -> usize {
     let ch = chains(m, r, b);
     if ch.is_empty() { return 0; }
     let caps = body(m, r);
+    let arms: Vec<usize> = ["arm.l", "arm.r", "forearm.l", "forearm.r"].iter().filter_map(|x| r.get(x)).collect();
     let rest_w = World::of(m, &m.rest());
     let worlds: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
     // The side of a limb a point hangs on at rest is the side it must be pushed to.
@@ -284,6 +293,8 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
     let push = |x: Vec3, bars: &[Bar], sides: &[(Vec3, f32)], ring: bool, first: bool| {
         let mut x = x;
         for (b, (s, far)) in bars.iter().zip(sides) {
+            // Legs open a skirt from inside. An arm is outside: it presses the cloth in, see `touch`.
+            if ring && b.arm { continue; }
             let ab = b.q - b.p;
             let u = ((x - b.p).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
             let mut need = b.ra + (b.rb - b.ra) * u + if ring { 0.03 } else { 0.012 } * unit;
@@ -320,7 +331,7 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
             Mat4::from_scale_rotation_translation(sc, q0.slerp(q1, t), p0.lerp(p1, t))
         };
         let of = |i: usize| { let x = mat(i); (x.w_axis.truncate(), x.to_scale_rotation_translation().1) };
-        Moment { placed: fields.place_by(&mat), bars: caps.iter().map(|k| { let (p, turn) = of(k.a); Bar { p, q: of(k.b).0, ra: k.ra, rb: k.rb, turn } }).collect(), real: ch.iter().map(|h| of(h.parent).1).collect(), root: ch.iter().map(|h| {
+        Moment { placed: fields.place_by(&mat), bars: caps.iter().map(|k| { let (p, turn) = of(k.a); Bar { p, q: of(k.b).0, ra: k.ra, rb: k.rb, turn, arm: arms.contains(&k.a) } }).collect(), real: ch.iter().map(|h| of(h.parent).1).collect(), root: ch.iter().map(|h| {
             let (p, q) = of(h.parent);
             if h.hold == h.parent { return (p, q); }
             // It stays tied where the file ties it, but hangs from the bone it really hangs from.
@@ -386,8 +397,9 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
                         now[b_i][k] = b - e + out;
                     }
                 } } }
+                touch(g, worn, if ch[g[0]].ring { 3 } else { 6 }, mo, &ch, &local, &tip, 0.0015 * unit, 0.03 * unit, &mut now, &mut old);
+                // The leg under a skirt has the last word over the hand on it.
                 if ch[g[0]].ring { open(g, worn, mo, &ch, &local, &tip, &mut now, &mut old); }
-                { touch(g, worn, if ch[g[0]].ring { 3 } else { 6 }, mo, &ch, &local, &tip, 0.0015 * unit, 0.03 * unit, &mut now, &mut old); }
             }
             if n < warm { continue; }
             let mo = &moments[n * SUB + SUB - 1];

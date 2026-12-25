@@ -179,7 +179,7 @@ fn run() -> Res<()> {
     // --from and --to cut every clip before anything else happens to it, in seconds.
     let begin = a.maybe("from").and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
     let end = a.maybe("to").and_then(|x| x.parse::<f32>().ok()).unwrap_or(f32::MAX);
-    if end <= begin { return Err("--to must come after --from".into()); }
+    if end < begin { return Err("--to must not come before --from".into()); }
     for c in &mut m.clips {
         let a = ((begin * c.fps) as usize).min(c.frames.len() - 1);
         let b = ((end * c.fps).min(1e6) as usize + 1).clamp(a + 1, c.frames.len());

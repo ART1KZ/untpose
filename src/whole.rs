@@ -141,8 +141,9 @@ impl Body1 {
             let mut skin = Vec::new();
             for (k, p) in own.iter().copied().chain(held).enumerate() {
                 let prop = Some(p) == held;
-                // How deep is still a touch: flesh gives way, hair gives way more, steel does not.
-                limits.push((0..b.parts.len()).map(|q| unit * if fields.shells & bit(q) != 0 { 0.02 } else if prop { 0.003 } else if b.joined[p][q] { 0.028 } else { 0.006 }).collect());
+                // How deep is still a touch: flesh gives way, hair gives way more, steel does not. A skirt stands off further than at
+                // rest as soon as a leg bends, so a hand stays on top of it.
+                limits.push((0..b.parts.len()).map(|q| unit * if fields.shells & bit(q) != 0 { if b.parts[q].kind == Kind::Hair { 0.02 } else { 0.004 } } else if prop { 0.003 } else if b.joined[p][q] { 0.028 } else { 0.006 }).collect());
                 let cell = r.height * if ci < arms && k == 2 { 0.008 } else { 0.012 };
                 let mut seen = std::collections::HashSet::new();
                 for v in &b.parts[p].verts {
@@ -753,8 +754,10 @@ mod tests {
 
     #[test]
     fn nobody_bends_double_because_an_arm_is_short() {
-        let (m, r) = person("short");
-        let (c, notes, _) = act(&m, &r, r#"[{"t":0,"hips":[0,0.98,0],"hand.l":[0.24,0.72,0.05],"hand.r":[-0.24,0.72,0.05]},{"t":0.6,"hips":[0,0.98,0]}]"#);
+        let (mut m, r) = person("short");
+        for x in ["forearm.l", "hand.l", "forearm.r", "hand.r"] { m.nodes[r.get(x).unwrap()].rest.t *= 0.75; }
+        let r = Rig::detect(&m).unwrap();
+        let (c, notes, _) = act(&m, &r, r#"[{"t":0,"hips":[0,0.98,0],"hand.l":[0.2,0.89,0.04],"hand.r":[-0.2,0.89,0.04]},{"t":0.6,"hips":[0,0.98,0]}]"#);
         assert!(notes.iter().any(|n| n.contains("too short")), "{notes:?}");
         let chest = r.get("chest").unwrap();
         let up = World::of(&m, &m.rest()).rot(chest).inverse() * Vec3::Y;

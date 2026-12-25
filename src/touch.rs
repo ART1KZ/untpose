@@ -185,7 +185,7 @@ impl Body {
             let w = World::of(m, p);
             let solids: Vec<Option<Solid>> = self.parts.iter().map(|p| (p.kind == Kind::Solid && !p.tris.is_empty()).then(|| Solid::of(p, &s))).collect();
             let lines: Vec<Vec<Vec3>> = (0..n).map(|i| self.line(m, &w, i)).collect();
-            let mut out = Vec::new();
+            let mut found = Vec::new();
             for a in 0..n { for b in 0..n {
                 if a == b || self.forgiven(a, b) { continue; }
                 if let Some(solid) = &solids[b] {
@@ -193,22 +193,26 @@ impl Body {
                         // Flesh gives way a little; hair, cloth and steel do not.
                         let flesh = self.parts[a].kind == Kind::Solid;
                         let limit = match (flesh, self.joined[a][b]) { (true, true) if !self.trunk(a) && !self.trunk(b) => 0.05, (true, true) => 0.035, (true, false) => 0.012, _ => 0.007 } * unit;
-                        if d > limit { out.push(Hit { a, b, frame: f, depth: d, frames: 1, seen: vec![f], at, how: "goes into", bone: { let v = self.parts[a].verts[i]; let mesh = &m.meshes[v.0 as usize]; mesh.skin.get(v.1 as usize).map_or(mesh.node, main_bone) } }); }
+                        if d > limit { found.push(Hit { a, b, frame: f, depth: d, frames: 1, seen: vec![f], at, how: "goes into", bone: { let v = self.parts[a].verts[i]; let mesh = &m.meshes[v.0 as usize]; mesh.skin.get(v.1 as usize).map_or(mesh.node, main_bone) } }); }
                     }
                 }
             } }
             // A limb whose middle line pierces hair or cloth is on the wrong side of it, however few points are inside.
             for a in 0..n { for b in 0..n {
                 if self.parts[a].kind != Kind::Solid || !matches!(self.parts[b].kind, Kind::Hair | Kind::Cloth) || self.joined[a][b] { continue; }
-                let l = &lines[a];
-                for k in l.windows(2) {
-                    if let Some(at) = self.parts[b].tris.iter().find_map(|(mesh, t)| pierce(k[0], k[1], t.map(|i| s[*mesh as usize][i as usize]))) {
-                        out.push(Hit { a, b, frame: f, depth: 0.03 * unit, frames: 1, seen: vec![f], at, how: "comes out through", bone: self.parts[a].bones[0] });
-                        break;
-                    }
+                let cloth = &self.parts[b];
+                let through = |from: Vec3, to: Vec3| cloth.tris.iter().find_map(|(mesh, t)| { let t = t.map(|i| s[*mesh as usize][i as usize]); Some((pierce(from, to, t)?, (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero())) });
+                for k in lines[a].windows(2) {
+                    let Some((at, side)) = through(k[0], k[1]) else { continue };
+                    // A palm that lies on a skirt presses into it: only when the outer half is under the cloth too is the limb gone.
+                    let middle = cloth.verts.iter().map(|v| s[v.0 as usize][v.1 as usize]).sum::<Vec3>() / cloth.verts.len().max(1) as f32;
+                    let out = if side.dot(at - middle) < 0.0 { -side } else { side } * 0.015 * unit;
+                    if through(k[0] + out, k[1] + out).is_none() { continue; }
+                    found.push(Hit { a, b, frame: f, depth: 0.03 * unit, frames: 1, seen: vec![f], at, how: "comes out through", bone: self.parts[a].bones[0] });
+                    break;
                 }
             } }
-            out
+            found
         }).collect();
         // What nobody can see is not a flaw: strands that meet the skin deep under other strands, for example.
         let open: Vec<Vec<Hit>> = per.into_par_iter().map(|l| {
