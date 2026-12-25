@@ -28,7 +28,7 @@ const TRACE: Opt = opt("trace", Flag, "how long every step takes");
 
 pub const COMMANDS: &[Command] = &[
     Command { name: "guide", files: &[], about: "how to write a motion: read this first", opts: &[] },
-    Command { name: "example", files: &["name"], about: "keys of a motion that works, to start from: punch, kick, cut, jump, wave, laugh, startle, bow, walk", opts: &[] },
+    Command { name: "example", files: &["name"], about: "keys of a motion that works, to start from: punch, kick, cut, jump, wave, laugh, startle, tired, bow, walk", opts: &[] },
     Command { name: "look", files: &["model.glb", "[out.png]"], about: "four views of the rest pose", opts: &[] },
     Command { name: "rig", files: &["model.glb"], about: "what every bone is for", opts: &[] },
     Command { name: "carry", files: &["model.glb", "thing.glb", "out.glb"], about: "put a thing on a body: a guitar, a bag, a shield, a sword; then hands can touch it by its name", opts: &[&[

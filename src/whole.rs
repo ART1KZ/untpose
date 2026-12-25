@@ -908,7 +908,7 @@ pub fn unasked(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], c: &Clip, busy
     for (side, name) in [("l", "left"), ("r", "right")] {
         if busy.is_some_and(|b| side.starts_with(b)) { continue; }
         let (Some(hand), Some(arm)) = (r.get(&format!("hand.{side}")), r.get(&format!("arm.{side}"))) else { continue };
-        let spoken: Vec<usize> = keys.iter().zip(marks).filter(|(k, _)| if side == "l" { k.hand_l.is_some() } else { k.hand_r.is_some() }).map(|x| *x.1).collect();
+        let spoken: Vec<usize> = keys.iter().zip(marks).filter(|(k, _)| { let (hand, touch) = if side == "l" { (&k.hand_l, &k.touch_l) } else { (&k.hand_r, &k.touch_r) }; hand.is_some() || touch.as_deref().is_some_and(|t| t != crate::places::REST) }).map(|x| *x.1).collect();
         let up: Vec<bool> = w.iter().map(|w| w.at(hand).y > w.at(arm).y).collect();
         for (a, z) in feet::runs(&up, 2) {
             let long = (z - a) as f32 / c.fps;

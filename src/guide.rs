@@ -3,7 +3,7 @@
 pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
   livebone demo person hero.glb              no character at hand? here is one
   livebone look hero.glb look.png            see the model
-  livebone example punch > my.json           start from a motion that works: punch, kick, cut, jump, wave, laugh, startle, bow, walk
+  livebone example punch > my.json           start from a motion that works: punch, kick, cut, jump, wave, laugh, startle, tired, bow, walk
   livebone move hero.glb my.json out.glb --show out.jpg
                                              three takes, the best one saved, one picture that shows it all
   Read the report, look at the picture, change the keys, run again. Keys seen before need no new thinking.
@@ -85,13 +85,13 @@ LOOK CLOSER
 A CLIP YOU ALREADY HAVE
   livebone fix clip.glb clean.glb                       feet, hair, cloth, nothing through anything; loops stay loops"#;
 
-pub const EXAMPLES: [(&str, &str); 9] = [
+pub const EXAMPLES: [(&str, &str); 10] = [
     ("punch", include_str!("../examples/punch.json")),
     ("kick", include_str!("../examples/kick.json")),
     ("cut", include_str!("../examples/cut.json")),
     ("jump", include_str!("../examples/jump.json")),
     ("wave", include_str!("../examples/wave.json")),
-    ("laugh", include_str!("../examples/laugh.json")), ("startle", include_str!("../examples/startle.json")),
+    ("laugh", include_str!("../examples/laugh.json")), ("startle", include_str!("../examples/startle.json")), ("tired", include_str!("../examples/tired.json")),
     ("bow", include_str!("../examples/bow.json")),
     ("walk", include_str!("../examples/walk.json")),
 ];

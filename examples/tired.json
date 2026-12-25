@@ -1,0 +1,5 @@
+{"breath":[{"t":0.2,"breath":"sigh","strength":1}],"face":{"moods":[{"t":0,"mood":"tired","strength":0.8}]},"keys":[
+{"t":0,"hips":[0,0.98,0],"shoulders":[-0.6,0.2],"touch.l":"rest","touch.r":"rest"},
+{"t":1.1,"hips":[0.02,0.97,0],"shoulders":[-0.6,0.3],"touch.l":"rest","touch.r":"forehead","look":[0,1.2,1.2]},
+{"t":1.7,"hips":[0.03,0.97,0],"shoulders":[-0.6,0.3],"touch.l":"rest","touch.r":"~ear","look":[0.1,1.1,1.1]},
+{"t":2.6,"hips":[0,0.97,0],"shoulders":[-0.7,0.3],"touch.l":"rest","touch.r":"rest","look":[0,0.9,1.0]}]}
