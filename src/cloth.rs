@@ -184,7 +184,8 @@ fn turn(aim: Vec3, to: Vec3, least: f32) -> Quat {
 }
 
 /// Cloth that goes around the legs: its strips, what it is made of and everything that moves under it.
-struct Ring<'a> { g: &'a [usize], ch: &'a [Chain], spots: Vec<&'a Spot>, moments: &'a [Moment<'a>], local: &'a [(Vec3, Quat)], rest_w: &'a World, shells: u128, unit: f32 }
+/// Every spot comes with the level of the bone that has to free it.
+struct Ring<'a> { g: &'a [usize], ch: &'a [Chain], spots: Vec<(&'a Spot, usize)>, moments: &'a [Moment<'a>], local: &'a [(Vec3, Quat)], rest_w: &'a World, shells: u128, unit: f32 }
 
 /// One bone of a strip at one moment as if it hung straight: where it begins, how it is turned, the axis it opens around.
 #[derive(Clone, Copy)]
@@ -192,6 +193,15 @@ struct Hang { p: Vec3, q: Quat, axis: Vec3 }
 
 impl Ring<'_> {
     fn levels(&self) -> usize { self.g.iter().map(|i| self.ch[*i].bones.len()).max().unwrap_or(0) }
+
+    /// The lowest bones that carry a fair share of a spot free it, unless it sits right at their joint: there a hair's
+    /// breadth would cost them a wild turn, and it is the bone above that has the lever.
+    fn level(ch: &[Chain], s: &Spot) -> usize {
+        let mut k = s.chain.iter().filter(|x| x.2 > 0.15).map(|x| x.1).max().unwrap_or(0);
+        let lever = |k: usize| s.chain.iter().map(|(c, ..)| { let h = &ch[*c]; if k + 1 >= h.rest.len() { return 1.0; } let (a, b) = (h.rest[k], h.rest[k + 1]); (s.x - a).dot(b - a) / a.distance_squared(b).max(1e-9) }).fold(0.0, f32::max);
+        while k > 0 && lever(k) < 0.45 { k -= 1; }
+        k
+    }
 
     /// Bone `k` of strip `n`, when the bones above it are open by the given angles.
     fn hang(&self, mo: &Moment, n: usize, k: usize, above: &dyn Fn(usize) -> f32) -> Hang {
@@ -215,9 +225,8 @@ impl Ring<'_> {
         let slot = |c: usize| self.g.iter().position(|x| *x == c);
         let hang: Vec<Option<Hang>> = (0..self.g.len()).map(|n| (k < self.ch[self.g[n]].bones.len()).then(|| self.hang(mo, n, k, &|j| above(n, j)))).collect();
         let mut out = vec![(0.0f32, MOST); self.g.len()];
-        for s in &self.spots {
-            // A spot belongs to the lowest bones that carry a fair share of it.
-            if s.chain.iter().filter(|x| x.2 > 0.15).map(|x| x.1).max() != Some(k) { continue; }
+        for (s, level) in &self.spots {
+            if *level != k { continue; }
             let mut still: Vec3 = s.other.iter().map(|(o, w, at)| mo.others[*o].transform_point3(*at) * *w).sum();
             let mut moves: Vec<(usize, Hang, Vec3, f32)> = Vec::new();
             for (c, j, w, at) in &s.chain {
@@ -244,6 +253,9 @@ impl Ring<'_> {
                 let edge = |mut wet: f32, mut free: f32, skip: u128| { for _ in 0..4 { let m = (free + wet) * 0.5; if held(m, skip) { wet = m; } else { free = m; } } free };
                 let legs = !first.inside;
                 let mut a = MOST;
+                // Something may be in the way further out as well, the other knee for example: the cloth lies below that.
+                while a > 0.0 && held(a, legs) { a -= STEP; }
+                if a <= 0.0 { continue; }
                 while a > 0.0 && !held(a, legs) { a -= STEP; }
                 let low = if a > 0.0 || held(0.0, legs) { edge(a.max(0.0), a.max(0.0) + STEP, legs) } else { 0.0 };
                 // The trunk the cloth is tied to neither opens it nor presses it in.
@@ -346,7 +358,7 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
             h.bones.iter().enumerate().map(|(k, b)| { p += q * local[*b].0; q *= local[*b].1; p + q * tip(h, k) }).collect()
         }).collect();
         let mut old = now.clone();
-        let ring = ch[g[0]].ring.then(|| Ring { g, ch: &ch, spots: spots.iter().filter(|s| s.chain.iter().any(|x| g.contains(&x.0))).collect(), moments: &moments, local: &local, rest_w: &rest_w, shells: fields.shells, unit });
+        let ring = ch[g[0]].ring.then(|| Ring { g, ch: &ch, spots: spots.iter().filter(|s| s.chain.iter().any(|x| g.contains(&x.0))).map(|s| (s, Ring::level(&ch, s))).collect(), moments: &moments, local: &local, rest_w: &rest_w, shells: fields.shells, unit });
         let bounds = ring.as_ref().map(|r| r.bounds(SUB, c.fps));
         // How every bone is turned in the world, and for cloth around the legs how far it is open and swung aside.
         let mut face: Vec<Vec<Quat>> = g.iter().map(|i| vec![Quat::IDENTITY; ch[*i].bones.len()]).collect();
@@ -411,6 +423,10 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
                             let bone = Bone { probes: &probes[*i][k], base: q, p, aim, placed: &mo.placed, shells: fields.shells, unit };
                             y = p + (bone.clear(y) - p).normalize_or(aim / l) * l;
                             old[a][k] = x + (y - free) * 0.95;
+                            // What came to lie on the body does not press on into it.
+                            let out = (y - free).normalize_or_zero();
+                            let into = (y - old[a][k]).dot(out).min(0.0);
+                            old[a][k] += out * into;
                             q = turn(aim, y - p, least) * q;
                             face[a][k] = q;
                         }
