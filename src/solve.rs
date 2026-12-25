@@ -58,6 +58,11 @@ pub struct Key {
 
 impl Key {
     pub fn trunk(&self) -> bool { self.chest_yaw.is_some() || self.chest_lean.is_some() || self.chest_side.is_some() }
+    /// Which way the pelvis faces, in degrees: as told, or as the feet stand. Without either nobody knows.
+    pub fn heading(&self) -> Option<f32> {
+        let feet: Vec<f32> = [self.foot_l, self.foot_r].iter().flatten().map(|f| f.yaw).collect();
+        self.hips_yaw.or((!feet.is_empty()).then(|| feet.iter().sum::<f32>() / feet.len() as f32))
+    }
     /// Does it speak about more of the body than the pelvis, the hands and the feet?
     pub fn whole(&self) -> bool { self.trunk() || self.hips_lean.is_some() || self.head.is_some() || self.elbow_l.is_some() || self.elbow_r.is_some() || self.knee_l.is_some() || self.knee_r.is_some() }
 }
@@ -131,7 +136,9 @@ pub fn solve(k: &Key, from: Option<(Vec3, &[Quat])>) -> Solved {
     let mut goals = goals(k);
     let mut root = k.hips.map(Vec3::from).or(from.map(|s| s.0)).unwrap_or(Vec3::Y);
     let look = k.look.map(Vec3::from);
-    let yaw = k.hips_yaw.or(k.chest_yaw).unwrap_or(0.0).to_radians();
+    let yaw = k.heading().or(k.chest_yaw).unwrap_or(0.0).to_radians();
+    // What the feet tell is weaker than what the key says.
+    if let (None, Some(h)) = (k.hips_yaw, k.heading()) { goals.push(Goal::Axis(id("hips"), Vec3::Z, aim(h, k.hips_lean.unwrap_or(0.0)), 0.7)); }
     let mut local = [Quat::IDENTITY; N];
     local[0] = Quat::from_rotation_y(yaw);
     // Arms start down and slightly bent, knees bent forward: the solver keeps to the human side of each joint.
@@ -234,7 +241,7 @@ pub fn solve(k: &Key, from: Option<(Vec3, &[Quat])>) -> Solved {
     let mut misses = BTreeMap::new();
     for g in &goals { if let Goal::Point(j, t, 1.0..) = g { let e = t.distance(pos[*j]); if e > 0.02 { misses.insert(BODY[*j].0, e); } } }
     let (points, turns) = asked(k);
-    Solved { root, world, pos, misses, points, turns, heading: k.hips_yaw.is_some() }
+    Solved { root, world, pos, misses, points, turns, heading: k.heading().is_some() }
 }
 
 /// The hands and feet a key speaks about, by place and by turn: the motion brain learned these, together with the pelvis,

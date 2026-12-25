@@ -17,6 +17,7 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}}
   t                      seconds; keys at least 0.04 apart, at most 10 s in all
   hips [x,y,z]           standing 0.95-1.0, fighting stance 0.85-0.9, lunge 0.7-0.75, squat 0.5
   hips_yaw hips_lean chest_yaw chest_lean chest_side      degrees; + turns or leans to the left / forward
+                         without hips_yaw the pelvis faces the way the feet point
   hand.l hand.r          the wrist. Shoulders are at y 1.4, x +-0.17, a straight arm is 0.55: hanging down it ends at y 0.88.
                          The same spot in two keys in a row holds the hand there
   look [x,y,z]           the point the eyes are on; the head follows

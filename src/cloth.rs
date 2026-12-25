@@ -221,7 +221,7 @@ fn open(g: &[usize], worn: &[&Skin], mo: &Moment, ch: &[Chain], local: &[(Vec3, 
             let still: Vec3 = s.other.iter().map(|(o, w, at)| mo.others[*o].transform_point3(*at) * *w).sum();
             // The same point after its strips have opened by some angle.
             let at = |by: f32| s.chain.iter().filter_map(|(c, k, w, at)| { let n = slot[*c]?; let (p, q) = bones[n][*k]; let x = p + q * *at; let (o, a) = hinge[n]; Some((o + Quat::from_axis_angle(a, by) * (x - o)) * *w) }).sum::<Vec3>() + still;
-            // A point next to the hinge cannot be freed by opening, only a point with a lever counts.
+            // A point next to the hinge cannot be freed by opening, only a point with a lever counts. A knee at the chest takes the cloth up with it.
             let x = at(0.0);
             let lever: f32 = s.chain.iter().filter_map(|(c, _, w, _)| slot[*c].map(|n| { let (o, a) = hinge[n]; let v = x - o; (v - a * v.dot(a)).length() * w })).sum();
             if lever < reach * 0.3 { continue; }
@@ -230,7 +230,7 @@ fn open(g: &[usize], worn: &[&Skin], mo: &Moment, ch: &[Chain], local: &[(Vec3, 
             let Some(d0) = mo.placed.deep(x, within).map(|d| d.depth) else { continue };
             wet.push(i);
             let (mut by, mut best) = (0.0, (d0, 0.0));
-            while by < 1.7 {
+            while by < 2.5 {
                 by += 0.05;
                 match mo.placed.deep(at(by), within) { None => { best = (0.0, by); break; } Some(d) => if d.depth < best.0 - 0.001 { best = (d.depth, by); } }
             }
