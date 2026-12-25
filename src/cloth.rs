@@ -124,56 +124,127 @@ fn drawn(placed: &Placed, x: Vec3, shells: u128, unit: f32) -> Vec<(usize, f32)>
     rest
 }
 
-/// A spot of real hair that a bone of a strand carries, in the space of the bone, and how deep in which part it is drawn.
-struct Probe { at: Vec3, rest: Vec<(usize, f32)> }
+/// A spot of real hair on a bone of a strand, in the space of the bone. A sheet between two strands hangs on both: `w` is what
+/// this bone carries of it, `share` how much of the way out it takes upon itself, the rest is held by the others.
+struct Probe { at: Vec3, w: f32, share: f32, chain: Vec<(usize, usize, f32, Vec3)>, other: Vec<(usize, f32, Vec3)>, rest: Vec<(usize, f32)> }
 
-/// A strand is a sheet, not a line: its edges have to stay out of the body too. A few spots far from each other tell enough.
+/// A strand is a sheet, not a line: its edges have to stay out of the body too. Some spots far from each other tell enough.
+/// Every bone also looks after the next one, as if that kept its drawn shape: so a strand passes a shoulder in a bow that
+/// begins above it, instead of running into it and folding.
 fn probes(ch: &[Chain], spots: &[Spot], fields: &Fields, rest_w: &World, unit: f32) -> Vec<Vec<Vec<Probe>>> {
     let placed = fields.place(rest_w);
-    ch.par_iter().enumerate().map(|(i, h)| (0..h.bones.len()).map(|k| {
-        let turn = rest_w.rot(h.bones[k]);
-        let tip = turn.inverse() * (h.rest[k + 1] - h.rest[k]);
-        let near: Vec<Vec3> = spots.iter().flat_map(|s| s.chain.iter().filter(|x| x.0 == i && x.1 == k && x.2 > 0.35).map(|x| x.3)).collect();
-        let mut keep = vec![tip, tip * 0.5];
-        while keep.len() < 12 {
-            let far = |x: &Vec3| keep.iter().map(|y| y.distance(*x)).fold(f32::MAX, f32::min);
-            match near.iter().max_by(|a, b| far(a).total_cmp(&far(b))) { Some(x) if far(x) > 0.012 * unit => keep.push(*x), _ => break }
+    ch.par_iter().enumerate().map(|(i, h)| if h.ring { Vec::new() } else { (0..h.bones.len()).map(|k| {
+        let back = rest_w.rot(h.bones[k]).inverse();
+        let own = |x: &(usize, usize, f32, Vec3)| x.0 == i && (x.1 == k || x.1 == k + 1);
+        let near: Vec<(&Spot, f32, Vec3)> = spots.iter().map(|s| (s, s.chain.iter().filter(|x| own(x)).map(|x| x.2).sum::<f32>(), back * (s.x - h.rest[k]))).filter(|x| x.1 > 0.15).collect();
+        let line = [Some(h.rest[k].lerp(h.rest[k + 1], 0.5)), Some(h.rest[k + 1]), h.rest.get(k + 2).copied()];
+        let mut keep: Vec<(Option<&Spot>, f32, Vec3)> = line.into_iter().flatten().map(|x| (None, 1.0, back * (x - h.rest[k]))).collect();
+        while keep.len() < 28 {
+            let far = |x: &Vec3| keep.iter().map(|y| y.2.distance(*x)).fold(f32::MAX, f32::min);
+            match near.iter().max_by(|a, b| far(&a.2).total_cmp(&far(&b.2))) { Some(x) if far(&x.2) > 0.012 * unit => keep.push((Some(x.0), x.1, x.2)), _ => break }
         }
-        keep.into_iter().map(|at| {
-            Probe { at, rest: drawn(&placed, h.rest[k] + turn * at, fields.shells, unit) }
+        keep.into_iter().map(|(s, w, at)| match s {
+            None => Probe { at, w, share: 1.0, chain: Vec::new(), other: Vec::new(), rest: drawn(&placed, h.rest[k] + back.inverse() * at, fields.shells, unit) },
+            Some(s) => Probe { at, w, share: w / (w * w + s.chain.iter().filter(|x| !own(x)).map(|x| x.2 * x.2).sum::<f32>()), chain: s.chain.iter().filter(|x| !own(x)).copied().collect(), other: s.other.clone(), rest: s.rest.clone() },
         }).collect()
-    }).collect()).collect()
+    }).collect() }).collect()
 }
 
 /// One bone of a strand, a strip or a tail at one moment. `aim` is where it would point by itself.
-struct Bone<'a> { probes: &'a [Probe], base: Quat, p: Vec3, aim: Vec3, placed: &'a Placed<'a>, shells: u128, unit: f32 }
+struct Bone<'a> { most: f32, probes: &'a [Probe], still: Vec<Vec3>, base: Quat, p: Vec3, aim: Vec3, drawn: Vec3, placed: &'a Placed<'a>, shells: u128, unit: f32 }
 
 impl Bone<'_> {
-    /// The spot that is deepest in the body when the end of the bone is at `y`: how deep, where, and the way out.
-    fn worst(&self, y: Vec3, skip: u128) -> Option<(f32, Vec3, Vec3)> {
+    /// The spot that is deepest in the body when the end of the bone is at `y`: which, how deep, how far from the joint, and the way out.
+    fn worst(&self, y: Vec3) -> Option<(f32, Vec3, Vec3, f32)> {
         let l = self.aim.length();
         let turn = Quat::from_rotation_arc(self.aim / l, (y - self.p).normalize_or(self.aim / l)) * self.base;
-        self.probes.iter().filter_map(|probe| {
-            let at = self.p + turn * probe.at;
-            let d = self.placed.worst(at, self.shells | skip, |part| probe.rest.iter().find(|x| x.0 == part).map_or(-0.002 * self.unit, |x| x.1))?;
-            Some((d.depth, at, d.out))
+        self.probes.iter().zip(&self.still).filter_map(|(probe, still)| {
+            let arm = turn * probe.at;
+            let d = self.placed.worst(*still + (self.p + arm) * probe.w, self.shells, |part| probe.rest.iter().find(|x| x.0 == part).map_or(-0.002 * self.unit, |x| x.1))?;
+            Some((d.depth, arm, d.out, probe.share))
         }).max_by(|a, b| a.0.total_cmp(&b.0))
     }
 
     /// What hangs freely turns the shortest way out of whatever it touches.
-    fn clear(&self, mut y: Vec3) -> Vec3 {
+    fn clear(&self, y: Vec3) -> Vec3 {
+        let mut y = self.p + bent(self.drawn, y - self.p, self.most);
         let mut best = (f32::MAX, y);
-        for _ in 0..10 {
-            let Some((depth, at, out)) = self.worst(y, 0) else { return y };
+        for _ in 0..5 {
+            let Some((depth, arm, out, share)) = self.worst(y) else { return y };
             if depth < best.0 { best = (depth, y); }
-            let arm = at - self.p;
             // Right at the root there is no lever: such a spot cannot be freed by turning.
-            let by = arm.cross(out * (depth + 0.001 * self.unit)) / (arm.length_squared() + (0.02 * self.unit).powi(2));
-            y = self.p + Quat::from_scaled_axis(by.clamp_length_max(0.4)) * (y - self.p);
+            let by = arm.cross(out * (depth + 0.001 * self.unit)) * share / (arm.length_squared() + (0.02 * self.unit).powi(2));
+            y = self.p + bent(self.drawn, Quat::from_scaled_axis(by.clamp_length_max(0.4)) * (y - self.p), self.most);
         }
         best.1
     }
+}
 
+/// Hair does not turn over at its root, nor fold in the middle: so far a bone may leave its drawn direction.
+fn bent(drawn: Vec3, way: Vec3, most: f32) -> Vec3 {
+    let off = drawn.angle_between(way);
+    if off <= most || !off.is_finite() { return way; }
+    Quat::from_axis_angle(way.cross(drawn).normalize_or(drawn.any_orthonormal_vector()), off - most) * way
+}
+
+/// Strands that hang freely, and how the simulation turned their bones in every frame.
+struct Strands<'a> { g: &'a [usize], ch: &'a [Chain], probes: &'a [Vec<Vec<Probe>>], local: &'a [(Vec3, Quat)], tip: &'a (dyn Fn(&Chain, usize) -> Vec3 + Sync), shells: u128, unit: f32, least: f32 }
+
+impl Strands<'_> {
+    /// Lays the strands on the body. Going out of it and staying smooth in time are asked for in turns until both hold: whatever
+    /// a strand has to do for a shoulder it begins a little earlier and ends a little later, so nothing can throw it about.
+    fn drape(&self, at: &[&Moment], swung: &mut [Vec<Vec<Quat>>], looped: bool) {
+        let (free, n) = (swung.to_vec(), swung.len());
+        let slot: Vec<Option<usize>> = (0..self.ch.len()).map(|c| self.g.iter().position(|x| *x == c)).collect();
+        const ROUNDS: usize = 12;
+        for round in 0..ROUNDS {
+            // Every bone from the root to the tip, each around its own beginning; the next one keeps hanging as it hung.
+            swung.par_iter_mut().zip(at).for_each(|(face, mo)| {
+                let begins: Vec<Vec<Vec3>> = self.g.iter().enumerate().map(|(a, i)| self.begins(mo, *i, &face[a])).collect();
+                let was = face.clone();
+                for (a, i) in self.g.iter().enumerate() {
+                    let h = &self.ch[*i];
+                    let (mut p, mut q) = mo.root[*i];
+                    for k in 0..h.bones.len() {
+                        let (t, turn_) = self.local[h.bones[k]];
+                        p += q * t;
+                        q *= turn_;
+                        let tip = (self.tip)(h, k);
+                        if tip.length() < self.least { face[a][k] = q; continue; }
+                        let still = self.probes[*i][k].iter().map(|x| {
+                            let held: Vec3 = x.other.iter().map(|(o, w, at)| mo.others[*o].transform_point3(*at) * *w).sum();
+                            held + x.chain.iter().filter_map(|(c, j, w, at)| slot[*c].map(|n| (begins[n][*j] + was[n][*j] * *at) * *w)).sum::<Vec3>()
+                        }).collect();
+                        let bone = Bone { most: if k == 0 { ROOT } else { FOLD }, probes: &self.probes[*i][k], still, base: face[a][k], p, aim: face[a][k] * tip, drawn: q * tip, placed: &mo.placed, shells: self.shells, unit: self.unit };
+                        let y = bone.clear(p + bone.aim);
+                        let by = turn(bone.aim, y - p, self.least);
+                        face[a][k] = (by * face[a][k]).normalize();
+                        q = face[a][k];
+                    }
+                }
+            });
+            if round + 1 == ROUNDS || n < 3 { break; }
+            for _ in 0..if round < ROUNDS - 4 { 2 } else { 1 } {
+                let gone: Vec<Vec<Vec<Vec3>>> = (0..n).into_par_iter().map(|f| self.g.iter().enumerate().map(|(a, i)| {
+                    let q = at[f].root[*i].1;
+                    swung[f][a].iter().zip(&free[f][a]).map(|(x, y)| { let d = (q.inverse() * *x * y.inverse() * q).normalize(); if d.w < 0.0 { -d } else { d }.to_scaled_axis() }).collect()
+                }).collect()).collect();
+                let near = |f: usize, by: isize| if looped { (f as isize + by).rem_euclid(n as isize) as usize } else { (f as isize + by).clamp(0, n as isize - 1) as usize };
+                swung.par_iter_mut().enumerate().for_each(|(f, face)| for (a, i) in self.g.iter().enumerate() {
+                    let q = at[f].root[*i].1;
+                    for k in 0..face[a].len() {
+                        let v = gone[f][a][k] * 0.5 + (gone[near(f, -1)][a][k] + gone[near(f, 1)][a][k]) * 0.25;
+                        face[a][k] = (q * Quat::from_scaled_axis(v) * q.inverse() * free[f][a][k]).normalize();
+                    }
+                });
+            }
+        }
+    }
+
+    fn begins(&self, mo: &Moment, i: usize, face: &[Quat]) -> Vec<Vec3> {
+        let (mut p, q) = mo.root[i];
+        self.ch[i].bones.iter().enumerate().map(|(k, b)| { p += if k == 0 { q } else { face[k - 1] } * self.local[*b].0; p }).collect()
+    }
 }
 
 /// Where a bone points now that by itself would point along `aim`. Files are full of bones without length, two joints on
@@ -295,6 +366,9 @@ impl Ring<'_> {
     }
 }
 
+/// How far a strand may turn at its root and fold between two bones, in radians.
+const ROOT: f32 = 1.3;
+const FOLD: f32 = 0.95;
 /// So often in a frame the place of the cloth is looked for.
 const HALVES: usize = 2;
 /// How far to the side a strip may swing, in radians.
@@ -321,6 +395,13 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
     // A fringe keeps the shape it was drawn with, hair down to the waist only hangs.
     let hold: Vec<f32> = ch.iter().map(|h| { let l: f32 = h.rest.windows(2).map(|x| x[0].distance(x[1])).sum(); if h.ring { 1.0 } else { (0.17 * unit / l.max(1e-4)).powi(2).clamp(0.05, 1.0) } }).collect();
     let (spots, others) = surface(m, b, &ch, fields, &rest_w, unit);
+    // Drawn hair stands against its weight where it does not hang straight down: that much of the weight it carries itself, and it
+    // turns with the head. Were it told by how every bone lies now, it would push the strand along itself, and
+    // strands pushed like that flutter.
+    let held: Vec<Vec<Vec3>> = ch.iter().map(|h| (0..h.bones.len()).map(|k| {
+        let way = (h.rest[k + 1] - h.rest[k]).normalize_or(Vec3::NEG_Y);
+        rest_w.rot(h.parent).inverse() * (Vec3::NEG_Y - way * way.dot(Vec3::NEG_Y))
+    }).collect()).collect();
     let probes = probes(&ch, &spots, fields, &rest_w, unit);
     let still = (c.fps * 0.5) as usize;
     let seq: Vec<usize> = std::iter::repeat_n(0, still).chain(0..if looped { c.frames.len() } else { 0 }).chain(0..c.frames.len()).collect();
@@ -349,6 +430,7 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
     let mut of: Vec<usize> = (0..ch.len()).collect();
     let mut tie = |a: usize, b: usize| { let (x, y) = (of[a].min(of[b]), of[a].max(of[b])); for v in of.iter_mut() { if *v == y { *v = x; } } };
     for (i, h) in ch.iter().enumerate() { if let Some(o) = h.next { tie(i, o); } }
+    for s in &spots { if let Some(first) = s.chain.first() { for x in &s.chain { if x.2 > 0.1 && first.2 > 0.1 && ch[x.0].ring == ch[first.0].ring { tie(first.0, x.0); } } } }
     let mut groups: Vec<Vec<usize>> = Vec::new();
     for i in 0..ch.len() { if of[i] == i { groups.push((0..ch.len()).filter(|k| of[*k] == i).collect()); } }
     let done: Vec<Vec<Vec<(usize, Quat)>>> = groups.par_iter().map(|g| {
@@ -362,9 +444,14 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
         let bounds = ring.as_ref().map(|r| r.bounds(SUB, c.fps));
         // How every bone is turned in the world, and for cloth around the legs how far it is open and swung aside.
         let mut face: Vec<Vec<Quat>> = g.iter().map(|i| vec![Quat::IDENTITY; ch[*i].bones.len()]).collect();
+        let mut begin: Vec<Vec<Vec3>> = g.iter().map(|i| vec![Vec3::ZERO; ch[*i].bones.len()]).collect();
         let mut swing: Vec<Vec<(f32, f32)>> = g.iter().map(|i| vec![(0.0, 0.0); ch[*i].bones.len()]).collect();
         let beside: Vec<Vec<usize>> = g.iter().enumerate().map(|(a, i)| g.iter().enumerate().filter(|(b, j)| *b != a && (ch[*i].next == Some(**j) || ch[**j].next == Some(*i))).map(|x| x.0).collect()).collect();
-        let mut frames = Vec::with_capacity(seq.len() - warm);
+        let mut swung: Vec<Vec<Vec<Quat>>> = Vec::with_capacity(seq.len() - warm);
+        for (a, i) in g.iter().enumerate() {
+            let (mut p, mut q) = moments[0].root[*i];
+            for (k, b) in ch[*i].bones.iter().enumerate() { p += q * local[*b].0; q *= local[*b].1; (begin[a][k], face[a][k]) = (p, q); }
+        }
         for n in 0..seq.len() {
             for s in 0..SUB {
                 let mo = &moments[n * SUB + s];
@@ -377,16 +464,17 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
                         // A strand continues the bone above it; a strip of a skirt hangs straight down from wherever that ends.
                         p += if h.ring && k > 0 { face[a][k - 1] } else { q } * local[b].0;
                         q *= local[b].1;
+                        begin[a][k] = p;
                         let aim = q * tip(h, k);
                         let l = aim.length();
                         if l < least { now[a][k] = p + aim; old[a][k] = p + aim; face[a][k] = q; continue; }
                         let x = now[a][k];
                         let keep = if h.ring { 0.91f32 } else { 0.95 }.powf(steady);
-                        // The drawn shape already hangs under its weight; only what has turned since then pulls it down.
-                        let drop = (Vec3::NEG_Y - q * rest_w.rot(b).inverse() * Vec3::NEG_Y) * weight;
+                        let drop = (Vec3::NEG_Y - mo.root[*i].1 * held[*i][k]) * weight;
                         let mut y = x + (x - old[a][k]) * keep + drop;
                         let pull = if h.ring { 0.17 - 0.07 * k.min(1) as f32 } else { 0.14 - 0.05 * k.min(1) as f32 };
                         y = y.lerp(p + aim, 1.0 - (1.0 - pull * hold[*i]).powf(steady));
+                        let loose = y;
                         y = p + (y - p).normalize_or(aim / l) * l;
                         let free = y;
                         if let Some(bounds) = &bounds {
@@ -418,15 +506,12 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
                             let way = axis.cross(y - p).normalize_or_zero();
                             if open <= least + 1e-4 { let into = (y - old[a][k]).dot(way).min(0.0); old[a][k] += way * into; }
                         } else {
-                            // From the root to the tip: every bone turns out of the body around its own beginning, and the next one
-                            // starts from where it came to lie. So a strand drapes over a shoulder instead of standing off it.
-                            let bone = Bone { probes: &probes[*i][k], base: q, p, aim, placed: &mo.placed, shells: fields.shells, unit };
-                            y = p + (bone.clear(y) - p).normalize_or(aim / l) * l;
+                            // Here it only swings and hangs; `drape` lays it on the body afterwards, for the whole clip at once.
+                            y = p + (bent(aim, y - p, if k == 0 { ROOT } else { FOLD })).normalize_or(aim / l) * l;
                             old[a][k] = x + (y - free) * 0.95;
-                            // What came to lie on the body does not press on into it.
-                            let out = (y - free).normalize_or_zero();
-                            let into = (y - old[a][k]).dot(out).min(0.0);
-                            old[a][k] += out * into;
+                            // A bone that is dragged along pulls back at the one that drags it (Müller, Kim and Chentanez 2012);
+                            // without that the tip of a strand cracks like a whip.
+                            if k > 0 { old[a][k - 1] += (y - loose) * 0.9; }
                             q = turn(aim, y - p, least) * q;
                             face[a][k] = q;
                         }
@@ -435,14 +520,14 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
                 }
             }
             if n < warm { continue; }
-            let mo = &moments[n * SUB + SUB - 1];
-            let mut pose = Vec::new();
-            for (a, i) in g.iter().enumerate() { for (k, b) in ch[*i].bones.iter().enumerate() {
-                let up = if k == 0 { mo.real[*i] } else { face[a][k - 1] };
-                pose.push((*b, (up.inverse() * face[a][k]).normalize()));
-            } }
-            frames.push(pose);
+            swung.push(face.clone());
         }
+        let ends: Vec<&Moment> = (warm..seq.len()).map(|n| &moments[n * SUB + SUB - 1]).collect();
+        if ring.is_none() { Strands { g, ch: &ch, probes: &probes, local: &local, tip: &tip, shells: fields.shells, unit, least }.drape(&ends, &mut swung, looped); }
+        let frames = ends.iter().zip(&swung).map(|(mo, face)| g.iter().enumerate().flat_map(|(a, i)| ch[*i].bones.iter().enumerate().map(move |(k, b)| {
+            let up = if k == 0 { mo.real[*i] } else { face[a][k - 1] };
+            (*b, (up.inverse() * face[a][k]).normalize())
+        })).collect()).collect::<Vec<Vec<(usize, Quat)>>>();
         frames
     }).collect();
     for g in done { for (f, pose) in g.into_iter().enumerate() { for (b, q) in pose { c.frames[f].local[b].r = q; } } }
