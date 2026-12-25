@@ -115,13 +115,14 @@ pub fn keep(m: &Model, r: &Rig, c: &mut Clip, all: &[Vec<Near>], body: &Body, fi
     // Two hands that hold each other both move, so it is looked at again after each step.
     let was = c.frames.clone();
     let mut all_go = vec![[Vec3::ZERO; 2]; was.len()];
-    for _ in 0..3 {
+    // What an arm holds on to first finds its own place: the hand under an elbow follows when the other one lies on the chin.
+    for step in 0..5 {
         let go: Vec<[Vec3; 2]> = c.frames.par_iter().enumerate().map(|(f, p)| {
             let w = World::of(m, p);
             let s = Stand { w: &w, rest: &rest, r, face, k: r.hip_height, skull };
             let placed = fields.place(&w);
             let (mut sum, mut much, mut most) = ([Vec3::ZERO; 2], [0.0f32; 2], [0.0f32; 2]);
-            for n in all.get(f).into_iter().flatten().filter(|n| n.weight > 0.01) {
+            for n in all.get(f).into_iter().flatten().filter(|n| n.weight > 0.01 && (step > 1 || !matches!(n.to, Part::Upper(_) | Part::Fore(_) | Part::Hand))) {
                 let Some(x) = s.hand(n.hand, n.tip) else { continue };
                 let to = if n.to == Part::Hand {
                     let Some((other, chest)) = s.hand(1 - n.hand, n.tip).zip(s.part(Part::Trunk)) else { continue };
