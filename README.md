@@ -50,7 +50,7 @@ A cut with a sword held in both hands:
 livebone move hero.glb cut.json out.glb --brain 127.0.0.1:8791
 ```
 
-Space: metres of a person whose pelvis stands at 1.0; +X to the left of the body, +Y up, +Z forward. Everything except `t` is optional. `--seed 2` gives another take of the same idea.
+Space: metres of a person whose pelvis stands at 1.0; +X to the left of the body, +Y up, +Z forward. Everything except `t` is optional. `--seed 2` gives another take of the same idea, `--takes 4` makes four and keeps the cleanest one.
 
 ## The motion brain
 

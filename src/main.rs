@@ -27,7 +27,7 @@ const HELP: &str = "livebone <command>
   look  <model.glb> [out.png]                       four views of the rest pose
   rig   <model.glb>                                 what every bone is for
   pose  <model.glb> <keys.json> <out.glb>           whole poses from a few hints, one frame per key
-  move  <model.glb> <keys.json> <out.glb> [--brain 127.0.0.1:8791] [--seed 1] [--steps 12] [--follow 4]
+  move  <model.glb> <keys.json> <out.glb> [--brain 127.0.0.1:8791] [--seed 1] [--takes 1] [--steps 12] [--follow 4]
                                                     a full motion through the keys
   face  <model.glb> <face.json> <out.glb> [--time 4] moods, gaze, blinking and lips, over a clip or over the rest pose
   walk  <model.glb> <out.glb> [--gait walk|trot|gallop] [--speed 1] [--time 3] [--seed 1]   any number of legs
@@ -187,23 +187,35 @@ fn run() -> Res<()> {
             for (k, s) in keys.iter().zip(&poses) {
                 if !s.misses.is_empty() { say!("  t={}: cannot reach {}", k.t, s.misses.iter().map(|(r, e)| format!("{r} by {:.0} cm", e * 100.0)).collect::<Vec<_>>().join(", ")); }
             }
-            let o = fill::Options { seed: opt("--seed").and_then(|x| x.parse().ok()).unwrap_or(1), steps: opt("--steps").and_then(|x| x.parse().ok()).unwrap_or(12),
+            let mut o = fill::Options { seed: opt("--seed").and_then(|x| x.parse().ok()).unwrap_or(1), steps: opt("--steps").and_then(|x| x.parse().ok()).unwrap_or(12),
                 follow: opt("--follow").and_then(|x| x.parse().ok()).unwrap_or(4.0), brain: opt("--brain").cloned() };
-            let (mo, note) = fill::fill(&keys, &poses, &o)?;
-            let mut clip = motion::apply(&m, &r, &mo, "move")?;
-            arms::unsnap(&m, &r, &mut clip);
-            hands(&m, &r, &mut clip, &keys)?;
-            let told = fill::told(&keys, clip.frames.len());
-            feet::plant(&m, &r, &mut clip, &mo.contacts, &told, false);
-            let caps = cloth::body(&m, &r);
-            arms::clear(&m, &r, &mut clip, &caps, &[]);
-            if let (Some(p), Some(node)) = (&thing, held) {
-                let far = prop::second_hand(&m, &r, &mut clip, p, node)?;
-                if far > 0.01 { say!("  the second hand misses the handle by up to {:.0} cm: bring the hands closer", far * 100.0); }
+            // Several takes of one idea: the one with the fewest and smallest problems wins.
+            let takes = (num("--takes", 1.0) as u64).clamp(1, 12);
+            let mut best: Option<(f32, u64, model::Clip, String, usize)> = None;
+            for seed in o.seed..o.seed + takes {
+                o.seed = seed;
+                let (mo, note) = fill::fill(&keys, &poses, &o)?;
+                let mut clip = motion::apply(&m, &r, &mo, "move")?;
+                arms::unsnap(&m, &r, &mut clip);
+                hands(&m, &r, &mut clip, &keys)?;
+                let told = fill::told(&keys, clip.frames.len());
+                feet::plant(&m, &r, &mut clip, &mo.contacts, &told, false);
+                let caps = cloth::body(&m, &r);
+                arms::clear(&m, &r, &mut clip, &caps, &[]);
+                if let (Some(p), Some(node)) = (&thing, held) {
+                    let far = prop::second_hand(&m, &r, &mut clip, p, node)?;
+                    if far > 0.01 { say!("  the second hand misses the handle by up to {:.0} cm: bring the hands closer", far * 100.0); }
+                }
+                if thing.is_some() { arms::clear(&m, &r, &mut clip, &caps, &['l', 'r']); }
+                for n in { let mut f = mood.clone().unwrap_or_default(); f.shift(-keys[0].t); face::act(&m, &r, &mut clip, &f)? } { say!("  {n}"); }
+                let chains = cloth::follow(&m, &r, &mut clip, false);
+                let score: f32 = check::run(&m, &r, &clip).iter().map(|p| 1.0 + p.amount / if p.unit == "cm" { 4.0 } else { 60.0 }).sum();
+                if takes > 1 { say!("  take {seed}: {score:.1}"); }
+                if best.as_ref().is_none_or(|b| score < b.0) { best = Some((score, seed, clip, note, chains)); }
+                if o.brain.is_none() || score == 0.0 { break; }
             }
-            if thing.is_some() { arms::clear(&m, &r, &mut clip, &caps, &['l', 'r']); }
-            for n in { let mut f = mood.unwrap_or_default(); f.shift(-keys[0].t); face::act(&m, &r, &mut clip, &f)? } { say!("  {n}"); }
-            let chains = cloth::follow(&m, &r, &mut clip, false);
+            let (_, seed, clip, note, chains) = best.ok_or("no take was made")?;
+            if takes > 1 { say!("  kept take {seed}"); }
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
             say!("{out}: {:.2} s, {} frames; {note}; {chains} chains of hair and cloth; {} ms in all", clip.frames.len() as f32 / clip.fps, clip.frames.len(), t.elapsed().as_millis());
             report(&m, &r, &clip);

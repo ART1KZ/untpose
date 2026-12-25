@@ -16,7 +16,7 @@ fn tools() -> Value {
             "model": file("model"), "out": file("GLB to write"), "keys": {"type": "array", "items": {"type": "object"}, "description": KEY_HELP},
             "prop": {"type": "object", "description": "kind blade|stick, length, radius, handle, second (all cm; second = distance of the other hand down the handle), hand l|r"},
             "face": {"type": "object", "description": "moods [{t, mood, strength}], gaze [{t, to:[left,up] degrees}], say [{t, text}], anime 0..1"},
-            "seed": {"type": "integer", "description": "another number gives another variant"}, "follow": {"type": "number", "description": "1 loose .. 6 strict, default 4"}, "yaw": {"type": "number"}}), &["model", "out", "keys"]),
+            "seed": {"type": "integer", "description": "another number gives another variant"}, "takes": {"type": "integer", "description": "make several variants and keep the cleanest, about 8 s each"}, "follow": {"type": "number", "description": "1 loose .. 6 strict, default 4"}, "yaw": {"type": "number"}}), &["model", "out", "keys"]),
         tool("walk", "Walking for a rig with any number of legs.", json!({"model": file("model"), "out": file("GLB to write"), "gait": {"enum": ["walk", "trot", "gallop"]}, "speed": {"type": "number"}, "time": {"type": "number"}, "seed": {"type": "integer"}}), &["model", "out"]),
         tool("fix", "Clean an existing clip, such as a recording: feet, elbows, snaps, hair and cloth. Loops stay loops.", json!({"model": file("GLB with clips"), "out": file("GLB to write"), "clip": {"type": "string"}, "hands": {"type": "string", "description": "hand shape for the whole clip, such as fist"}}), &["model", "out"]),
         tool("check", "Numbers for what the eye misses: sliding feet, jumping joints, body and cloth passing through.", json!({"model": file("GLB with clips"), "clip": {"type": "string"}}), &["model"]),
@@ -63,7 +63,7 @@ fn call(root: &Path, name: &str, a: &Value) -> Result<Vec<Value>, String> {
             for k in ["prop", "face"] { if a[k].is_object() { body[k] = a[k].clone(); } }
             std::fs::write(&spec, body.to_string()).map_err(|e| e.to_string())?;
             let mut args = vec!["move".into(), s(&m), s(&spec), s(&out)];
-            args.extend(flags(&["seed", "follow"]));
+            args.extend(flags(&["seed", "follow", "takes"]));
             if let Ok(b) = std::env::var("LIVEBONE_BRAIN") { args.extend(["--brain".into(), b]); }
             let t = run(args);
             let _ = std::fs::remove_file(&spec);
