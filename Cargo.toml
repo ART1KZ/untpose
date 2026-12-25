@@ -9,6 +9,7 @@ description = "Character animation for AI agents: pose, check, fix and preview a
 glam = "0.34"
 gltf = { version = "1.4", features = ["extras", "names"] }
 matrixmultiply = "0.3"
+memmap2 = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }

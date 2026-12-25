@@ -37,8 +37,8 @@ pub const COMMANDS: &[Command] = &[
         opt("takes", Number(1.0, 12.0), "variants to choose from; 3 by default"),
         opt("natural", Flag, "give every stretch the time a body needs for it"),
         SNAP,
-        opt("brain", Text("none|host:port"), "plain curves, or a motion brain on another computer; by default the one of this computer wakes by itself"),
-        opt("steps", Number(1.0, 100.0), "how long the brain thinks; 12 by default"),
+        opt("brain", Text("none|host:port"), "plain curves, or another motion brain that listens there; by default the one of this program"),
+        opt("steps", Number(1.0, 100.0), "how long the brain thinks; 10 by default, 4 for a quick draft"),
         opt("follow", Number(0.0, 10.0), "how hard the brain is pulled to the keys; 1 by default"),
         TRACE]] },
     Command { name: "pose", files: &["model.glb", "keys.json", "out.glb"], about: "single poses from a few hints, pose number n at second n", opts: &[&[opt("show", Text("out.jpg"), "every pose from two sides"), TRACE]] },
@@ -62,6 +62,9 @@ pub const COMMANDS: &[Command] = &[
         SEED]] },
     Command { name: "apply", files: &["model.glb", "motion.json", "out.glb"], about: "put a motion file on this model", opts: &[] },
     Command { name: "demo", files: &["person|dog|spider", "out.glb"], about: "a simple rigged body to try things on", opts: &[] },
+    Command { name: "brain", files: &["[get]"], about: "the motion brain: is it there, and `get` fetches it", opts: &[&[
+        opt("accept-license", Flag, "you have read the agreement of NVIDIA about the weights"),
+        opt("from", Text("folder"), "take the weights from here instead of downloading them")]] },
     Command { name: "mcp", files: &["folder"], about: "serve these commands to an agent over stdio, inside one folder", opts: &[] },
 ];
 

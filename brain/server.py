@@ -1,4 +1,4 @@
-"""Motion brain: fills the time between key poses with human movement.
+"""Another motion brain for `livebone move --brain 127.0.0.1:8791`. The program has its own; this one shows how to plug in a different model.
 
 Runs NVIDIA Kimodo (code Apache-2.0, weights under the NVIDIA Open Model License) on the processor.
   python server.py --kimodo <repo> --weights <folder> [--port 8791]

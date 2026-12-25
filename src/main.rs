@@ -23,8 +23,10 @@ mod limb;
 mod make;
 mod mcp;
 mod memory;
+mod mind;
 mod model;
 mod motion;
+mod net;
 mod prop;
 mod render;
 mod rhythm;
@@ -169,6 +171,7 @@ fn run() -> Res<()> {
     match cmd {
         "guide" => { say!("{}", guide::GUIDE); return Ok(()); }
         "example" => { say!("{}", guide::example(file(0))?.trim_end()); return Ok(()); }
+        "brain" => { say!("{}", match file(0) { "" => brain::tell()?, "get" => brain::get(a.maybe("accept-license").is_some(), a.maybe("from").map(Path::new))?, x => return Err(format!("brain knows only 'get', not '{x}'").into()) }); return Ok(()); }
         "mcp" => return mcp::serve(file(0)),
         "demo" => { demo::write(file(0), Path::new(file(1)))?; say!("{}: {} ms", file(1), t.elapsed().as_millis()); return Ok(()); }
         _ => {}
@@ -269,7 +272,7 @@ fn run() -> Res<()> {
             let mut script = make::Script::read(file(1))?;
             let held = match &script.thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
             let who = match a.text("brain").map(String::as_str) { Some("none") => fill::Brain::Nobody, Some(b) => fill::Brain::At(b.to_owned()), None => fill::Brain::Here };
-            let wish = make::Wish { snap: a.num("snap", 0.0), fill: fill::Options { seed: a.num("seed", 1.0) as u64, takes: a.num("takes", 3.0) as usize, steps: a.num("steps", 12.0) as u32, follow: a.num("follow", 1.0), brain: who } };
+            let wish = make::Wish { snap: a.num("snap", 0.0), fill: fill::Options { seed: a.num("seed", 1.0) as u64, takes: a.num("takes", 3.0) as usize, steps: a.num("steps", 10.0) as u32, follow: a.num("follow", 1.0), brain: who } };
             trace.step("load", &m, &r, None);
             let body = touch::Body::of(&m, &r);
             let fields = field::Fields::of(&m, &r, &body);

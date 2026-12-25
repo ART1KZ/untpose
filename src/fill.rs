@@ -1,5 +1,5 @@
 //! Key poses to a full motion: asks the motion brain, then makes the result pass exactly through the keys.
-use crate::{motion::Motion, solve::{self, Key, Solved}};
+use crate::{mind::{STEPS, Will, noise}, motion::Motion, solve::{self, Key, Solved}};
 use glam::{Quat, Vec3};
 use serde_json::{Value, json};
 use std::{io::{Read, Write}, net::TcpStream, time::Duration};
@@ -8,7 +8,7 @@ pub const FPS: f32 = 30.0;
 
 pub struct Options { pub seed: u64, pub takes: usize, pub steps: u32, pub follow: f32, pub brain: Brain }
 
-/// Who invents what is between the keys.
+/// Who invents what is between the keys: nobody, a server that speaks as `brain/server.py` does, or this program.
 #[derive(Clone)]
 pub enum Brain { Nobody, At(String), Here }
 
@@ -74,29 +74,34 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>,
     let mut why = String::new();
     if !matches!(o.brain, Brain::Nobody) {
         if n > 300 { return Err(format!("{:.1} s is too long for the motion brain: at most 10 s at a time", n as f32 / FPS).into()); }
-        let mut spent = 0.0;
+        let start = std::time::Instant::now();
+        let mut asked = false;
         let mut think = |poses: &[Solved], whole: bool, takes: usize| -> Result<Vec<Motion>, Box<dyn std::error::Error>> {
-            let job = json!({"frames": n, "roles": solve::roles(), "seed": o.seed, "takes": takes, "steps": o.steps, "follow": o.follow, "brain": 3, "keys":
+            // The weights are opened once; without them there is nothing to remember either.
+            let here = match &o.brain { Brain::Here => match crate::brain::here() { Ok(m) => Some(m), Err(e) => { why = e.clone(); return Err(e.into()); } }, _ => None };
+            let mut job = json!({"frames": n, "roles": solve::roles(), "seed": o.seed, "takes": takes, "steps": o.steps, "follow": o.follow, "brain": 4, "keys":
                 poses.iter().zip(&at).map(|(p, f)| json!({"frame": f, "root": p.root.to_array(), "rotations": p.world.iter().map(|q| q.to_array()).collect::<Vec<_>>(),
                     "points": p.points, "turns": p.turns, "heading": p.heading, "whole": whole})).collect::<Vec<_>>()});
-            // Another brain has other ideas.
-            let mut job = job;
             if let Brain::At(b) = &o.brain { job["at"] = json!(b); }
-            // Whoever was asked before need not even be awake.
-            let (a, old) = remembered(&job.to_string(), || match &o.brain {
-                Brain::At(b) => post(b, &job),
-                _ => match crate::brain::find() { Ok(b) => post(&b, &job), Err(e) => { why = e.clone(); Err(e.into()) } },
-            })?;
-            if !old { spent += a["seconds"].as_f64().unwrap_or(0.0); }
-            Ok(a["takes"].as_array().ok_or("the motion brain is older than this program: restart brain/server.py")?.iter().map(|t| {
-                let mut mo = empty();
-                mo.root = serde_json::from_value(t["root"].clone())?;
-                mo.rotations = serde_json::from_value(t["rotations"].clone())?;
-                mo.contacts = serde_json::from_value(t["contacts"].clone())?;
-                if mo.root.is_empty() || mo.root.len() != mo.rotations.len() || mo.rotations.iter().any(|r| r.len() != mo.roles.len()) { return Err(serde::de::Error::custom("the motion brain sent an incomplete motion")); }
-                mo.calm();
-                Ok(mo)
-            }).collect::<Result<Vec<_>, serde_json::Error>>()?)
+            remembered(&job.to_string(), || {
+                asked = true;
+                match (&o.brain, here) {
+                    (Brain::At(b), _) => {
+                        let a = post(b, &job)?;
+                        a["takes"].as_array().ok_or("this is not an answer of a motion brain")?.iter().map(|t| {
+                            let mut mo = empty();
+                            mo.root = serde_json::from_value(t["root"].clone())?;
+                            mo.rotations = serde_json::from_value(t["rotations"].clone())?;
+                            mo.contacts = serde_json::from_value(t["contacts"].clone())?;
+                            if mo.root.len() != n || mo.rotations.len() != n || mo.rotations.iter().any(|r| r.len() != mo.roles.len()) { return Err("the motion brain sent an incomplete motion".into()); }
+                            mo.calm();
+                            Ok(mo)
+                        }).collect()
+                    }
+                    (_, Some(m)) => Ok(m.invent(poses, &at, n, whole, takes, Will { steps: (o.steps as usize).clamp(1, STEPS), follow: o.follow }, &|take, window, n| noise(o.seed, take, window, n))),
+                    _ => Err("no motion brain".into()),
+                }
+            })
         };
         // The brain knows hands, feet, the pelvis and whole poses. What a key says about the trunk, an elbow or a knee is
         // put into the pose the brain itself has drawn there, so that it comes back as something a body does. The other keys
@@ -107,7 +112,7 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>,
         return match done {
             Err(_) if !why.is_empty() => Ok((vec![splines(poses, &at, n)], format!("no motion brain ({why}): plain curves between the keys, which look like a puppet"))),
             Err(e) => Err(e),
-            Ok(takes) => Ok((takes, if spent == 0.0 { "same idea as before, the motion brain was not needed".to_owned() } else { format!("motion brain took {spent:.1} s") })),
+            Ok(takes) => Ok((takes, if asked { format!("motion brain took {:.1} s", start.elapsed().as_secs_f32()) } else { "same idea as before, the motion brain was not needed".to_owned() })),
         };
     }
     Ok((vec![splines(poses, &at, n)], "plain curves between the keys".to_owned()))
@@ -144,27 +149,27 @@ pub fn told(keys: &[Key], frames: usize) -> Vec<[bool; 2]> {
 }
 
 /// The same keys give the same motion, so an answer is kept: changing the face, the grip or the model costs no new thinking.
-fn remembered(job: &str, ask: impl FnOnce() -> Result<Value, Box<dyn std::error::Error>>) -> Result<(Value, bool), Box<dyn std::error::Error>> {
+fn remembered(job: &str, ask: impl FnOnce() -> Result<Vec<Motion>, Box<dyn std::error::Error>>) -> Result<Vec<Motion>, Box<dyn std::error::Error>> {
     use std::hash::{Hash, Hasher};
     let mut h = std::hash::DefaultHasher::new();
     job.hash(&mut h);
     let folder = std::env::temp_dir().join("livebone-brain");
     let file = folder.join(format!("{:016x}.json", h.finish()));
-    if let Some(v) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(|v| v["job"] == job) { return Ok((v["answer"].clone(), true)); }
+    if let Some(v) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<(String, Vec<Motion>)>(&b).ok()).filter(|v| v.0 == job) { return Ok(v.1); }
     let v = ask()?;
     // A cache is only a convenience: when the disk says no, the answer is still good.
     if std::fs::create_dir_all(&folder).is_ok() {
         let mut all: Vec<_> = std::fs::read_dir(&folder).into_iter().flatten().flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
         all.sort();
         for (_, p) in all.iter().take(all.len().saturating_sub(200)) { let _ = std::fs::remove_file(p); }
-        let _ = std::fs::write(&file, json!({"job": job, "answer": v}).to_string());
+        if let Ok(text) = serde_json::to_vec(&(job, &v)) { let _ = std::fs::write(&file, text); }
     }
-    Ok((v, false))
+    Ok(v)
 }
 
 fn post(addr: &str, job: &Value) -> Result<Value, Box<dyn std::error::Error>> {
     let body = serde_json::to_vec(job)?;
-    let mut s = TcpStream::connect(addr).map_err(|e| format!("the motion brain at {addr} does not answer ({e}); start brain/server.py or leave --brain out"))?;
+    let mut s = TcpStream::connect(addr).map_err(|e| format!("the motion brain at {addr} does not answer ({e}); leave --brain out to use the one of this computer"))?;
     s.set_read_timeout(Some(Duration::from_secs(300)))?;
     write!(s, "POST /fill HTTP/1.0\r\nContent-Length: {}\r\n\r\n", body.len())?;
     s.write_all(&body)?;

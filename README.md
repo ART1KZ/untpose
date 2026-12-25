@@ -35,18 +35,18 @@ Works with GLB and VRM. Bones are recognised by common names (Unity, Mixamo, Ble
 3. **Hair and cloth follow** as chains that feel the same skin. A skirt opens around the legs, and a hand on it presses it in.
 4. **The check chooses** the cleanest take and tells what is left.
 
-A two-second motion takes about 15 seconds the first time and about 8 when the keys were seen before (8-core laptop on battery, three takes).
+A two-second motion takes about 8 seconds, three takes included (10-core laptop).
 
 ## The motion brain
 
-`move` works without it, but then the time between keys is filled with plain curves. The living part comes from [Kimodo](https://github.com/nv-tlabs/kimodo) by NVIDIA. It runs on the processor and needs neither a graphics card nor its text encoder.
+`move` works without it, but then the time between keys is filled with plain curves. The living part is [ARDY](https://github.com/nv-tlabs/ardy), a motion model by NVIDIA taught with 630 hours of recorded people. This program runs it by itself, on any processor: no Python, no graphics card, nothing to start.
 
 ```
-python brain/setup.py                      # names the two licenses and stops
-python brain/setup.py --accept-license     # downloads about 1.3 GB into ~/.livebone
+livebone brain                             # is it there, and what the agreement is
+livebone brain get --accept-license        # downloads 730 MB once, keeps 330 in ~/.livebone
 ```
 
-After that `move` wakes it by itself and it goes to sleep after half an hour without work. `LIVEBONE_BRAIN` or `--brain host:port` name another computer, `--brain none` does without. The code of Kimodo is Apache-2.0 and its weights have the NVIDIA Open Model License. Neither is part of this repository: read the terms before you use them.
+Three takes of a two-second motion are thought up in 1 to 3 seconds. Processors with AVX-512 BF16 are the fastest, AVX2 follows, everything else works too. The code of ARDY is Apache-2.0; `src/mind.rs` was written after it and checked against it number by number. The weights belong to NVIDIA (Open Model Agreement) and are not part of this repository. `--brain none` does without, `--brain host:port` asks another motion model: `brain/server.py` shows how, with Kimodo.
 
 ## Build
 
