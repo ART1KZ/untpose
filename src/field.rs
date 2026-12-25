@@ -175,11 +175,7 @@ impl Fields {
     pub fn place(&self, w: &World) -> Placed<'_> { self.place_by(&|i| w.m[i]) }
 
     /// For a moment between two frames only the bones that carry a grid are asked for.
-    pub fn place_by(&self, at: &dyn Fn(usize) -> Mat4) -> Placed<'_> {
-        let from: Vec<Mat4> = self.grids.iter().zip(&self.home).map(|(g, home)| at(g.bone) * *home).collect();
-        let mid = from.iter().zip(&self.grids).map(|(x, g)| (x.transform_point3(g.mid), g.rad * g.rad)).collect();
-        Placed { of: self, to: from.iter().map(|x| x.inverse()).collect(), mid, balls: self.balls.iter().map(|b| at(b.0).w_axis.truncate()).collect() }
-    }
+    pub fn place_by(&self, at: &dyn Fn(usize) -> Mat4) -> Placed<'_> { let mut p = Placed { of: self, to: Vec::new(), mid: Vec::new(), balls: Vec::new() }; p.stand(at); p }
 
     /// The parts that already hold this point in the rest pose do not count for it later.
     pub fn held_at_rest(&self, rest: &Placed, x: Vec3, mut skip: u128) -> u128 {
@@ -209,6 +205,19 @@ impl Grid {
 }
 
 impl Placed<'_> {
+    /// The same fields in another pose.
+    pub fn stand(&mut self, at: &dyn Fn(usize) -> Mat4) {
+        self.to.clear();
+        self.mid.clear();
+        for (g, home) in self.of.grids.iter().zip(&self.of.home) {
+            let from = at(g.bone) * *home;
+            self.to.push(from.inverse());
+            self.mid.push((from.transform_point3(g.mid), g.rad * g.rad));
+        }
+        self.balls.clear();
+        self.balls.extend(self.of.balls.iter().map(|b| at(b.0).w_axis.truncate()));
+    }
+
     /// The deepest any part holds this point. `skip` has a bit for every part that does not count.
     pub fn deep(&self, x: Vec3, skip: u128) -> Option<Deep> { self.worst(x, skip, |_| 0.0) }
 

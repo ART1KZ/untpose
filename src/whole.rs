@@ -322,12 +322,17 @@ struct Hit { over: f32, n: Vec3, x: Vec3, bone: usize, other: usize }
 const MARGIN: f32 = 0.003;
 
 /// The skin of one limb at one moment: where every point is, and those that are deeper in something than they may be, `MARGIN` included.
+#[derive(Default)]
 struct Felt { at: Vec<Vec3>, deep: Vec<(usize, Deep)> }
 
-fn feel(b: &Body1, l: usize, w: &World, p: &Placed) -> Felt {
+/// The body at one moment. It is kept from round to round, for asking for memory all the time takes longer than the sums.
+struct Now<'a> { w: World, placed: Placed<'a>, felt: Vec<Felt> }
+
+fn feel(b: &Body1, l: usize, w: &World, p: &Placed, Felt { at, deep }: &mut Felt) {
     let skin = &b.limbs[l].skin;
-    let at: Vec<Vec3> = skin.iter().map(|s| w.m[s.bone].transform_point3(s.at)).collect();
-    let mut deep = Vec::new();
+    at.clear();
+    at.extend(skin.iter().map(|s| w.m[s.bone].transform_point3(s.at)));
+    deep.clear();
     // The skin of a part is one piece of the list.
     let mut from = 0;
     while from < skin.len() {
@@ -336,7 +341,6 @@ fn feel(b: &Body1, l: usize, w: &World, p: &Placed) -> Felt {
         for i in from..to { let limits = &b.limits[skin[i].limits]; if let Some(d) = near.worst(at[i], skin[i].skip, |part| limits[part] - MARGIN * b.unit) { deep.push((i, d)); } }
         from = to;
     }
-    Felt { at, deep }
 }
 
 fn hits(b: &Body1, l: usize, p: &Placed, felt: &Felt, sides: &Sides, moment: usize) -> Vec<Hit> {
@@ -387,15 +391,15 @@ fn hits(b: &Body1, l: usize, p: &Placed, felt: &Felt, sides: &Sides, moment: usi
     }).collect()
 }
 
-fn choose_sides(b: &Body1, worlds: &[World], placed: &[Placed], felt: &[Vec<Felt>], fps: f32, old: &Sides) -> Sides {
-    let n = worlds.len();
+fn choose_sides(b: &Body1, now: &[Now], fps: f32, old: &Sides) -> Sides {
+    let n = now.len();
     let mut out = Sides::new();
     let own: Vec<Vec<usize>> = b.limbs.iter().map(|l| { let mut v: Vec<usize> = Vec::new(); for s in &l.skin { if !v.contains(&s.part) { v.push(s.part); } } v }).collect();
-    let line = |q: usize, i: usize| b.sticks[q].map(|(bone, end)| (worlds[i].at(bone), worlds[i].m[bone].transform_point3(end)));
+    let line = |q: usize, i: usize| b.sticks[q].map(|(bone, end)| (now[i].w.at(bone), now[i].w.m[bone].transform_point3(end)));
     let gap = (fps * 0.08) as usize;
     // Two sticks can only pass across both of them. What is remembered is which one is on top, not a direction in the room.
-    for mine in &own { for &p in mine { for q in 0..b.sticks.len() {
-        if mine.contains(&q) || b.sticks[p].is_none() || b.sticks[q].is_none() { continue; }
+    let pairs: Vec<(usize, usize)> = own.iter().flat_map(|mine| mine.iter().flat_map(move |p| (0..b.sticks.len()).filter(move |q| !mine.contains(q) && b.sticks[*p].is_some() && b.sticks[*q].is_some()).map(move |q| (*p, q)))).collect();
+    let passed: Vec<Option<Vec<Option<Vec3>>>> = pairs.par_iter().map(|&(p, q)| {
         let near = 0.11 * b.unit;
         let seen: Vec<Option<(f32, Vec3)>> = (0..n).map(|i| {
             let (x, y) = (line(p, i)?, line(q, i)?);
@@ -403,29 +407,32 @@ fn choose_sides(b: &Body1, worlds: &[World], placed: &[Placed], felt: &[Vec<Felt
             let (g, far, cross) = touch::side(x, y);
             (across.length() > 0.3 && cross && far < near).then(|| (g, across.normalize()))
         }).collect();
+        let mut way: Option<Vec<Option<Vec3>>> = None;
         for (a, z) in feet::runs(&seen.iter().map(|x| x.is_some()).collect::<Vec<_>>(), gap) {
             let before = old.get(&(p, q)).map_or(0.0, |v| (a..=z).filter_map(|i| Some(v[i]?.dot(seen[i]?.1).signum())).sum::<f32>());
             let price = |s: f32| (a..=z).filter_map(|i| seen[i]).map(|x| (near * 0.7 - s * x.0).max(0.0)).sum::<f32>() * if before * s > 0.0 { 0.6 } else { 1.0 };
             let s = if price(1.0) <= price(-1.0) { 1.0 } else { -1.0 };
-            let e = out.entry((p, q)).or_insert_with(|| vec![None; n]);
+            let e = way.get_or_insert_with(|| vec![None; n]);
             for i in a..=z { if let Some(x) = seen[i] { e[i] = Some(x.1 * s); } }
         }
-    } } }
+        way
+    }).collect();
+    out.extend(pairs.into_iter().zip(passed).filter_map(|(k, v)| Some((k, v?))));
     // Two legs that begin side by side stay side by side as far as the knees: there is nothing to choose.
     for &(p, q) in &b.pairs {
-        let v = (0..n).map(|i| Some((worlds[i].at(b.roots[p]) - worlds[i].at(b.roots[q])).normalize_or(Vec3::X))).collect();
+        let v = (0..n).map(|i| Some((now[i].w.at(b.roots[p]) - now[i].w.at(b.roots[q])).normalize_or(Vec3::X))).collect();
         out.insert((p, q), v);
     }
     // The trunk and the head: only when a limb goes so deep that the nearest way out turns around on the way.
     for (l, mine) in own.iter().enumerate() { for &p in mine {
         let seen: Vec<Vec<(usize, f32, Vec3)>> = (0..n).map(|i| {
             let mut v: Vec<(usize, f32, Vec3)> = Vec::new();
-            for (_, d) in felt[i][l].deep.iter().filter(|x| b.limbs[l].skin[x.0].part == p) {
+            for (_, d) in now[i].felt[l].deep.iter().filter(|x| b.limbs[l].skin[x.0].part == p) {
                 let over = d.depth - MARGIN * b.unit;
                 if over <= 0.0 { continue; }
                 if b.sticks[d.part].is_some() { continue; }
                 // Seen from the other part, so that the side turns with it.
-                let away = worlds[i].rot(b.roots[d.part]).inverse() * d.out;
+                let away = now[i].w.rot(b.roots[d.part]).inverse() * d.out;
                 match v.iter_mut().find(|y| y.0 == d.part) { Some(y) => { y.1 = y.1.max(over); y.2 += away * over; } None => v.push((d.part, over, away * over)) }
             }
             v
@@ -436,15 +443,15 @@ fn choose_sides(b: &Body1, worlds: &[World], placed: &[Placed], felt: &[Vec<Felt
                 let (sum, all) = (a..=z).filter_map(at).fold((Vec3::ZERO, 0.0), |s, x| (s.0 + x.2.normalize_or_zero() * x.1, s.1 + x.1));
                 let deepest = (a..=z).filter_map(at).map(|x| x.1).fold(0.0, f32::max);
                 if sum.length() > all * 0.6 || deepest < 0.02 * b.unit { continue; }
-                let turn = |i: usize| worlds[i].rot(b.roots[q]);
+                let turn = |i: usize| now[i].w.rot(b.roots[q]);
                 let look: Vec<usize> = { let k = ((z - a) / 8).max(1); (a..=z).step_by(k).chain([z]).collect() };
                 let mut ways = vec![sum.normalize_or(Vec3::Y)];
                 for x in -1..=1 { for y in -1..=1 { for z in -1..=1 { let v = Vec3::new(x as f32, y as f32, z as f32); if v != Vec3::ZERO { ways.push(v.normalize()); } } } }
-                let round: HashMap<usize, Near> = look.iter().map(|i| (*i, close(b, l, p, &worlds[*i], &placed[*i], 0.21 * b.unit, 0))).collect();
+                let round: HashMap<usize, Near> = look.iter().map(|i| (*i, close(b, l, p, &now[*i].w, &now[*i].placed, 0.21 * b.unit, 0))).collect();
                 let need = |i: usize, v: Vec3| -> f32 {
                     for s in [0.0, 0.01, 0.02, 0.03, 0.045, 0.06, 0.08, 0.1, 0.13, 0.17, 0.21] {
                         let s = s * b.unit;
-                        let free = b.limbs[l].skin.iter().filter(|k| k.part == p).all(|k| round[&i].worst(worlds[i].m[k.bone].transform_point3(k.at) + turn(i) * v * s, k.skip, |part| b.limits[k.limits][part]).is_none());
+                        let free = b.limbs[l].skin.iter().filter(|k| k.part == p).all(|k| round[&i].worst(now[i].w.m[k.bone].transform_point3(k.at) + turn(i) * v * s, k.skip, |part| b.limits[k.limits][part]).is_none());
                         if free { return s; }
                     }
                     0.5 * b.unit
@@ -512,12 +519,16 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let toes: Vec<Option<(usize, Vec3)>> = b.soles.iter().map(|s| r.get(["toe.l", "toe.r"][s.side]).filter(|t| b.joints.iter().any(|j| j.node == *t)).map(|t| (t, rest.rot(t).inverse() * Vec3::Y))).collect();
     let (mut sides, mut weight, mut notes) = (Sides::new(), Vec::new(), Vec::new());
     let (mut system, mut next) = (Band::new(n, size), (0..n).map(|_| Next::default()).collect::<Vec<_>>());
+    let fine = (n - 1) * FINE + 1;
+    let mut now: Vec<Now> = (0..fine).map(|_| Now { w: World::default(), placed: fields.place_by(&|_| glam::Mat4::IDENTITY), felt: b.limbs.iter().map(|_| Felt::default()).collect() }).collect();
     for round in 0..ROUNDS {
-        let fine = (n - 1) * FINE + 1;
-        let worlds: Vec<World> = (0..fine).into_par_iter().map(|i| { let (f, k) = (i / FINE, i % FINE); if k == 0 { World::of(m, &c.frames[f]) } else { World::of(m, &between(&c.frames[f], &c.frames[f + 1], k as f32 / FINE as f32)) } }).collect();
-        let placed: Vec<Placed> = worlds.par_iter().map(|w| fields.place(w)).collect();
-        let felt: Vec<Vec<Felt>> = worlds.par_iter().zip(&placed).map(|(w, p)| (0..b.limbs.len()).map(|l| feel(&b, l, w, p)).collect()).collect();
-        if !plan.apart { sides = choose_sides(&b, &worlds, &placed, &felt, c.fps * FINE as f32, &sides); }
+        now.par_iter_mut().enumerate().for_each(|(i, x)| {
+            let (f, k) = (i / FINE, i % FINE);
+            x.w.between(m, &c.frames[f], &c.frames[(f + 1).min(n - 1)], k as f32 / FINE as f32);
+            x.placed.stand(&|i| x.w.m[i]);
+            for (l, felt) in x.felt.iter_mut().enumerate() { feel(&b, l, &x.w, &x.placed, felt); }
+        });
+        if !plan.apart { sides = choose_sides(&b, &now, c.fps * FINE as f32, &sides); }
         // A hand on a thing is on the side it was told, and the forearm comes from there too: there is nothing to choose.
         let way_in = (0.3 * c.fps) as usize;
         for (from, to, l) in &plan.lays {
@@ -530,7 +541,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 for i in from.saturating_sub(way_in) * FINE..=((to + way_in) * FINE).min(fine - 1) {
                     let f = i / FINE;
                     if from.saturating_sub(f).max(f.saturating_sub(*to)) == near(f) {
-                        let w = &worlds[i];
+                        let w = &now[i].w;
                         let out = w.rot(l.bone) * l.out;
                         // The forearm comes over the edge that is nearer to the shoulder, so its way out is aslant.
                         let to = w.at(l.arm[0]) - w.m[l.bone].transform_point3(l.spot);
@@ -546,13 +557,13 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
             let (fly, told) = air::flight(m, r, c);
             notes = told.into_iter().filter(|(t, _)| *t >= plan.before && plan.shown.is_none_or(|l| *t <= plan.before + l)).map(|(t, text)| format!("the flight at {:.2} s {text}", t - plan.before)).collect();
             let mut goals: Vec<(usize, Vec3, f32)> = fly.into_iter().map(|(f, p)| (f, p, 12.0)).collect();
-            for (f, d) in balance::lean(m, r, c).into_iter().enumerate() { if d.length() > 1e-4 * unit { goals.push((f, air::centre(r, &worlds[f * FINE]) + d, 4.0)); } }
+            for (f, d) in balance::lean(m, r, c).into_iter().enumerate() { if d.length() > 1e-4 * unit { goals.push((f, air::centre(r, &now[f * FINE].w) + d, 4.0)); } }
             for g in weight { let g: (usize, Vec3, f32) = g; if !goals.iter().any(|x| x.0 == g.0) { goals.push(g); } }
             weight = goals;
         }
         // A foot on its way somewhere else is carried, not dragged, as long as something else stands or the body flies.
         let speed: Vec<Vec<f32>> = b.soles.iter().map(|s| (0..n).map(|f| {
-            let (p, q) = (s.ball_at(&worlds[f.saturating_sub(1) * FINE]), s.ball_at(&worlds[(f + 1).min(n - 1) * FINE]));
+            let (p, q) = (s.ball_at(&now[f.saturating_sub(1) * FINE].w), s.ball_at(&now[(f + 1).min(n - 1) * FINE].w));
             Vec3::new(q.x - p.x, 0.0, q.z - p.z).length() * c.fps * 0.5 / r.hip_height
         }).collect()).collect();
         let carry: Vec<Vec<f32>> = (0..b.soles.len()).map(|k| (0..n).map(|f| {
@@ -572,9 +583,9 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 let i = f * FINE + k;
                 if i >= fine || k > 0 && plan.apart { break; }
                 let u = k as f32 / FINE as f32;
-                let w = &worlds[i];
+                let w = &now[i].w;
                 let st = Stance::of(m, &b, w);
-                for l in 0..b.limbs.len() { for h in hits(&b, l, &placed[i], &felt[i][l], &sides, i) {
+                for l in 0..b.limbs.len() { for h in hits(&b, l, &now[i].placed, &now[i].felt[l], &sides, i) {
                     let mut row = st.row();
                     // An arm gives way to the trunk and to the legs, whichever of the two noticed the other: they carry the body. Only
                     // what the arm does from its shoulder on counts, for the trunk takes the arm along wherever it goes.
@@ -714,7 +725,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
             }
         });
         // Stay with the source, and where that is impossible, leave it and come back smoothly.
-        let gone: Vec<Vec<Vec3>> = (0..n).into_par_iter().map(|f| std::iter::once(worlds[f * FINE].at(b.hips) - start[f]).chain(b.joints.iter().map(|j| turned(&c.frames[f], &source[f], j.node))).collect()).collect();
+        let gone: Vec<Vec<Vec3>> = (0..n).into_par_iter().map(|f| std::iter::once(now[f * FINE].w.at(b.hips) - start[f]).chain(b.joints.iter().map(|j| turned(&c.frames[f], &source[f], j.node))).collect()).collect();
         let near = if round < 4 { 1e-3 } else { PROX };
         // How a frame bends away from the straight way between its neighbours; the first and the last one have none.
         let inner = |f: usize| f >= 1 && f + 1 < n;
@@ -746,7 +757,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         for (f, p) in c.frames.iter_mut().enumerate() {
             let x: Vec<f64> = x[f * size..(f + 1) * size].iter().map(|v| v * share[f]).collect();
             let v = |i: usize| Vec3::new(x[i] as f32, x[i + 1] as f32, x[i + 2] as f32);
-            let w = &worlds[f * FINE];
+            let w = &now[f * FINE].w;
             let by = v(0).clamp_length_max(0.3 * unit);
             big = big.max(by.length() / unit);
             p.local[b.hips].t = parent(w, b.hips).inverse().transform_point3(w.at(b.hips) + by);
