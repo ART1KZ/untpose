@@ -35,6 +35,8 @@ impl Plan {
             .filter_map(|x| Some([r.get(x[0])?, r.get(x[1])?, r.get(x[2])?])).collect();
         let hips: Vec<(usize, Vec3)> = self.points.iter().filter(|p| p.name == "hips").map(|p| (p.frame, p.to)).collect();
         let mut short = Vec::new();
+        // A thing held with two hands has to be near enough for both.
+        let blades: Vec<(usize, Vec3)> = self.axes.iter().filter(|a| self.second.as_ref().is_some_and(|s| s.thing == a.bone)).map(|a| (a.frame, a.to)).collect();
         for p in &mut self.points {
             let Some((l, elbow)) = limbs.iter().find_map(|l| (l[1] == p.bone).then_some((l, true)).or((l[2] == p.bone && !p.name.starts_with("foot")).then_some((l, false)))) else { continue };
             if p.at != Vec3::ZERO { continue; }
@@ -45,9 +47,25 @@ impl Plan {
             // An elbow or a knee only tells the side.
             if elbow { p.to = root + d.normalize_or(Vec3::NEG_Y) * upper; continue; }
             let most = (upper + lower) * 0.985 + 0.02 * unit;
-            if d.length() <= most { continue; }
-            if !p.name.is_empty() { short.push((p.name.clone(), p.frame, d.length() - most)); }
-            p.to = root + d * (most / d.length());
+            let mut to = root + d * (most / d.length()).min(1.0);
+            if let (Some(s), Some(way)) = (&self.second, blades.iter().find(|b| b.0 == p.frame)) {
+                if let Some(o) = limbs.iter().find(|x| x[2] == s.hand && x[2] != p.bone) {
+                    let other = w.at(o[0]) + root - w.at(l[0]);
+                    let far = (rest.at(o[0]).distance(rest.at(o[1])) + rest.at(o[1]).distance(rest.at(o[2]))) * 0.985 + 0.02 * unit;
+                    let below = way.1 * s.down.y;
+                    // Both spheres in turn: a few rounds end where both hands can be.
+                    for _ in 0..8 {
+                        let e = to + below - other;
+                        to = other + e * (far / e.length()).min(1.0) - below;
+                        let e = to - root;
+                        to = root + e * (most / e.length()).min(1.0);
+                    }
+                }
+            }
+            let miss = to.distance(p.to);
+            if miss < 1e-4 * unit { continue; }
+            if !p.name.is_empty() { short.push((p.name.clone(), p.frame, miss)); }
+            p.to = to;
         }
         self.short = short;
     }
