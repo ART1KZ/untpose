@@ -321,6 +321,7 @@ impl Ring<'_> {
         let slot = |c: usize| self.g.iter().position(|x| *x == c);
         let hang: Vec<Option<Hang>> = (0..self.g.len()).map(|n| (k < self.ch[self.g[n]].bones.len()).then(|| self.hang(mo, n, k, &|j| above(n, j), push[n]))).collect();
         let mut out: Vec<Sweep> = match known { Some(s) => s.iter().map(|x| Sweep { legs: x.legs, ..Default::default() }).collect(), None => vec![Sweep::default(); self.g.len()] };
+        let way: [(f32, f32); TURNS] = std::array::from_fn(|j| turn_of(j).sin_cos());
         for (s, level) in &self.spots {
             if *level != k { continue; }
             let mut still: Vec3 = s.other.iter().map(|(o, w, at)| mo.others[*o].transform_point3(*at) * *w).sum();
@@ -355,10 +356,11 @@ impl Ring<'_> {
                     k2 += b.axis.cross(v) * *w;
                 }
                 if by > 0.0 { for (n, b, _, w) in &moves { let out = self.off(mo, *n, 0.0) * by * *w; k1 += out; k2 += b.axis.cross(out); } }
+                let round: [Vec3; TURNS] = std::array::from_fn(|j| k0 + k1 * way[j].1 + k2 * way[j].0);
                 for (what, arms) in [(&legs, false), (&rest, true)] {
                     let Some(what) = what else { continue };
                     let held = |a: f32| { let (sin, cos) = a.sin_cos(); what.holds(k0 + k1 * cos + k2 * sin, |part| s.free(part, self.unit)) };
-                    let row: [bool; TURNS] = std::array::from_fn(|j| held(turn_of(j)));
+                    let row = what.round(&round, |part| s.free(part, self.unit));
                     // What no turn frees is not the business of turning.
                     if !row.contains(&true) || !row.contains(&false) { continue; }
                     let edge = |mut wet: f32, mut free: f32| { for _ in 0..4 { let m = (free + wet) * 0.5; if held(m) { wet = m; } else { free = m; } } free };

@@ -294,6 +294,29 @@ impl<'a> Near<'a> {
             self.all.mid[k].distance_squared(x) <= g.rad * g.rad && g.at(self.all.to[k].transform_point3(x)).is_some_and(|(d, _)| -d > free(g.part))
         }) || self.balls.iter().any(|k| { let (_, part, r) = self.all.of.balls[*k as usize]; let d = r - self.all.balls[*k as usize].distance(x); d > free(part) })
     }
+
+    /// The same for a point that goes around in a circle: which of its places are held.
+    pub fn round<const N: usize>(&self, at: &[Vec3; N], free: impl Fn(usize) -> f32) -> [bool; N] {
+        let mut held = [false; N];
+        // Coordinate by coordinate, so that the processor takes several places at once.
+        let (xs, ys, zs): ([f32; N], [f32; N], [f32; N]) = (at.map(|v| v.x), at.map(|v| v.y), at.map(|v| v.z));
+        let far = |c: Vec3| -> [f32; N] { std::array::from_fn(|j| { let (x, y, z) = (c.x - xs[j], c.y - ys[j], c.z - zs[j]); x * x + y * y + z * z }) };
+        for k in &self.grids {
+            let k = *k as usize;
+            let g = &self.all.of.grids[k];
+            let (far, most) = (far(self.all.mid[k]), g.rad * g.rad);
+            if far.iter().fold(f32::MAX, |a, b| a.min(*b)) > most { continue; }
+            let free = free(g.part);
+            for j in 0..N { if !held[j] && far[j] <= most { held[j] = g.at(self.all.to[k].transform_point3(at[j])).is_some_and(|(d, _)| -d > free); } }
+        }
+        for k in &self.balls {
+            let k = *k as usize;
+            let (_, part, r) = self.all.of.balls[k];
+            let (far, free) = (far(self.all.balls[k]), free(part));
+            for j in 0..N { held[j] |= r - far[j].sqrt() > free; }
+        }
+        held
+    }
 }
 
 /// Grids (`Ok`) and balls (`Err`) on a straight way, each with the stretch where it is met.
