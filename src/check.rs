@@ -86,6 +86,25 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
     let (f, d) = balance::lasting(&balance::outside(m, r, c), c.fps);
     if d > r.hip_height * balance::LIMIT { add(&mut out, "would fall over", "the body".into(), f, d * cm, "cm outside the feet", "lean less, move the pelvis against the lean, or let a foot step", r.get("hips").map_or(Vec3::ZERO, |h| w[f].at(h))); }
 
+    // Hair and cloth swing, they do not twitch: there and back again within a tenth of a second is a glitch.
+    let mut twitch: Vec<(f32, usize, usize, usize)> = r.loose.par_iter().filter(|b| m.nodes[**b].parent.is_some_and(|p| r.loose.contains(&p))).filter_map(|&b| {
+        let mut top = m.nodes[b].parent?;
+        while let Some(p) = m.nodes[top].parent.filter(|p| r.loose.contains(p)) { top = p; }
+        let hold = m.nodes[top].parent?;
+        let at: Vec<Vec3> = w.iter().map(|w| w.m[hold].inverse().transform_point3(w.at(b)) * w.m[hold].to_scale_rotation_translation().0).collect();
+        let way: Vec<Vec3> = at.windows(2).map(|x| x[1] - x[0]).collect();
+        let step = 0.03 * r.height / 1.65 * 30.0 / c.fps;
+        let bad: Vec<(usize, f32)> = way.windows(2).enumerate().filter(|(_, x)| x[0].length() > step && x[1].length() > step && x[0].normalize().dot(x[1].normalize()) < -0.3).map(|(f, x)| (f + 1, x[0].length().min(x[1].length()))).collect();
+        let (f, d) = bad.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1))?;
+        Some((d, f, bad.len(), b))
+    }).collect();
+    twitch.sort_by(|a, b| b.0.total_cmp(&a.0));
+    if let Some(&(d, f, _, b)) = twitch.first() {
+        let many: usize = twitch.iter().map(|x| x.2).max().unwrap_or(1);
+        add(&mut out, "twitches", format!("what hangs at {}", m.nodes[b].name), f, d * cm, "cm there and back", "run fix", w[f].at(b));
+        if let Some(p) = out.last_mut() { p.frames = many; p.bone = Some(m.nodes[b].name.clone()); }
+    }
+
     // A strike speeds up over several frames and may stop dead; a glitch comes out of nowhere, or is faster than any arm.
     let fast = 30.0 / c.fps;
     for (role, &b) in &r.roles {
