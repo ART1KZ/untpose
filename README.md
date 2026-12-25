@@ -26,7 +26,7 @@ livebone move hero.glb my.json out.glb --show out.jpg
 | `rig`, `apply` | what every bone is for; a motion file put on another model |
 | `mcp <folder>` | the same tools for an agent over MCP, limited to one folder |
 
-Works with GLB and VRM. Bones are recognised by common names (Unity, Mixamo, Blender, VRM and others), legs also by shape. The same keys fit every body: they are told in metres of an average person whose pelvis stands at 1.0, and where an arm is shorter the hand goes that way as far as it can. Files in centimetres work too. The result is a GLB with everything the source had; a clip of the same name is replaced, the others stay. FBX and compressed files (Draco, meshopt) have to be converted first.
+Works with GLB and VRM. Bones are recognised by common names (Unity, Mixamo, Blender, VRM, 3ds Max and others) and where names fail by the shape of the skeleton; animals named like people, sides named the wrong way round and robes without bones of their own are understood. The same keys fit every body: they are told in metres of an average person whose pelvis stands at 1.0, and where an arm is shorter the hand goes that way as far as it can. Files in centimetres work too. The result is a GLB with everything the source had; a clip of the same name is replaced, the others stay. FBX and compressed files (Draco, meshopt) have to be converted first.
 
 ## How it works
 
@@ -35,7 +35,17 @@ Works with GLB and VRM. Bones are recognised by common names (Unity, Mixamo, Ble
 3. **Hair and cloth follow** as chains that feel the same skin. A skirt opens around the legs, and a hand on it presses it in.
 4. **The check chooses** the cleanest take and tells what is left.
 
-A two-second motion takes about 8 seconds, three takes included (10-core laptop).
+A two-second motion takes about 5 seconds, three takes included (10-core laptop).
+
+## Style
+
+A motion can burst where it matters and be calm elsewhere, as drawn animation does. `--style anime`, `heavy` or `gentle`, or numbers of your own in the keys or in a file that fits every motion and every body:
+
+```
+"style": {"burst": {"snap": 0.7, "windup": 0.5, "overshoot": 0.5, "hold": 0.2}, "rest": {"drag": 0.4}}
+```
+
+`"accent": 0..1` in a key says how much of a burst its arrival is. Accents keep their moment, the keys between them go along; flight keeps the time of gravity. The rhythm is settled before contacts, so feet, cloth and the face follow it.
 
 ## The motion brain
 

@@ -308,6 +308,12 @@ pub fn by_name(name: &str) -> Option<String> {
             return side.map(|s| format!("{finger}{part}.{s}"));
         }
     }
+    // 3ds Max numbers them: the first figure is the finger, counted from the thumb, the second the joint.
+    if rest == "finger" {
+        let d: Vec<usize> = words.iter().rfind(|w| w.chars().all(|c| c.is_ascii_digit())).filter(|w| w.len() < 3)?.chars().filter_map(|c| c.to_digit(10).map(|d| d as usize)).collect();
+        let (finger, part) = (["thumb", "index", "middle", "ring", "little"].get(*d.first()?)?, d.get(1).copied().unwrap_or(0) + 1);
+        return side.filter(|_| part < 4).map(|s| format!("{finger}{part}.{s}"));
+    }
     match rest.as_str() {
         "hips" | "hip" | "pelvis" | "root pelvis" => Some("hips".into()),
         "spine" | "stomach" | "abdomen" => Some(match num { None | Some(0) | Some(1) => "spine", Some(2) => "chest", _ => "upperchest" }.into()),
@@ -334,7 +340,7 @@ mod tests {
     use super::*;
     #[test]
     fn names_of_many_files() {
-        for (name, role) in [("mixamorig:LeftForeArm", "forearm.l"), ("J_Bip_R_UpperLeg", "thigh.r"), ("thumb_01_l", "thumb1.l"), ("Bip01 L Finger", ""), ("RightIndexProximal", "index1.r"), ("upper_arm.L", "arm.l"), ("calf_r", "shin.r"), ("LLeg", "shin.l"), ("b_Arm_Upper_Left", ""), ("LeftUpperArmTwist0", "")] {
+        for (name, role) in [("mixamorig:LeftForeArm", "forearm.l"), ("J_Bip_R_UpperLeg", "thigh.r"), ("thumb_01_l", "thumb1.l"), ("Bip01 L Finger", ""), ("Bip01 L Finger0", "thumb1.l"), ("Bip01 R Finger12", "index3.r"), ("Bip01 L Finger4", "little1.l"), ("RightIndexProximal", "index1.r"), ("upper_arm.L", "arm.l"), ("calf_r", "shin.r"), ("LLeg", "shin.l"), ("b_Arm_Upper_Left", ""), ("LeftUpperArmTwist0", "")] {
             assert_eq!(by_name(name).unwrap_or_default(), role, "{name}");
         }
         assert_eq!(words("BustLeft01"), ["bust", "left", "01"]);
