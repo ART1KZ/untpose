@@ -268,9 +268,7 @@ impl Placed<'_> {
 /// The few parts of a body around one place.
 pub struct Near<'a> { all: &'a Placed<'a>, grids: Vec<u32>, balls: Vec<u32> }
 
-impl<'a> Near<'a> {
-    pub fn none(all: &'a Placed<'a>) -> Near<'a> { Near { all, grids: Vec::new(), balls: Vec::new() } }
-
+impl Near<'_> {
     pub fn is_empty(&self) -> bool { self.grids.is_empty() && self.balls.is_empty() }
 
     pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> { self.all.pick(x, self.grids.iter().map(|k| *k as usize), self.balls.iter().map(|k| *k as usize), skip, free) }

@@ -231,8 +231,8 @@ impl Body1 {
     fn size(&self) -> usize { 3 + self.joints.len() * 3 }
 }
 
-/// One wish in one direction: how it answers to every joint.
-struct Row { v: Vec<f32>, on: Vec<usize> }
+/// One wish in one direction: how it answers to every joint, each told by the place of its first number.
+struct Row { on: Vec<(usize, Vec3)> }
 
 /// The joints of one moment.
 struct Stance<'a> { b: &'a Body1, at: Vec<Vec3>, inv: Vec<Quat> }
@@ -241,11 +241,8 @@ impl<'a> Stance<'a> {
     fn of(m: &Model, b: &'a Body1, w: &World) -> Stance<'a> {
         Stance { b, at: b.joints.iter().map(|j| w.at(j.node)).collect(), inv: b.joints.iter().map(|j| m.nodes[j.node].parent.map_or(Quat::IDENTITY, |p| w.rot(p)).inverse()).collect() }
     }
-    fn row(&self) -> Row { Row { v: vec![0.0; self.b.size()], on: Vec::new() } }
-    fn put(row: &mut Row, base: usize, v: Vec3) {
-        if !row.on.contains(&base) { row.on.push(base); }
-        for k in 0..3 { row.v[base + k] += v[k]; }
-    }
+    fn row(&self) -> Row { Row { on: Vec::with_capacity(24) } }
+    fn put(row: &mut Row, base: usize, v: Vec3) { match row.on.iter_mut().find(|x| x.0 == base) { Some(x) => x.1 += v, None => row.on.push((base, v)) } }
     /// A point `x` that moves with `bone`, along `n`.
     fn point(&self, row: &mut Row, bone: usize, x: Vec3, n: Vec3) {
         Self::put(row, 0, n);
@@ -258,29 +255,41 @@ impl<'a> Stance<'a> {
     }
 }
 
-/// Everything one pair of neighbouring frames adds to the system.
-struct Sum { b: usize, d0: Vec<f64>, d1: Vec<f64>, e: Vec<f64>, g0: Vec<f64>, g1: Vec<f64>, cross: bool }
+/// Everything one pair of neighbouring frames adds to the system. What belongs to the first of them goes right to its place;
+/// what the next one gets waits, for that place is somebody else's at the moment.
+struct Sum<'a> { b: usize, d: &'a mut [f64], e: &'a mut [f64], g: &'a mut [f64], next: &'a mut Next, c: Vec<(usize, f64)> }
 
-impl Sum {
-    fn new(b: usize) -> Sum { Sum { b, d0: vec![0.0; b * b], d1: Vec::new(), e: Vec::new(), g0: vec![0.0; b], g1: Vec::new(), cross: false } }
+#[derive(Default)]
+struct Next { d: Vec<f64>, g: Vec<f64>, some: bool }
+
+impl Sum<'_> {
     /// `u` is the share of the next frame.
     fn add(&mut self, row: &Row, need: f32, weight: f32, u: f32) {
         let b = self.b;
         let k = (weight * weight) as f64;
-        let mut c: Vec<(usize, f64)> = Vec::with_capacity(row.on.len() * 3);
-        for s in &row.on { for i in 0..3 { let v = row.v[s + i] as f64; if v != 0.0 { c.push((s + i, v)); } } }
+        let mut c = std::mem::take(&mut self.c);
+        c.clear();
+        for (s, v) in &row.on { for i in 0..3 { let v = v[i] as f64; if v != 0.0 { c.push((s + i, v)); } } }
+        // In their order, so that only what is under the diagonal is added up.
+        c.sort_unstable_by_key(|x| x.0);
         let (p, q) = ((1.0 - u) as f64, u as f64);
         let need = need as f64;
-        for (i, x) in &c {
-            self.g0[*i] += x * k * need * p;
-            for (j, y) in &c { self.d0[i * b + j] += x * y * k * p * p; }
+        for (n, (i, x)) in c.iter().enumerate() {
+            self.g[*i] += x * k * need * p;
+            let to = &mut self.d[i * b..(i + 1) * b];
+            for (j, y) in &c[..=n] { to[*j] += x * y * k * p * p; }
         }
-        if u <= 0.0 { return; }
-        if !self.cross { self.cross = true; self.d1 = vec![0.0; b * b]; self.e = vec![0.0; b * b]; self.g1 = vec![0.0; b]; }
-        for (i, x) in &c {
-            self.g1[*i] += x * k * need * q;
-            for (j, y) in &c { self.d1[i * b + j] += x * y * k * q * q; self.e[i * b + j] += x * y * k * p * q; }
+        if u > 0.0 {
+            let next = &mut *self.next;
+            if !next.some { next.some = true; next.d.clear(); next.d.resize(b * b, 0.0); next.g.clear(); next.g.resize(b, 0.0); }
+            for (n, (i, x)) in c.iter().enumerate() {
+                next.g[*i] += x * k * need * q;
+                let (to, by) = (&mut next.d[i * b..(i + 1) * b], &mut self.e[i * b..(i + 1) * b]);
+                for (j, y) in &c[..=n] { to[*j] += x * y * k * q * q; }
+                for (j, y) in &c { by[*j] += x * y * k * p * q; }
+            }
         }
+        self.c = c;
     }
 }
 
@@ -502,6 +511,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     // The toes of a foot that stands lie on the ground however high the heel is; a stiff foot would stand on its very tip.
     let toes: Vec<Option<(usize, Vec3)>> = b.soles.iter().map(|s| r.get(["toe.l", "toe.r"][s.side]).filter(|t| b.joints.iter().any(|j| j.node == *t)).map(|t| (t, rest.rot(t).inverse() * Vec3::Y))).collect();
     let (mut sides, mut weight, mut notes) = (Sides::new(), Vec::new(), Vec::new());
+    let (mut system, mut next) = (Band::new(n, size), (0..n).map(|_| Next::default()).collect::<Vec<_>>());
     for round in 0..ROUNDS {
         let fine = (n - 1) * FINE + 1;
         let worlds: Vec<World> = (0..fine).into_par_iter().map(|i| { let (f, k) = (i / FINE, i % FINE); if k == 0 { World::of(m, &c.frames[f]) } else { World::of(m, &between(&c.frames[f], &c.frames[f + 1], k as f32 / FINE as f32)) } }).collect();
@@ -552,8 +562,12 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
             if !flies[f] && !other && speed.iter().enumerate().any(|(j, s)| j != k && s[f] * 1.3 > speed[k][f]) { return 0.0; }
             r.hip_height * 0.05 * ((speed[k][f] - 0.06) / 0.22).clamp(0.0, 1.0)
         }).collect()).collect();
-        let sums: Vec<Sum> = (0..n).into_par_iter().map(|f| {
-            let mut sum = Sum::new(size);
+        system.columns().zip(&mut next).enumerate().for_each(|(f, ((col, g), next))| {
+            col.fill(0.0);
+            g.fill(0.0);
+            next.some = false;
+            let (d, e) = col.split_at_mut(size * size);
+            let mut sum = Sum { b: size, d, e: &mut e[..size * size], g, next, c: Vec::with_capacity(64) };
             for k in 0..FINE {
                 let i = f * FINE + k;
                 if i >= fine || k > 0 && plan.apart { break; }
@@ -698,37 +712,32 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     }
                 }
             }
-            sum
-        }).collect();
-        let mut s = Band::new(n, size);
-        for (f, x) in sums.iter().enumerate() {
-            for (a, b) in s.block(f, 0).iter_mut().zip(&x.d0) { *a += b; }
-            for (a, b) in s.g[f * size..].iter_mut().zip(&x.g0) { *a += b; }
-            if !x.cross { continue; }
-            for (a, b) in s.block(f + 1, 0).iter_mut().zip(&x.d1) { *a += b; }
-            for (a, b) in s.block(f, 1).iter_mut().zip(&x.e) { *a += b; }
-            for (a, b) in s.g[(f + 1) * size..].iter_mut().zip(&x.g1) { *a += b; }
-        }
+        });
         // Stay with the source, and where that is impossible, leave it and come back smoothly.
-        let gone: Vec<Vec<Vec3>> = (0..n).map(|f| std::iter::once(worlds[f * FINE].at(b.hips) - start[f]).chain(b.joints.iter().map(|j| turned(&c.frames[f], &source[f], j.node))).collect()).collect();
+        let gone: Vec<Vec<Vec3>> = (0..n).into_par_iter().map(|f| std::iter::once(worlds[f * FINE].at(b.hips) - start[f]).chain(b.joints.iter().map(|j| turned(&c.frames[f], &source[f], j.node))).collect()).collect();
         let near = if round < 4 { 1e-3 } else { PROX };
-        for j in 0..=b.joints.len() {
-            let w = if j == 0 { Mat3::IDENTITY } else { b.joints[j - 1].stay };
-            let k = if j == 0 { root_stay } else { 1.0 };
-            let mut put = |f: usize, d: usize, x: f64| for p in 0..3 { for q in 0..3 { s.block(f, d)[(j * 3 + p) * size + j * 3 + q] += w.col(q)[p] as f64 * k * x; } };
+        // How a frame bends away from the straight way between its neighbours; the first and the last one have none.
+        let inner = |f: usize| f >= 1 && f + 1 < n;
+        let bent = |f: usize, a: f64| if inner(f) { a * long } else { 0.0 };
+        system.columns().enumerate().for_each(|(f, (col, g))| {
+            if let Some(x) = f.checked_sub(1).map(|p| &next[p]).filter(|x| x.some) {
+                for (a, b) in col.iter_mut().zip(&x.d) { *a += b; }
+                for (a, b) in g.iter_mut().zip(&x.g) { *a += b; }
+            }
             // Later rounds also stay near the round before: a wish that is just fulfilled does not let everything spring back.
-            for f in 0..n { put(f, 0, 1.0 + near); }
-            for f in 1..n - 1 { for (p, a) in [(0, 1.0), (1, -2.0), (2, 1.0)] { for (q, b) in [(0, 1.0), (1, -2.0), (2, 1.0)] { if p >= q { put(f - 1 + q, p - q, a * b * long); } } } }
-            for f in 0..n {
-                let g = w * gone[f][j];
-                for p in 0..3 { s.g[f * size + j * 3 + p] -= g[p] as f64 * k; }
+            let with = [1.0 + near + bent(f + 1, 1.0) + bent(f, 4.0) + if f > 0 { bent(f - 1, 1.0) } else { 0.0 }, bent(f + 1, -2.0) + bent(f, -2.0), bent(f + 1, 1.0)];
+            // The next frame, and the one after it, may not be there.
+            let with = [with[0], if f + 1 < n { with[1] } else { 0.0 }, if f + 2 < n { with[2] } else { 0.0 }];
+            for j in 0..=b.joints.len() {
+                let w = if j == 0 { Mat3::IDENTITY } else { b.joints[j - 1].stay };
+                let k = if j == 0 { root_stay } else { 1.0 };
+                for (d, x) in with.iter().enumerate() { if *x != 0.0 { for p in 0..3 { for q in 0..3 { col[(d * size + j * 3 + p) * size + j * 3 + q] += w.col(q)[p] as f64 * k * x; } } } }
+                let mut less = |v: Vec3, k: f64| for p in 0..3 { g[j * 3 + p] -= v[p] as f64 * k; };
+                less(w * gone[f][j], k);
+                for (c, a) in [(f.wrapping_sub(1), 1.0), (f, -2.0), (f + 1, 1.0)] { if c < n && inner(c) { less(w * (gone[c - 1][j] - gone[c][j] * 2.0 + gone[c + 1][j]), k * long * a); } }
             }
-            for f in 1..n - 1 {
-                let g = w * (gone[f - 1][j] - gone[f][j] * 2.0 + gone[f + 1][j]);
-                for (q, a) in [(f - 1, 1.0), (f, -2.0), (f + 1, 1.0)] { for p in 0..3 { s.g[q * size + j * 3 + p] -= g[p] as f64 * k * long * a; } }
-            }
-        }
-        let Some(x) = s.solve() else { notes.push(format!("the calculation gave up in round {round}: the clip or the keys hold something impossible")); break };
+        });
+        let Some(x) = system.solve() else { notes.push(format!("the calculation gave up in round {round}: the clip or the keys hold something impossible")); break };
         // A step too long for the equations is made shorter as a whole: cut joint by joint, the shoulder would stop half way while the
         // elbow goes all of it, and the hand would land anywhere. Neighbours go together, or the motion would tear between them.
         let share: Vec<f64> = (0..n).map(|f| (STEP / x[f * size + 3..(f + 1) * size].chunks(3).map(|v| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()).fold(1e-9, f64::max)).min(1.0)).collect();

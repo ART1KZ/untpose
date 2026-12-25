@@ -2,87 +2,101 @@
 //!
 //! The clip is worked off from both ends at once, and the two halves meet in the middle: half the time and not one number more.
 
+use rayon::prelude::*;
+
 /// Symmetric positive system of `n` frames with `b` unknowns each. Lower part only: blocks (f,f), (f+1,f), (f+2,f), one under
-/// the other, so that all of a column of frames is one tall table.
-pub struct Band { n: usize, b: usize, a: Vec<f64>, pub g: Vec<f64> }
+/// the other, so that all of a column of frames is one tall table. Of (f,f) only what is under the diagonal is read.
+/// Whoever solves one system after another keeps it: fresh memory costs as much as the sums.
+pub struct Band { n: usize, b: usize, a: Vec<f64>, pub g: Vec<f64>, rear: Half }
+
+#[derive(Default)]
+struct Half { a: Vec<f64>, g: Vec<f64> }
 
 /// So many unknowns are worked off at once; the rest is multiplication.
 const STEP: usize = 12;
 
 impl Band {
-    pub fn new(n: usize, b: usize) -> Band { Band { n, b, a: vec![0.0; n * 3 * b * b], g: vec![0.0; n * b] } }
+    pub fn new(n: usize, b: usize) -> Band { Band { n, b, a: vec![0.0; n * 3 * b * b], g: vec![0.0; n * b], rear: Half::default() } }
 
     /// The block of row frame `f + d` and column frame `f`.
     pub fn block(&mut self, f: usize, d: usize) -> &mut [f64] { let s = self.b * self.b; &mut self.a[(f * 3 + d) * s..(f * 3 + d + 1) * s] }
 
-    /// `None` when the system is not positive.
-    pub fn solve(mut self) -> Option<Vec<f64>> {
+    /// Every column of frames with its three blocks one after another, and its right side.
+    pub fn columns(&mut self) -> impl IndexedParallelIterator<Item = (&mut [f64], &mut [f64])> { self.a.par_chunks_exact_mut(3 * self.b * self.b).zip(self.g.par_chunks_exact_mut(self.b)) }
+
+    /// The answer, or `None` when the system is not positive. What was in the system is gone afterwards.
+    pub fn solve(&mut self) -> Option<&[f64]> {
         let (n, b) = (self.n, self.b);
-        if n < 8 { self.forward(0, n)?; self.back(n); return Some(self.g); }
-        // Frames `h` and `h + 1` are the middle. What comes after them is told backwards.
+        let (s, tall) = (b * b, 3 * b * b);
+        let Band { a, g, rear, .. } = self;
+        if n < 8 { forward(a, g, n, b, 0..n)?; back(a, g, n, b, 0..n); return Some(&self.g); }
+        // Frames `h` and `h + 1` are the middle. What comes after them is told backwards: column `k` of the rear is frame `n - 1 - k`.
         let h = n / 2 - 1;
-        let mut rear = Band::new(n - h, b);
-        for f in h + 2..n {
-            let k = n - 1 - f;
-            rear.block(k, 0).copy_from_slice(self.block(f, 0));
-            for d in 1..3 { turned(rear.block(k, d), self.block(f - d, d), b, |x, y| *x = y); }
-            rear.g[k * b..(k + 1) * b].copy_from_slice(&self.g[f * b..(f + 1) * b]);
-        }
-        self.g.truncate((h + 2) * b);
-        self.a.truncate((h + 2) * 3 * b * b);
-        self.n = h + 2;
         let m = n - h - 2;
-        let (x, y) = rayon::join(|| self.forward(0, h), || rear.forward(0, m));
+        rear.a.resize((m + 2) * tall, 0.0);
+        rear.g.resize((m + 2) * b, 0.0);
+        rear.a[m * tall..].fill(0.0);
+        rear.g[m * b..].fill(0.0);
+        let (front, tail) = a.split_at_mut((h + 2) * tall);
+        let (g_front, g_tail) = g.split_at_mut((h + 2) * b);
+        // The first of them hang on the middle.
+        for (k, f, d) in [(m - 1, h + 2, 1), (m - 1, h + 2, 2), (m - 2, h + 3, 2)] { turned(&mut rear.a[k * tall + d * s..][..s], &front[(f - d) * tall + d * s..][..s], b, |x, y| *x = y); }
+        let (x, y) = rayon::join(|| forward(front, g_front, h + 2, b, 0..h), || {
+            for (i, (col, y)) in tail.chunks_exact(tall).zip(g_tail.chunks_exact(b)).enumerate() {
+                let k = m - 1 - i;
+                rear.a[k * tall..][..s].copy_from_slice(&col[..s]);
+                rear.g[k * b..][..b].copy_from_slice(y);
+                for d in 1..3 { if k >= d { turned(&mut rear.a[(k - d) * tall + d * s..][..s], &col[d * s..][..s], b, |x, y| *x = y); } }
+            }
+            forward(&mut rear.a, &mut rear.g, m + 2, b, 0..m)
+        });
         (x?, y?);
         for (f, k) in [(h, m + 1), (h + 1, m)] {
-            for (x, y) in self.block(f, 0).iter_mut().zip(rear.block(k, 0)) { *x += *y; }
-            for i in 0..b { self.g[f * b + i] += rear.g[k * b + i]; }
+            for (x, y) in front[f * tall..][..s].iter_mut().zip(&rear.a[k * tall..]) { *x += y; }
+            for (x, y) in g_front[f * b..][..b].iter_mut().zip(&rear.g[k * b..]) { *x += y; }
         }
-        turned(self.block(h, 1), rear.block(m, 1), b, |x, y| *x += y);
-        self.forward(h, h + 2)?;
-        self.back_from(h + 2, h);
-        for (f, k) in [(h, m + 1), (h + 1, m)] { rear.g[k * b..(k + 1) * b].copy_from_slice(&self.g[f * b..(f + 1) * b]); }
-        rayon::join(|| self.back_from(h, 0), || rear.back(m));
-        let mut x = self.g;
-        x.extend(rear.g[..m * b].chunks_exact(b).rev().flatten());
-        Some(x)
+        turned(&mut front[h * tall + s..][..s], &rear.a[m * tall + s..][..s], b, |x, y| *x += y);
+        forward(front, g_front, h + 2, b, h..h + 2)?;
+        back(front, g_front, h + 2, b, h..h + 2);
+        for (f, k) in [(h, m + 1), (h + 1, m)] { rear.g[k * b..][..b].copy_from_slice(&g_front[f * b..][..b]); }
+        rayon::join(|| back(front, g_front, h + 2, b, 0..h), || back(&rear.a, &mut rear.g, m + 2, b, 0..m));
+        for (x, y) in g_tail.chunks_exact_mut(b).zip(rear.g[..m * b].chunks_exact(b).rev()) { x.copy_from_slice(y); }
+        Some(&self.g)
     }
+}
 
-    /// Cholesky in place and the way down through the right side, for the frames from `a` to `z`.
-    fn forward(&mut self, a: usize, z: usize) -> Option<()> {
-        let (n, b) = (self.n, self.b);
-        let s = b * b;
-        let mut work = Vec::new();
-        for f in a..z {
-            let under = (n - 1 - f).min(2);
-            let (head, tail) = self.a.split_at_mut((f + 1) * 3 * s);
-            let col = &mut head[f * 3 * s..];
-            factor(&mut col[..(1 + under) * s], b, &mut work)?;
-            let (d, e) = col.split_at(s);
-            if under > 0 { times(tail, b, [under * b, b, b], (e, b), (e, b), -1.0); }
-            if under > 1 { times(&mut tail[3 * s..], b, [b, b, b], (&e[s..], b), (&e[s..], b), -1.0); }
-            let (y, rest) = self.g[f * b..].split_at_mut(b);
-            for i in 0..b { y[i] = (y[i] - dot(&d[i * b..i * b + i], &y[..i])) / d[i * b + i]; }
-            for (x, e) in rest[..under * b].iter_mut().zip(e.chunks_exact(b)) { *x -= dot(e, y); }
-        }
-        Some(())
+/// Cholesky in place and the way down through the right side, for some of the `n` frames.
+fn forward(a: &mut [f64], g: &mut [f64], n: usize, b: usize, some: std::ops::Range<usize>) -> Option<()> {
+    let s = b * b;
+    let mut work = Vec::new();
+    for f in some {
+        let under = (n - 1 - f).min(2);
+        let (head, tail) = a.split_at_mut((f + 1) * 3 * s);
+        let col = &mut head[f * 3 * s..][..(1 + under) * s];
+        factor(col, b, &mut work)?;
+        let (d, e) = col.split_at(s);
+        // What is above the diagonal of a block is never read, so most of it is left out.
+        if under > 0 { for j in (0..b).step_by(PART) { let w = PART.min(b - j); times(&mut tail[j * b + j..], b, [under * b - j, w, b], (&e[j * b..], b), (&e[j * b..], b), -1.0); } }
+        if under > 1 { for j in (0..b).step_by(PART) { let w = PART.min(b - j); times(&mut tail[3 * s + j * b + j..], b, [b - j, w, b], (&e[s + j * b..], b), (&e[s + j * b..], b), -1.0); } }
+        let (y, rest) = g[f * b..].split_at_mut(b);
+        for i in 0..b { y[i] = (y[i] - dot(&d[i * b..i * b + i], &y[..i])) / d[i * b + i]; }
+        for (x, e) in rest[..under * b].iter_mut().zip(e.chunks_exact(b)) { *x -= dot(e, y); }
     }
+    Some(())
+}
+const PART: usize = 24;
 
-    fn back(&mut self, z: usize) { self.back_from(z, 0); }
-
-    /// The way back up, from the frame before `z` to `a`.
-    fn back_from(&mut self, z: usize, a: usize) {
-        let (n, b) = (self.n, self.b);
-        let s = b * b;
-        for f in (a..z).rev() {
-            let col = &self.a[f * 3 * s..(f + 1) * 3 * s];
-            let (y, rest) = self.g[f * b..].split_at_mut(b);
-            for (v, e) in rest[..(n - 1 - f).min(2) * b].iter().zip(col[s..].chunks_exact(b)) { for (y, e) in y.iter_mut().zip(e) { *y -= e * v; } }
-            for i in (0..b).rev() {
-                y[i] /= col[i * b + i];
-                let v = y[i];
-                for (y, k) in y[..i].iter_mut().zip(&col[i * b..]) { *y -= k * v; }
-            }
+/// The way back up.
+fn back(a: &[f64], g: &mut [f64], n: usize, b: usize, some: std::ops::Range<usize>) {
+    let s = b * b;
+    for f in some.rev() {
+        let col = &a[f * 3 * s..][..3 * s];
+        let (y, rest) = g[f * b..].split_at_mut(b);
+        for (v, e) in rest[..(n - 1 - f).min(2) * b].iter().zip(col[s..].chunks_exact(b)) { for (y, e) in y.iter_mut().zip(e) { *y -= e * v; } }
+        for i in (0..b).rev() {
+            y[i] /= col[i * b + i];
+            let v = y[i];
+            for (y, k) in y[..i].iter_mut().zip(&col[i * b..]) { *y -= k * v; }
         }
     }
 }
@@ -161,7 +175,7 @@ mod tests {
     #[test]
     fn it_solves_what_it_was_given() {
         for (n, b) in [(1, 9), (2, 5), (7, 9), (8, 12), (9, 25), (30, 31)] {
-            let (s, want) = some(n, b);
+            let (mut s, want) = some(n, b);
             let got = s.solve().unwrap();
             assert!(got.len() == want.len());
             for (x, y) in got.iter().zip(&want) { assert!((x - y).abs() < 1e-9, "{n} frames of {b}: {x} {y}"); }
@@ -177,7 +191,7 @@ mod tests {
     #[ignore = "measures, proves nothing"]
     fn how_fast() {
         for (n, b) in [(49, 72), (136, 72)] {
-            let least = (0..12).map(|_| { let (s, _) = some(n, b); let t = std::time::Instant::now(); s.solve().unwrap(); t.elapsed().as_secs_f64() * 1e3 }).fold(f64::MAX, f64::min);
+            let least = (0..12).map(|_| { let (mut s, _) = some(n, b); let t = std::time::Instant::now(); s.solve().unwrap(); t.elapsed().as_secs_f64() * 1e3 }).fold(f64::MAX, f64::min);
             println!("{n} frames of {b}: {least:.2} ms");
         }
     }

@@ -76,7 +76,7 @@ pub fn even(x: &[f64], cut: f32) -> Vec<f64> {
     let mut s = Band::new(x.len(), 1);
     for (f, v) in x.iter().enumerate() { s.block(f, 0)[0] += 1.0; s.g[f] = *v; }
     for f in 1..x.len() - 1 { for (p, a) in [(0, 1.0), (1, -2.0), (2, 1.0)] { for (q, b) in [(0, 1.0), (1, -2.0), (2, 1.0)] { if p >= q { s.block(f - 1 + q, p - q)[0] += a * b * stiff; } } } }
-    s.solve().unwrap_or_else(|| x.to_vec())
+    s.solve().unwrap_or(x).to_vec()
 }
 
 /// Which joint shows the direction of a bone.
