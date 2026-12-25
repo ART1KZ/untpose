@@ -1,5 +1,5 @@
 //! Corrections spread over time: easing in and out, the calmest path through many choices, snaps softened.
-use crate::{model::{Clip, Model}, rig::Rig};
+use crate::{model::Clip, rig::Rig};
 
 /// Largest neighbour first, then an average: the arm starts to give way before it would touch.
 pub fn ease<T: Copy + std::ops::Add<Output = T> + std::ops::Mul<f32, Output = T>>(v: &[T], size: &dyn Fn(T) -> f32, zero: T, reach: usize) -> Vec<T> {
@@ -35,7 +35,7 @@ pub fn path_by<const K: usize>(cost: &[[f32; K]], step: &dyn Fn(usize, usize, us
 }
 
 /// Softens single-frame snaps of hands and feet: the turn is spread over the frames around it.
-pub fn unsnap(m: &Model, r: &Rig, c: &mut Clip) {
+pub fn unsnap(r: &Rig, c: &mut Clip) {
     let half = ((c.fps * 0.1) as usize).max(2);
     let n = c.frames.len();
     for role in ["hand.l", "hand.r", "foot.l", "foot.r", "toe.l", "toe.r", "head"] {
@@ -49,7 +49,7 @@ pub fn unsnap(m: &Model, r: &Rig, c: &mut Clip) {
             for k in a + 1..z { let u = (k - a) as f32 / (z - a) as f32; c.frames[k].local[b].r = qa.slerp(qz, u * u * (3.0 - 2.0 * u)); }
         }
     }
-    let _ = m;
+
 }
 
 #[cfg(test)]

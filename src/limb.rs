@@ -57,22 +57,6 @@ pub fn turn(m: &Model, p: &mut Pose, w: &World, [a, b, c]: [usize; 3], x: &Bend,
     set_rot(m, p, &World::of(m, p), c, end);
 }
 
-/// Eases a set of corrections into the frames around the runs they belong to.
-pub fn spread(runs: &[(usize, usize)], value: &dyn Fn(usize) -> Vec3, frames: usize, fade: usize) -> Vec<Vec3> {
-    let ease = |u: f32| u * u * (3.0 - 2.0 * u);
-    let mut out = vec![Vec3::ZERO; frames];
-    for f in 0..frames {
-        if runs.iter().any(|r| f >= r.0 && f <= r.1) { out[f] = value(f); continue; }
-        let before = runs.iter().filter(|r| r.1 < f).map(|r| r.1).max();
-        let after = runs.iter().filter(|r| r.0 > f).map(|r| r.0).min();
-        let part = |e: usize| { let d = e.abs_diff(f); if d >= fade { 0.0 } else { ease(1.0 - d as f32 / fade as f32) } };
-        let (wa, wb) = (before.map_or(0.0, part), after.map_or(0.0, part));
-        let total = (wa + wb).max(1.0);
-        out[f] = (before.map_or(Vec3::ZERO, |e| value(e) * wa) + after.map_or(Vec3::ZERO, |e| value(e) * wb)) / total;
-    }
-    out
-}
-
 /// A clip is a loop when its last pose is its first one again.
 pub fn is_loop(c: &Clip) -> bool {
     let (Some(a), Some(z)) = (c.frames.first(), c.frames.last()) else { return false };
@@ -117,7 +101,7 @@ mod tests {
     #[test]
     fn a_loop_is_closed_without_touching_its_start() {
         let pose = |a: f32| Pose { local: vec![Trs { t: Vec3::ZERO, r: Quat::from_rotation_x(a), s: Vec3::ONE }], shapes: Vec::new() };
-        let mut c = Clip { name: String::new(), fps: 30.0, frames: (0..40).map(|f| pose((f as f32 * 0.16).sin() * 0.3 + f as f32 * 0.002)).collect() };
+        let mut c = Clip::new("", 30.0, (0..40).map(|f| pose((f as f32 * 0.16).sin() * 0.3 + f as f32 * 0.002)).collect());
         let start = c.frames[0].local[0].r;
         close_loop(&mut c);
         assert!(c.frames[39].local[0].r.angle_between(c.frames[0].local[0].r) < 1e-3);

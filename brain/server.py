@@ -119,13 +119,6 @@ def fill(model, job):
     for j in range(sk.nbjoints):
         p = parents[j]
         pos[:, j] = np.array([k["root"] for k in keys]) if p < 0 else pos[:, p] + world[:, p] @ (rest[j] - rest[p])
-    # Points that were asked for are where they were asked for, not where this skeleton happens to reach.
-    for i, k in enumerate(keys):
-        for r, p in k.get("at", {}).items():
-            j = index[NAMES[r]]
-            for e in ([index[ENDS[r]]] if r in ENDS else []):
-                pos[i, e] += np.array(p) - pos[i, j]
-            pos[i, j] = p
     lock = constraint(sk, keys, torch.tensor(pos, dtype=torch.float32), torch.tensor(world, dtype=torch.float32))
     face = world[0, index["Hips"]] @ np.array([0.0, 0.0, 1.0])
     torch.manual_seed(int(job.get("seed", 1)))

@@ -1,5 +1,5 @@
 //! From keys to a finished motion on one model: the brain invents, one calculation fits it to the body, hair and cloth follow, the check chooses.
-use crate::{arms, check, cloth, face, feet, field::Fields, fill, hand::Hand, model::{Clip, Model}, motion, prop, rhythm, rig::Rig, solve::Key, touch::Body, whole, Res, Trace};
+use crate::{arms, check, cloth, face, feet, field::Fields, fill, hand::Hand, model::{Clip, Model, Origin}, motion, prop, rhythm, rig::Rig, solve::Key, touch::Body, whole, Res, Trace};
 use glam::Vec3;
 
 /// What an agent wrote down: keys, a thing in the hands, a face.
@@ -34,7 +34,9 @@ impl Script {
     }
 }
 
-pub struct Made { pub clip: Clip, pub chains: usize, pub found: Vec<check::Problem>, pub notes: Vec<String>, pub score: f32, pub take: usize, pub takes: Vec<f32>, pub source: String }
+pub struct Made { pub clip: Clip, pub chains: usize, pub found: Vec<check::Problem>, pub notes: Vec<String>, pub score: f32, pub take: usize, pub takes: Vec<f32>, pub source: String,
+    /// Where the keys are in the clip, in its seconds.
+    pub keys: Vec<f32> }
 
 pub struct Wish { pub fill: fill::Options, pub snap: f32 }
 
@@ -48,30 +50,34 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
     let mut scores = Vec::new();
     for (i, mo) in takes.into_iter().enumerate() {
         let mut clip = motion::apply(m, r, &mo, "move")?;
-        arms::unsnap(m, r, &mut clip);
+        clip.origin = Origin { by: "move".into(), both_hands: s.thing.as_ref().is_some_and(|p| p.second.is_some()) };
+        arms::unsnap(r, &mut clip);
         hands(m, r, &mut clip, keys)?;
         let mut told = fill::told(keys, clip.frames.len());
         let marks: Vec<usize> = keys.iter().map(|k| (((k.t - keys[0].t) * fill::FPS).round() as usize).min(clip.frames.len() - 1)).collect();
         feet::steps(m, r, &clip, &marks, &mut told);
         if let (Some(p), Some(node)) = (&s.thing, held) { prop::second_hand(m, r, &mut clip, p, node)?; }
-        let mut plan = whole::plan(m, r, keys, &marks, Vec3::from(mo.root[0]), held);
+        let mut plan = whole::plan(m, r, keys, &marks, Vec3::from(mo.root[0]), held, false);
         plan.stand(feet::stands(m, r, &clip, &mo.contacts, &told), r.floor, r.height / 1.65);
         if let (Some(p), Some(node)) = (&s.thing, held) { plan.second = whole::Second::of(m, r, p, node); }
         trace.step("plan", m, r, Some(&clip));
         let mut notes = whole::solve(m, r, &mut clip, body, fields, &plan);
         trace.step("whole", m, r, Some(&clip));
+        notes.extend(whole::unasked(m, r, keys, &marks, &clip));
+        let mut when: Vec<f32> = marks.iter().map(|k| *k as f32 / clip.fps).collect();
         if w.snap > 0.0 {
             let at = rhythm::snap(m, r, &mut clip, w.snap);
-            notes.push(format!("keys now at {}", marks.iter().map(|k| format!("{:.2}", at[*k] / clip.fps + keys[0].t)).collect::<Vec<_>>().join(", ")));
+            when = marks.iter().map(|k| at[*k] / clip.fps).collect();
+            notes.push(format!("keys now at {}", when.iter().map(|t| format!("{:.2}", t + keys[0].t)).collect::<Vec<_>>().join(", ")));
         }
         notes.extend({ let mut f = s.mood.clone().unwrap_or_default(); f.shift(-keys[0].t); face::act(m, r, &mut clip, &f)? });
         let chains = cloth::follow(m, r, &mut clip, false, body, fields);
         trace.step("face, cloth", m, r, Some(&clip));
-        let found = check::run(m, r, &clip, body, true);
+        let found = check::run(m, r, &clip, body);
         trace.step("check", m, r, None);
         let score: f32 = found.iter().map(|p| p.weight()).sum();
         scores.push(score);
-        if best.as_ref().is_none_or(|b| score < b.score) { best = Some(Made { clip, chains, found, notes, score, take: i + 1, takes: Vec::new(), source: String::new() }); }
+        if best.as_ref().is_none_or(|b| score < b.score) { best = Some(Made { clip, chains, found, notes, score, take: i + 1, takes: Vec::new(), source: String::new(), keys: when }); }
     }
     let mut best = best.ok_or("no take was made")?;
     (best.takes, best.source) = (scores, source);
@@ -88,7 +94,7 @@ pub fn hands(m: &Model, r: &Rig, c: &mut Clip, keys: &[Key]) -> Res<()> {
             if let Some(g) = if s == 'l' { &k.grip_l } else { &k.grip_r } { last = g.clone(); }
             let mut p = m.rest();
             match last.strip_prefix("grip:") {
-                Some(cm) => h.grip(m, &mut p, cm.parse::<f32>().ok().filter(|r| (0.1..=15.0).contains(r)).ok_or_else(|| format!("grip radius '{cm}' must be a number of cm from 0.1 to 15"))? / 100.0),
+                Some(cm) => h.grip(m, &mut p, r.metre * cm.parse::<f32>().ok().filter(|r| (0.1..=15.0).contains(r)).ok_or_else(|| format!("grip radius '{cm}' must be a number of cm from 0.1 to 15"))? / 100.0),
                 None => h.shape(m, &mut p, &last)?,
             }
             shapes.push(p);

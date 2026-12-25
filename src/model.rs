@@ -32,7 +32,18 @@ pub struct Mesh {
     pub shapes: Vec<Shape>,
 }
 
-pub struct Clip { pub name: String, pub fps: f32, pub frames: Vec<Pose> }
+#[derive(Clone)]
+pub struct Clip { pub name: String, pub fps: f32, pub frames: Vec<Pose>, pub origin: Origin }
+
+impl Clip {
+    pub fn new(name: &str, fps: f32, frames: Vec<Pose>) -> Clip { Clip { name: name.to_owned(), fps, frames, origin: Origin::default() } }
+    /// The same clip with other frames.
+    pub fn with(&self, frames: Vec<Pose>) -> Clip { Clip { name: self.name.clone(), fps: self.fps, frames, origin: self.origin.clone() } }
+}
+
+/// Which command made a clip and whether both hands hold the thing in it. Kept in the file, so that advice fits the clip.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Origin { pub by: String, pub both_hands: bool }
 
 /// Local transforms of every node plus the weights of the face shapes, by mesh.
 #[derive(Clone)]
@@ -198,7 +209,7 @@ impl Model {
                 let mut one = Mesh {
                     name: n.name().or(mesh.name()).unwrap_or("mesh").to_owned(), node: n.index(),
                     uv: rd.read_tex_coords(0).map(|t| t.into_f32().map(Vec2::from).collect()).unwrap_or_else(|| vec![Vec2::ZERO; pos.len()]),
-                    bind: n.skin().map_or_else(|| still.clone(), |s| binds[s.index()].clone()), pos, skin, tris, color: [c[0], c[1], c[2]], cut: if c[3] < 0.3 { 2.0 } else { cut },
+                    bind: n.skin().map_or_else(|| still.clone(), |s| binds[s.index()].clone()), pos, skin, tris, color: [c[0], c[1], c[2]], cut: if cut > 0.0 && c[3] < 0.05 { 2.0 } else { cut },
                     texture: pbr.base_color_texture().map(|t| t.texture().source().index()), shapes,
                 };
                 drop_unseen(&mut one, &textures);
@@ -286,7 +297,7 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
     let gap = tracks.iter().flat_map(|t| t.times.windows(2).map(|w| w[1] - w[0])).filter(|d| *d > 1e-4).fold(1.0f32, f32::min);
     let fps = [24.0, 25.0, 30.0, 50.0, 60.0, 120.0].into_iter().min_by(|a: &f32, b: &f32| (a - 1.0 / gap).abs().total_cmp(&(b - 1.0 / gap).abs())).unwrap_or(30.0);
     let n = crate::memory::frames(end, fps, m.nodes.len()).map_err(|e| format!("clip '{}': {e}", a.name().unwrap_or("clip")))?;
-    let frames = (0..n).map(|f| {
+    let frames: Vec<Pose> = (0..n).map(|f| {
         let t = f as f32 / fps;
         let mut pose = m.rest();
         for tr in &tracks {
@@ -306,7 +317,13 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
         }
         pose
     }).collect();
-    Ok(Clip { name: a.name().unwrap_or("clip").to_owned(), fps, frames })
+    let name = a.name().unwrap_or("clip");
+    if frames.iter().any(|p: &Pose| p.local.iter().any(|t| !(t.t.is_finite() && t.r.is_finite() && t.s.is_finite()))) { return Err(format!("the clip '{name}' has values that are not numbers").into()); }
+    let mut c = Clip::new(name, fps, frames);
+    if let Some(v) = a.extras().as_ref().and_then(|e| serde_json::from_str::<serde_json::Value>(e.get()).ok()) {
+        c.origin = Origin { by: v["livebone"].as_str().unwrap_or("").to_owned(), both_hands: v["bothHands"] == true };
+    }
+    Ok(c)
 }
 
 #[cfg(test)]

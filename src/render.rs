@@ -112,6 +112,27 @@ pub fn ring(c: &mut Canvas, x: i32, y: i32, r: i32) {
     }
 }
 
+pub fn blank(w: usize, h: usize) -> Canvas { Canvas { w, h, rgb: vec![255; w * h * 3] } }
+
+/// Digits and a few signs, three by five points each, one row in three bits.
+const GLYPHS: [(char, [u8; 5]); 13] = [('0', [7, 5, 5, 5, 7]), ('1', [2, 6, 2, 2, 7]), ('2', [7, 1, 7, 4, 7]), ('3', [7, 1, 3, 1, 7]), ('4', [5, 5, 7, 1, 1]), ('5', [7, 4, 7, 1, 7]), ('6', [7, 4, 7, 5, 7]),
+    ('7', [7, 1, 2, 2, 2]), ('8', [7, 5, 7, 5, 7]), ('9', [7, 5, 7, 1, 7]), ('.', [0, 0, 0, 0, 2]), ('s', [0, 3, 6, 3, 6]), ('-', [0, 0, 7, 0, 0])];
+
+/// A short word in the upper left corner; a strong one is red.
+pub fn label(c: &mut Canvas, text: &str, strong: bool) {
+    let k = (c.h / 110).max(1);
+    let ink = if strong { [215, 25, 35] } else { [70, 70, 78] };
+    for (i, ch) in text.chars().enumerate() {
+        let Some((_, rows)) = GLYPHS.iter().find(|g| g.0 == ch) else { continue };
+        for (y, row) in rows.iter().enumerate() { for x in 0..3 { if row >> (2 - x) & 1 == 1 {
+            for dy in 0..k { for dx in 0..k {
+                let (px, py) = ((2 + i * 4 + x) * k + dx, (2 + y) * k + dy);
+                if px < c.w && py < c.h { let o = (py * c.w + px) * 3; c.rgb[o..o + 3].copy_from_slice(&ink); }
+            } }
+        } } }
+    }
+}
+
 /// The same picture on a taller sheet.
 pub fn pad(mut c: Canvas, h: usize) -> Canvas { c.rgb.resize(c.w * h * 3, 255); c.h = h; c }
 

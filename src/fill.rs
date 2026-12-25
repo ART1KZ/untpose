@@ -6,7 +6,11 @@ use std::{io::{Read, Write}, net::TcpStream, time::Duration};
 
 pub const FPS: f32 = 30.0;
 
-pub struct Options { pub seed: u64, pub takes: usize, pub steps: u32, pub follow: f32, pub brain: Option<String> }
+pub struct Options { pub seed: u64, pub takes: usize, pub steps: u32, pub follow: f32, pub brain: Brain }
+
+/// Who invents what is between the keys.
+#[derive(Clone)]
+pub enum Brain { Nobody, At(String), Here }
 
 /// Feet that were not mentioned stand under the body, unless the body is in the air.
 pub fn ground(k: &mut Key) {
@@ -25,14 +29,23 @@ pub fn ground(k: &mut Key) {
 
 /// Feet put under the body by `ground` only help to draw the pose; nobody asked for them, so the brain does not hear of them.
 pub fn solve_keys(keys: &[Key]) -> Vec<Solved> {
+    // A key that says nothing about the hips takes them from the keys around it: the brain has to know where the body is.
+    let known: Vec<(f32, Vec3)> = keys.iter().filter_map(|k| Some((k.t, Vec3::from(k.hips?)))).collect();
+    let hips = |t: f32| match (known.iter().rev().find(|k| k.0 <= t), known.iter().find(|k| k.0 >= t)) {
+        (Some(a), Some(b)) if b.0 > a.0 => Some(a.1.lerp(b.1, (t - a.0) / (b.0 - a.0))),
+        (Some(a), _) | (None, Some(a)) => Some(a.1),
+        (None, None) => None,
+    };
     keys.iter().enumerate().map(|(i, k)| {
         let mut full = k.clone();
+        if full.hips.is_none() { full.hips = hips(k.t).map(|h| h.to_array()); }
         ground(&mut full);
         let mut s = solve::solve(&full, None);
         (s.points, s.turns) = solve::asked(k);
+        if k.hips.is_none() { s.points.insert(0, "hips"); }
         // A motion begins and ends in a plain upright stance, unless the key wants something else of the body.
         let edge = i == 0 || i + 1 == keys.len();
-        let stands = k.hips.is_some_and(|h| (0.88..1.03).contains(&h[1]));
+        let stands = full.hips.is_none_or(|h| (0.88..1.03).contains(&h[1]));
         if edge && stands && k.chest_yaw.is_none() && k.chest_lean.is_none() && k.chest_side.is_none() && k.head.is_none() { s.points.extend(["chest", "neck", "arm.l", "arm.r"]); }
         s
     }).collect()
@@ -47,13 +60,19 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>,
     let at: Vec<usize> = keys.iter().map(|k| ((k.t - keys[0].t) * FPS).round() as usize).collect();
     let n = at[at.len() - 1] + 1;
     if at.windows(2).any(|w| w[1] == w[0]) { return Err("two keys fall on one frame, move them at least 0.034 s apart".into()); }
-    let empty = || Motion { fps: FPS, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0, root: Vec::new(), rotations: Vec::new(), contacts: Vec::new() };
-    if let Some(addr) = &o.brain {
+    let mut why = String::new();
+    if !matches!(o.brain, Brain::Nobody) {
         if n > 300 { return Err(format!("{:.1} s is too long for the motion brain: at most 10 s at a time", n as f32 / FPS).into()); }
-        let job = json!({"frames": n, "roles": solve::roles(), "seed": o.seed, "takes": o.takes, "steps": o.steps, "follow": o.follow, "keys":
+        let job = json!({"frames": n, "roles": solve::roles(), "seed": o.seed, "takes": o.takes, "steps": o.steps, "follow": o.follow, "brain": 2, "keys":
             poses.iter().zip(&at).map(|(p, f)| json!({"frame": f, "root": p.root.to_array(), "rotations": p.world.iter().map(|q| q.to_array()).collect::<Vec<_>>(),
                 "points": p.points, "turns": p.turns, "heading": p.heading})).collect::<Vec<_>>()});
-        let (a, old) = remembered(&job.to_string(), || post(addr, &job))?;
+        // Whoever was asked before need not even be awake.
+        let answer = remembered(&job.to_string(), || match &o.brain {
+            Brain::At(b) => post(b, &job),
+            _ => match crate::brain::find() { Ok(b) => post(&b, &job), Err(e) => { why = e.clone(); Err(e.into()) } },
+        });
+        if !why.is_empty() { return Ok((vec![splines(poses, &at, n)], format!("no motion brain ({why}): plain curves between the keys, which look like a puppet"))); }
+        let (a, old) = answer?;
         let takes = a["takes"].as_array().ok_or("the motion brain is older than this program: restart brain/server.py")?.iter().map(|t| {
             let mut mo = empty();
             mo.root = serde_json::from_value(t["root"].clone())?;
@@ -63,6 +82,13 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>,
         }).collect::<Result<Vec<_>, serde_json::Error>>()?;
         return Ok((takes, if old { "same idea as before, the motion brain was not needed".to_owned() } else { format!("motion brain took {} s", a["seconds"]) }));
     }
+    Ok((vec![splines(poses, &at, n)], "plain curves between the keys".to_owned()))
+}
+
+fn empty() -> Motion { Motion { fps: FPS, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0, root: Vec::new(), rotations: Vec::new(), contacts: Vec::new() } }
+
+/// The motion of somebody who has no idea what happens between two poses.
+fn splines(poses: &[Solved], at: &[usize], n: usize) -> Motion {
     let mut mo = empty();
     for f in 0..n {
         let i = at.partition_point(|x| *x <= f).clamp(1, at.len() - 1) - 1;
@@ -71,7 +97,7 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>,
         mo.root.push(poses[i].root.lerp(poses[i + 1].root, s).to_array());
         mo.rotations.push(poses[i].world.iter().zip(&poses[i + 1].world).map(|(a, b)| a.slerp(*b, s).to_array()).collect());
     }
-    Ok((vec![mo], "in-between by splines only (no motion brain)".to_owned()))
+    mo
 }
 
 /// Feet the keys hold in one place must stand there, whatever the motion source thinks.
@@ -128,7 +154,7 @@ mod tests {
     fn without_a_brain_the_motion_passes_through_its_keys() {
         let keys: Vec<Key> = serde_json::from_str(r#"[{"t":0,"hand.r":[-0.2,1.2,0.3]},{"t":0.5,"hips":[0,0.8,0.3],"hand.r":[0,1.3,0.8]},{"t":1}]"#).unwrap();
         let poses = solve_keys(&keys);
-        let (mo, _) = fill(&keys, &poses, &Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain: None }).unwrap();
+        let (mo, _) = fill(&keys, &poses, &Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain: Brain::Nobody }).unwrap();
         for (f, p) in [(0, 0), (15, 1), (30, 2)] {
             for (a, b) in mo[0].rotations[f].iter().zip(&poses[p].world) { assert!(Quat::from_array(*a).angle_between(*b) < 2e-3); }
         }

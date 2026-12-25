@@ -156,7 +156,7 @@ mod tests {
         let m = Model::load(&path).unwrap();
         let r = Rig::detect(&m).unwrap();
         for n in [1, 4, 5, 6, 40] {
-            let c = Clip { name: String::new(), fps: 30.0, frames: vec![m.rest(); n] };
+            let c = Clip::new("", 30.0, vec![m.rest(); n]);
             assert!(outside(&m, &r, &c).iter().all(|v| *v == Vec2::ZERO));
         }
     }

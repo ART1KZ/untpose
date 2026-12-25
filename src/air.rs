@@ -35,7 +35,7 @@ fn arc(h: f32, d: f32, t: f32) -> (f32, f32) {
 }
 
 /// Where the centre of mass has to be in every frame of a flight, and a note for every flight that is far from what gravity allows.
-pub fn flight(m: &Model, r: &Rig, c: &Clip) -> (Vec<(usize, Vec3)>, Vec<String>) {
+pub fn flight(m: &Model, r: &Rig, c: &Clip) -> (Vec<(usize, Vec3)>, Vec<(f32, String)>) {
     let soles = feet::soles(m, r);
     let n = c.frames.len();
     if soles.len() < 2 || n < 6 { return (Vec::new(), Vec::new()); }
@@ -66,7 +66,7 @@ pub fn flight(m: &Model, r: &Rig, c: &Clip) -> (Vec<(usize, Vec3)>, Vec<String>)
         let real = g / r.hip_height * 0.93 / 9.81;
         if top > r.hip_height * 0.12 && !(0.7..=1.5).contains(&real) {
             let want = t * real.sqrt();
-            notes.push(format!("the flight at {:.2} s falls {real:.1} times as fast as on Earth; for a real jump of this height make it {want:.2} s long", a as f32 / c.fps));
+            notes.push((a as f32 / c.fps, format!("falls {real:.1} times as fast as on Earth; for a real jump of this height make it {want:.2} s long")));
         }
     }
     (goals, notes)

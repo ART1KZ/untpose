@@ -148,6 +148,8 @@ pub fn solve(k: &Key, start: Option<&Solved>) -> Solved {
         }
     }
     if k.chest_yaw.is_none() && k.chest_lean.is_none() && k.chest_side.is_none() { goals.push(Goal::Axis(id("chest"), Vec3::Y, Vec3::Y, 0.25)); }
+    // Nobody stands on their head unless told to.
+    if k.hips_lean.is_none() { goals.push(Goal::Axis(id("hips"), Vec3::Y, Vec3::Y, 0.35)); }
     let fixed = goals.len();
     for step in 0..80 {
         let (w, p) = forward(root, &local);

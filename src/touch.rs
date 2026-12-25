@@ -7,6 +7,7 @@ use glam::Vec3;
 use rayon::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
+#[repr(u8)]
 pub enum Kind { Solid, Hair, Cloth, Prop }
 
 pub struct Part {
@@ -19,13 +20,15 @@ pub struct Part {
     tris: Vec<(u32, [u32; 3])>,
 }
 
-pub struct Body { pub parts: Vec<Part>, pub joined: Vec<Vec<bool>>, inside_at_rest: Vec<Vec<Vec<bool>>> }
+pub struct Body { pub parts: Vec<Part>, pub joined: Vec<Vec<bool>>,
+    /// The bone two neighbouring parts turn around.
+    joint: Vec<Vec<usize>>, inside_at_rest: Vec<Vec<Vec<bool>>> }
 
 #[derive(Clone, Debug)]
 pub struct Hit { pub a: usize, pub b: usize, pub frame: usize, pub depth: f32, pub frames: usize, seen: Vec<usize>, pub at: Vec3, pub how: &'static str, pub bone: usize }
 
-/// Names riggers give to soft parts of a body.
-pub fn fleshy(name: &str) -> bool { let n = name.to_lowercase(); ["bust", "breast", "boob", "butt", "glute", "belly", "muscle", "cheek", "twist"].iter().any(|x| n.contains(x)) }
+/// Names riggers give to soft parts of a body, as whole words: a button is no buttock.
+pub fn fleshy(name: &str) -> bool { crate::rig::words(name).iter().any(|w| ["bust", "breast", "breasts", "boob", "boobs", "butt", "buttock", "buttocks", "glute", "glutes", "belly", "muscle", "cheek", "twist", "roll"].contains(&w.as_str())) }
 
 fn main_bone(s: &[(u32, f32); 4]) -> usize { s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |x| x.0 as usize) }
 
@@ -77,9 +80,15 @@ impl Body {
 
         for (k, mesh) in m.meshes.iter().enumerate() {
             let of: Vec<Option<usize>> = if mesh.skin.is_empty() { vec![owner[mesh.node]; mesh.pos.len()] } else { mesh.skin.iter().map(|s| owner[main_bone(s)]).collect() };
-            // A lock of hair is hair to its root, even where it moves with the skull.
-            let hairy = (0..parts.len()).find(|p| parts[*p].kind == Kind::Hair).filter(|p| of.iter().filter(|x| **x == Some(*p)).count() * 5 > of.len());
-            let of: Vec<Option<usize>> = of.into_iter().map(|x| hairy.or(x)).collect();
+            // A lock of hair is hair to its root, even where it moves with the skull. Locks are told apart by what hangs
+            // together, not by the material: a file may keep hair, boots and a belt in one piece.
+            let hair = (0..parts.len()).find(|p| parts[*p].kind == Kind::Hair);
+            let of = match hair { Some(h) if of.contains(&Some(h)) => {
+                let lock = islands(mesh);
+                let mut count: std::collections::HashMap<u32, (usize, usize)> = Default::default();
+                for (i, l) in lock.iter().enumerate() { let e = count.entry(*l).or_default(); e.0 += 1; if of[i] == Some(h) { e.1 += 1; } }
+                of.iter().enumerate().map(|(i, x)| { let (all, hairy) = count[&lock[i]]; if hairy * 5 > all { Some(h) } else { *x } }).collect()
+            } _ => of };
             for (i, p) in of.iter().enumerate() { if let Some(p) = p { parts[*p].verts.push((k as u32, i as u32)); } }
             for t in &mesh.tris {
                 let v = t.map(|i| of[i as usize]);
@@ -90,14 +99,16 @@ impl Body {
         }
         let count = parts.len();
         let mut joined = vec![vec![false; count]; count];
-        for i in 0..n { if let (Some(a), Some(Some(b))) = (owner[i], m.nodes[i].parent.map(|p| owner[p])) { if a != b { joined[a][b] = true; joined[b][a] = true; } } }
-        let mut body = Body { parts, joined, inside_at_rest: Vec::new() };
+        let mut joint = vec![vec![0usize; count]; count];
+        // From the body outwards, so that the first bone of the outer part is the joint.
+        for &i in m.order.iter().rev() { if let (Some(a), Some(Some(b))) = (owner[i], m.nodes[i].parent.map(|p| owner[p])) { if a != b { joined[a][b] = true; joined[b][a] = true; joint[a][b] = i; joint[b][a] = i; } } }
+        let mut body = Body { parts, joined, joint, inside_at_rest: Vec::new() };
         let rest = body.shape(m, &m.rest());
         for p in &mut body.parts { sort(&mut p.tris, &rest); }
-        body.inside_at_rest = (0..count).map(|a| (0..count).map(|b| {
-            if a == b || body.parts[b].kind != Kind::Solid { return Vec::new(); }
-            let near = Solid::of(&body.parts[b], &rest);
-            body.parts[a].verts.par_iter().map(|v| near.holds(rest[v.0 as usize][v.1 as usize])).collect()
+        let solids: Vec<Option<Solid>> = body.parts.iter().map(|p| (p.kind == Kind::Solid).then(|| Solid::of(p, &rest))).collect();
+        body.inside_at_rest = (0..count).map(|a| (0..count).map(|b| match &solids[b] {
+            Some(near) if a != b => body.parts[a].verts.par_iter().map(|v| near.holds(rest[v.0 as usize][v.1 as usize])).collect(),
+            _ => Vec::new(),
         }).collect()).collect();
         body
     }
@@ -137,8 +148,7 @@ impl Body {
         let near = self.joined[a][b];
         let part = &self.parts[a];
         // Next to a shared joint flesh folds into flesh; further away it may not.
-        let joint = near.then(|| { let (x, y) = (self.parts[a].bones[0], self.parts[b].bones[0]); if self.parts[b].bones.iter().any(|k| *k == x) { y } else { x } });
-        let hinge = joint.map(|_| { let (x, y) = (w.at(part.bones[0]), w.at(self.parts[b].bones[0])); if self.parts[a].bones[0] > self.parts[b].bones[0] { x } else { y } });
+        let hinge = near.then(|| w.at(self.joint[a][b]));
         let soft = if part.kind == Kind::Solid { 0.17 * unit } else { 0.0 };
         let deep: Vec<(f32, Vec3, usize)> = part.verts.iter().enumerate().filter(|(i, _)| !rest.get(*i).copied().unwrap_or(false))  .filter_map(|(i, v)| {
             let p = s[v.0 as usize][v.1 as usize];
@@ -252,6 +262,17 @@ impl Body {
         } }
         out
     }
+}
+
+/// For every vertex the number of the piece of surface it belongs to. Seams of a texture do not cut a piece in two.
+fn islands(mesh: &Mesh) -> Vec<u32> {
+    let mut up: Vec<u32> = (0..mesh.pos.len() as u32).collect();
+    fn top(up: &mut [u32], mut i: u32) -> u32 { while up[i as usize] != i { up[i as usize] = up[up[i as usize] as usize]; i = up[i as usize]; } i }
+    let mut join = |a: u32, b: u32| { let (a, b) = (top(&mut up, a), top(&mut up, b)); if a != b { up[a.max(b) as usize] = a.min(b); } };
+    let mut same: std::collections::HashMap<[u32; 3], u32> = Default::default();
+    for (i, p) in mesh.pos.iter().enumerate() { let k = *same.entry(p.to_array().map(f32::to_bits)).or_insert(i as u32); join(i as u32, k); }
+    for t in &mesh.tris { join(t[0], t[1]); join(t[1], t[2]); }
+    (0..mesh.pos.len() as u32).map(|i| top(&mut up, i)).collect()
 }
 
 /// Whether enough of the sky in front of a spot on the skin is free for a camera to see it.

@@ -166,11 +166,11 @@ impl Hand {
             for (k, x) in &skin {
                 if *k == 0 { continue; }
                 let x = place(&q, *k, *x);
-                c += (self.into(x - centre, radius) - 0.001).max(0.0).powi(2) * 6000.0;
-                if *k == 2 { for y in fingers.iter().step_by(3) { c += (thin * 0.55 - x.distance(*y)).max(0.0).powi(2) * 900.0; } }
+                c += ((self.into(x - centre, radius) - self.size * 0.012).max(0.0) / self.size).powi(2) * 38.0;
+                if *k == 2 { for y in fingers.iter().step_by(3) { c += ((thin * 0.55 - x.distance(*y)).max(0.0) / self.size).powi(2) * 6.0; } }
             }
             let end = place(&q, 2, tip);
-            c + end.distance_squared(goal + self.palm * thin) * 40.0 + (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * 0.006 + (v[3] - 0.35).powi(2) * 0.003 + (v[4] - 0.4).powi(2) * 0.003
+            c + end.distance_squared(goal + self.palm * thin) / (self.size * self.size) * 0.26 + (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * 0.006 + (v[3] - 0.35).powi(2) * 0.003 + (v[4] - 0.4).powi(2) * 0.003
         };
         let limit = [0.9f32, 0.8, 0.8, 0.0, 0.0];
         let mut best = ([0.0, 0.0, 0.0, 0.3, 0.3], f32::MAX);

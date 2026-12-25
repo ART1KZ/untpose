@@ -4,7 +4,9 @@ use glam::{Mat4, UVec3, Vec3};
 use rayon::prelude::*;
 
 /// Raised when the way of measuring changes, so that old files are not used.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
+
+fn checksum(d: &[u8]) -> u64 { d.chunks(8).fold(0xcbf2_9ce4_8422_2325, |h: u64, c| { let mut b = [0u8; 8]; b[..c.len()].copy_from_slice(c); (h ^ u64::from_le_bytes(b)).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(23) }) }
 
 struct Grid { bone: usize, part: usize, min: Vec3, step: f32, dim: UVec3, v: Vec<f32>, mid: Vec3, rad: f32 }
 
@@ -23,16 +25,23 @@ impl Fields {
         let mut h = std::hash::DefaultHasher::new();
         env!("CARGO_PKG_VERSION").hash(&mut h);
         FORMAT.hash(&mut h);
-        for mesh in &m.meshes {
+        // Everything the grids are measured from: the skin as it stands in the rest pose, its bones and its parts.
+        let rest = m.world(&m.rest());
+        let bits = |h: &mut std::hash::DefaultHasher, v: &[f32]| for x in v { x.to_bits().hash(h); };
+        bits(&mut h, &[r.height]);
+        for (mesh, shape) in m.meshes.iter().zip(b.shape(m, &m.rest())) {
             if b.parts.iter().any(|p| p.kind == Kind::Prop && p.bones.contains(&mesh.node)) { continue; }
-            for p in &mesh.pos { p.to_array().map(f32::to_bits).hash(&mut h); }
-            for s in &mesh.skin { for x in s { (x.0, x.1.to_bits()).hash(&mut h); } }
+            for p in shape { bits(&mut h, &p.to_array()); }
+            for s in &mesh.skin { for x in s { x.0.hash(&mut h); bits(&mut h, &[x.1]); } }
             mesh.tris.hash(&mut h);
         }
-        for p in b.parts.iter().filter(|p| p.kind != Kind::Prop) { (&p.name, &p.bones).hash(&mut h); }
+        for p in b.parts.iter().filter(|p| p.kind != Kind::Prop) { (&p.name, &p.bones, p.kind as u8).hash(&mut h); for i in &p.bones { bits(&mut h, &rest[*i].to_cols_array()); } }
         let file = std::env::temp_dir().join("livebone-fields").join(format!("{:016x}.bin", h.finish()));
-        let rest = m.world(&m.rest());
-        if let Some(f) = std::fs::read(&file).ok().and_then(|d| Fields::unpack(&d, &rest, b.parts.len(), m.nodes.len())) { return f; }
+        if let Some(f) = std::fs::read(&file).ok().and_then(|d| Fields::unpack(&d, &rest, b.parts.len(), m.nodes.len())) {
+            // Used today is kept longest.
+            if let Ok(f) = std::fs::File::options().write(true).open(&file) { let _ = f.set_modified(std::time::SystemTime::now()); }
+            return f;
+        }
         let f = Fields::measure(m, r, b);
         // Only a convenience: a full or read-only disk changes nothing.
         if let Some(folder) = file.parent() { if std::fs::create_dir_all(folder).is_ok() {
@@ -57,10 +66,14 @@ impl Fields {
             for v in [g.bone, g.part, g.dim.x as usize, g.dim.y as usize, g.dim.z as usize] { int(&mut o, v); }
             for v in [g.min.x, g.min.y, g.min.z, g.step, g.mid.x, g.mid.y, g.mid.z, g.rad].iter().chain(&g.v) { o.extend(v.to_le_bytes()); }
         }
+        let sum = checksum(&o);
+        o.extend(sum.to_le_bytes());
         o
     }
 
     fn unpack(d: &[u8], rest: &[Mat4], parts: usize, nodes: usize) -> Option<Fields> {
+        let (d, sum) = d.split_at_checked(d.len().checked_sub(8)?)?;
+        if u64::from_le_bytes(sum.try_into().ok()?) != checksum(d) { return None; }
         let mut at = 0;
         let mut take = |n: usize| -> Option<&[u8]> { let s = d.get(at..at + n)?; at += n; Some(s) };
         let int = |s: &[u8]| s.try_into().ok().map(|b| u32::from_le_bytes(b) as usize);
@@ -82,7 +95,7 @@ impl Fields {
             grids.push(Grid { bone, part, dim, min: Vec3::new(f[0], f[1], f[2]), step: f[3], mid: Vec3::new(f[4], f[5], f[6]), rad: f[7], v });
         }
         // A file from another model or a broken one is measured again.
-        (at == d.len() && grids.iter().all(|g| g.bone < nodes && g.part < parts) && balls.iter().all(|b| b.0 < nodes && b.1 < parts)).then(|| Fields { grids, balls, rest: rest.to_vec(), shells, holders })
+        (at == d.len() && grids.iter().all(|g| g.bone < nodes && g.part < parts) && balls.iter().all(|b| b.0 < nodes && b.1 < parts) && holders.iter().all(|h| h.0 < parts && h.1 < nodes) && grids.iter().all(|g| g.dim.min_element() >= 2)).then(|| Fields { grids, balls, rest: rest.to_vec(), shells, holders })
     }
 
     fn measure(m: &Model, r: &Rig, b: &Body) -> Fields {
@@ -93,14 +106,14 @@ impl Fields {
         let mut jobs: Vec<(usize, usize, std::sync::Arc<(Solid, Solid)>, Vec<usize>)> = Vec::new(); // bone, part, surface, its own triangles
         let head = r.get("head");
         let (mut shells, mut holders) = (0u128, Vec::new());
-        for (p, part) in b.parts.iter().enumerate().take(120) {
+        for (p, part) in b.parts.iter().enumerate().take(128) {
             // Hair turns with the head and a skirt with the pelvis; seen from outside both are one closed volume.
             let holder = match part.kind { Kind::Hair => head, Kind::Cloth => m.nodes[part.bones[0]].parent, _ => None };
             let shell = holder.is_some();
             if part.kind != Kind::Solid && !shell { continue; }
             let (s, mut owner) = Solid::owned(m, part, &shape);
             if let Some(h) = holder {
-                shells |= 1 << p;
+                shells |= bit(p);
                 holders.push((p, h));
                 let c = w.at(h);
                 let far = if part.kind == Kind::Hair { r.height * 0.17 } else { f32::MAX };
@@ -165,7 +178,7 @@ impl Fields {
 
     /// The parts that already hold this point in the rest pose do not count for it later.
     pub fn held_at_rest(&self, rest: &Placed, x: Vec3, mut skip: u128) -> u128 {
-        while let Some(d) = rest.deep(x, skip) { skip |= 1 << d.part; }
+        while let Some(d) = rest.deep(x, skip) { skip |= bit(d.part); }
         skip
     }
 }
@@ -192,22 +205,34 @@ impl Grid {
 
 impl Placed<'_> {
     /// The deepest any part holds this point. `skip` has a bit for every part that does not count.
-    pub fn deep(&self, x: Vec3, skip: u128) -> Option<Deep> {
-        let mut best: Option<Deep> = None;
+    pub fn deep(&self, x: Vec3, skip: u128) -> Option<Deep> { self.worst(x, skip, |_| 0.0) }
+
+    /// The part that holds the point deepest beyond what is `free` in it. The depth told is what is too much.
+    pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> {
+        // Which grid or ball, how much too deep, and the way out in the space of the grid.
+        let mut best: Option<(Result<usize, usize>, f32, Vec3)> = None;
         for (k, g) in self.of.grids.iter().enumerate() {
-            if skip >> g.part & 1 == 1 || self.mid[k].distance_squared(x) > g.rad * g.rad { continue; }
+            if skip & bit(g.part) != 0 || self.mid[k].distance_squared(x) > g.rad * g.rad { continue; }
             if let Some((d, n)) = g.at(self.to[k].transform_point3(x)) {
-                if d < 0.0 && best.as_ref().is_none_or(|b| -d > b.depth) { best = Some(Deep { depth: -d, out: self.to[k].inverse().transform_vector3(n).normalize_or(Vec3::Y), part: g.part, bone: g.bone }); }
+                let over = -d - free(g.part);
+                if d < 0.0 && over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Ok(k), over, n)); }
             }
         }
-        for (c, (bone, part, r)) in self.balls.iter().zip(&self.of.balls) {
-            if skip >> part & 1 == 1 { continue; }
+        for (k, (c, (_, part, r))) in self.balls.iter().zip(&self.of.balls).enumerate() {
+            if skip & bit(*part) != 0 { continue; }
             let d = r - c.distance(x);
-            if d > 0.0 && best.as_ref().is_none_or(|b| d > b.depth) { best = Some(Deep { depth: d, out: (x - *c).normalize_or(Vec3::Y), part: *part, bone: *bone }); }
+            let over = d - free(*part);
+            if d > 0.0 && over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Err(k), over, x - *c)); }
         }
-        best
+        best.map(|(which, depth, n)| match which {
+            Ok(k) => Deep { depth, out: self.to[k].inverse().transform_vector3(n).normalize_or(Vec3::Y), part: self.of.grids[k].part, bone: self.of.grids[k].bone },
+            Err(k) => Deep { depth, out: n.normalize_or(Vec3::Y), part: self.of.balls[k].1, bone: self.of.balls[k].0 },
+        })
     }
 }
+
+/// The bit of a part in a mask. Bodies with more parts than bits exist only in theory; the last parts are then not felt.
+pub fn bit(part: usize) -> u128 { 1u128.checked_shl(part as u32).unwrap_or(0) }
 
 /// How deep, which way is out, in which part and on which of its bones.
 pub struct Deep { pub depth: f32, pub out: Vec3, pub part: usize, pub bone: usize }

@@ -119,7 +119,7 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
         }
         out.push(p);
     }
-    Ok(Clip { name: o.gait.clone(), fps, frames: out })
+    Ok(Clip::new(&o.gait, fps, out))
 }
 
 /// Reaches with a limb of any number of bones and keeps every joint bent the way it is at rest.

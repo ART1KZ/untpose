@@ -18,6 +18,13 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
     let written: Vec<String> = clips.iter().map(|c| format!("livebone:{}", c.name)).collect();
     drop_old(&mut doc, &mut bin, &written);
     let known = doc["nodes"].as_array().map_or(0, Vec::len);
+    // A thing that was put away keeps its place in the list, without a name that means something and without a shape.
+    for i in 0..known.min(m.nodes.len()) {
+        if m.nodes[i].name.starts_with(crate::prop::AWAY) && doc["nodes"][i]["name"] != m.nodes[i].name.as_str() {
+            doc["nodes"][i]["name"] = json!(m.nodes[i].name);
+            if let Some(n) = doc["nodes"][i].as_object_mut() { n.remove("mesh"); }
+        }
+    }
     for i in known..m.nodes.len() { add_node(&mut doc, &mut bin, m, i); }
     let rest = m.rest();
     let mut anims = Vec::new();
@@ -54,7 +61,7 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
             }
         }
         for v in doc["bufferViews"].as_array_mut().expect("array").iter_mut().skip(first) { v["name"] = json!(format!("livebone:{}", clip.name)); }
-        if !ch.is_empty() { anims.push(json!({"name": clip.name, "channels": ch, "samplers": sa})); }
+        if !ch.is_empty() { anims.push(json!({"name": clip.name, "channels": ch, "samplers": sa, "extras": {"livebone": clip.origin.by, "bothHands": clip.origin.both_hands}})); }
     }
     // Clips with the same name are replaced, all others stay.
     if !doc["animations"].is_array() { doc["animations"] = json!([]); }

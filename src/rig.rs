@@ -20,8 +20,9 @@ pub struct Rig {
     /// Height of the pelvis over the soles in the rest pose, in metres of the model.
     pub hip_height: f32,
     pub height: f32,
-    /// Centre of the body relative to the pelvis and the size a camera needs to see all of it.
-    #[serde(skip)] pub center: Vec3,
+    /// Units of the model in one metre: 1 for most files, 100 for a body told in centimetres.
+    #[serde(skip)] pub metre: f32,
+    /// The size a camera needs to see all of it.
     pub size: f32,
     /// Bones no role was found for: hair, cloth, straps and other followers.
     pub loose: Vec<usize>,
@@ -37,9 +38,8 @@ impl Rig {
         for (k, mesh) in m.meshes.iter().enumerate() { for p in m.deform(mesh, k, &m.rest(), &w) { min = min.min(p); max = max.max(p); } }
         if min.x > max.x { (min, max) = (Vec3::ZERO, Vec3::ONE); }
         let root = m.order.first().copied().unwrap_or(0);
-        let at = w.first().map_or(Vec3::ZERO, |_| w[root].w_axis.truncate());
         let size = (max - min).max_element().max(1e-3);
-        Rig { kind: "no skeleton", roles: BTreeMap::from([("hips".to_owned(), root)]), legs: Vec::new(), forward: Vec3::Z, hinge: BTreeMap::new(), floor: min.y, hip_height: size * 0.5, height: (max.y - min.y).max(1e-3), center: (min + max) * 0.5 - at, size, loose: Vec::new() }
+        Rig { kind: "no skeleton", roles: BTreeMap::from([("hips".to_owned(), root)]), legs: Vec::new(), forward: Vec3::Z, hinge: BTreeMap::new(), floor: min.y, hip_height: size * 0.5, height: (max.y - min.y).max(1e-3), metre: 1.0, size, loose: Vec::new() }
     }
 
     pub fn detect(m: &Model) -> Result<Rig, String> {
@@ -48,11 +48,19 @@ impl Rig {
         let mut roles: BTreeMap<String, usize> = BTreeMap::new();
         // Bones that move skin come first: a mesh may be called "Head" too.
         let any_bone = m.is_bone.iter().any(|b| *b);
+        let mut fingers: Vec<(String, usize)> = Vec::new();
         for bones in [true, false] {
             if !bones && any_bone { break; }
             for &i in m.order.iter().filter(|i| m.is_bone[**i] == bones) {
-                if let Some(r) = by_name(&m.nodes[i].name) { roles.entry(r).or_insert(i); }
+                if let Some(r) = by_name(&m.nodes[i].name) { if finger(&r) { fingers.push((r, i)); } else { roles.entry(r).or_insert(i); } }
             }
+        }
+        // A finger is a finger only below its own hand: earrings and rings carry the same words.
+        for (role, i) in fingers {
+            let Some(&hand) = roles.get(&format!("hand.{}", role.rsplit('.').next().unwrap_or(""))) else { continue };
+            let mut k = m.nodes[i].parent;
+            while let Some(p) = k { if p == hand { break; } k = m.nodes[p].parent; }
+            if k.is_some() { roles.entry(role).or_insert(i); }
         }
         backbone(m, &mut roles);
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
@@ -98,22 +106,22 @@ impl Rig {
         let hips = roles.get("hips").copied().or_else(|| legs.first().and_then(|l| m.nodes[l.bones[0]].parent))
             .ok_or("no pelvis found: this model has no skeleton livebone understands; name the pelvis bone 'hips'")?;
         roles.insert("hips".into(), hips);
-        let forward = facing(m, &roles, &at);
+        let forward = facing(&roles, &at);
         let used: std::collections::BTreeSet<usize> = roles.values().copied().chain(legs.iter().flat_map(|l| l.bones.iter().copied())).collect();
         let loose = (0..m.nodes.len()).filter(|i| m.is_bone[*i] && !used.contains(i)).collect();
-        let center = if kind == "biped" || lo > hi { Vec3::new(0.0, lo + height * 0.48 - at(hips).y, 0.0) } else { (min + max) * 0.5 - at(hips) };
         let size = if kind == "biped" { height } else { (max - min).max_element().max(height) };
         if at(hips).y - lo < height * 0.05 { return Err(format!("the pelvis is {:.2} m above the lowest skin of a body {height:.2} m high: the rest pose of this file is broken or most of its skin is invisible", at(hips).y - lo)); }
-        let hinge = hinges(m, &world, &roles, &legs, forward);
-        Ok(Rig { floor: lo, center, size, kind, hip_height: at(hips).y - lo, height, roles, legs, forward, hinge, loose })
+        // Nobody is taller than a house or smaller than a cup: such a file only counts in other units.
+        let metre = if (0.12..=12.0).contains(&height) { 1.0 } else if (12.0..=1200.0).contains(&height) { 100.0 } else { height / 1.65 };
+        let hinge = hinges(&world, &roles, &legs, forward);
+        Ok(Rig { floor: lo, size, kind, hip_height: at(hips).y - lo, height, metre, roles, legs, forward, hinge, loose })
     }
 }
 
 /// A limb that is bent in the rest pose shows its own way; a straight one bends as a person does: elbows back, knees forward.
-fn hinges(m: &Model, world: &[glam::Mat4], roles: &BTreeMap<String, usize>, legs: &[Limb], forward: Vec3) -> BTreeMap<usize, Vec3> {
+fn hinges(world: &[glam::Mat4], roles: &BTreeMap<String, usize>, legs: &[Limb], forward: Vec3) -> BTreeMap<usize, Vec3> {
     let at = |i: usize| world[i].w_axis.truncate();
     let arms = ["l", "r"].iter().filter_map(|s| Some((vec![*roles.get(&format!("arm.{s}"))?, *roles.get(&format!("forearm.{s}"))?, *roles.get(&format!("hand.{s}"))?], -forward)));
-    let _ = m;
     arms.chain(legs.iter().filter(|l| l.bones.len() > 2).map(|l| (l.bones.clone(), forward))).map(|(b, usual)| {
         let (a, j, z) = (at(b[0]), at(b[1]), at(b[2]));
         let line = (z - a).normalize_or(Vec3::NEG_Y);
@@ -154,7 +162,7 @@ fn backbone(m: &Model, roles: &mut BTreeMap<String, usize>) {
     }
 }
 
-fn facing(m: &Model, roles: &BTreeMap<String, usize>, at: &dyn Fn(usize) -> Vec3) -> Vec3 {
+fn facing(roles: &BTreeMap<String, usize>, at: &dyn Fn(usize) -> Vec3) -> Vec3 {
     let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize_or_zero();
     // Left to right across the body gives the axis, the toes only choose nothing: up x left is forward.
     for (l, r) in [("arm.l", "arm.r"), ("thigh.l", "thigh.r"), ("clavicle.l", "clavicle.r")] {
@@ -165,26 +173,32 @@ fn facing(m: &Model, roles: &BTreeMap<String, usize>, at: &dyn Fn(usize) -> Vec3
     }
     if let (Some(&f), Some(&t)) = (roles.get("foot.l"), roles.get("toe.l")) { let v = flat(at(t) - at(f)); if v != Vec3::ZERO { return v; } }
     if let (Some(&h), Some(&t)) = (roles.get("hips"), roles.get("head")) { let v = flat(at(t) - at(h)); if v != Vec3::ZERO { return v; } }
-    let _ = m;
     Vec3::Z
 }
 
-/// Understands the usual naming schemes: Unity, Mixamo, Unreal, Blender, VRM, Biped.
-pub fn by_name(name: &str) -> Option<String> {
+/// The words of a bone name, whatever way they are glued together.
+pub fn words(name: &str) -> Vec<String> {
     let base = name.rsplit([':', '|']).next().unwrap_or(name);
     let mut spaced = String::new();
     let mut prev = ' ';
     for c in base.chars() {
-        if c.is_uppercase() && prev.is_lowercase() || c.is_ascii_digit() && prev.is_alphabetic() { spaced.push(' '); }
+        if c.is_uppercase() && prev.is_lowercase() || c.is_ascii_digit() != prev.is_ascii_digit() && prev.is_alphanumeric() && c.is_alphanumeric() { spaced.push(' '); }
         spaced.push(if c.is_alphanumeric() { c.to_ascii_lowercase() } else { ' ' });
         prev = c;
     }
-    let words: Vec<&str> = spaced.split_whitespace().filter(|w| !matches!(*w, "j" | "bip" | "bip01" | "bone" | "mixamorig" | "def" | "c" | "jnt" | "joint")).collect();
+    spaced.split_whitespace().map(str::to_owned).collect()
+}
+
+fn finger(role: &str) -> bool { ["thumb", "index", "middle", "ring", "little"].iter().any(|f| role.starts_with(f)) }
+
+/// Understands the usual naming schemes: Unity, Mixamo, Unreal, Blender, VRM, Biped.
+pub fn by_name(name: &str) -> Option<String> {
+    let words: Vec<String> = words(name).into_iter().filter(|w| !matches!(w.as_str(), "j" | "bip" | "bone" | "mixamorig" | "def" | "c" | "jnt" | "joint")).collect();
     let mut side = None;
     let mut rest = String::new();
     let mut num = None;
     for w in &words {
-        match *w {
+        match w.as_str() {
             "left" | "l" => side = Some('l'),
             "right" | "r" => side = Some('r'),
             w if w.chars().all(|c| c.is_ascii_digit()) => num = w.parse::<u32>().ok(),
@@ -217,5 +231,17 @@ pub fn by_name(name: &str) -> Option<String> {
         "foot" | "ankle" => with("foot"),
         "toes" | "toe" | "toebase" | "ball" => with("toe"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn names_of_many_files() {
+        for (name, role) in [("mixamorig:LeftForeArm", "forearm.l"), ("J_Bip_R_UpperLeg", "thigh.r"), ("thumb_01_l", "thumb1.l"), ("Bip01 L Finger", ""), ("RightIndexProximal", "index1.r"), ("upper_arm.L", "arm.l"), ("calf_r", "shin.r"), ("LeftUpperArmTwist0", "")] {
+            assert_eq!(by_name(name).unwrap_or_default(), role, "{name}");
+        }
+        assert_eq!(words("BustLeft01"), ["bust", "left", "01"]);
     }
 }

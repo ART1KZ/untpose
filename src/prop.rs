@@ -22,7 +22,10 @@ fn rad() -> f32 { 1.6 }
 fn grip() -> f32 { 26.0 }
 fn right() -> char { 'r' }
 
+const THING: &str = "livebone-prop";
 const SECOND: &str = "livebone-second.";
+/// A thing of an earlier motion that is not held any more.
+pub const AWAY: &str = "put-away";
 
 /// How far the other hand is from the place it holds in every moment, if the thing is held with both.
 pub fn loose_hand(m: &Model, r: &Rig, w: &[World]) -> Option<(usize, Vec<f32>)> {
@@ -35,36 +38,38 @@ pub fn loose_hand(m: &Model, r: &Rig, w: &[World]) -> Option<(usize, Vec<f32>)> 
 
 /// Adds the thing to the model as a child of the hand. +Y runs along the blade, the origin is in the main grip.
 pub fn attach(m: &mut Model, r: &Rig, p: &Prop) -> Result<usize, String> {
-    if let Some(old) = m.find("livebone-prop") { return Ok(old); }
+    // The file may still hold the thing of an earlier motion: this motion has its own.
+    for i in 0..m.nodes.len() { if m.nodes[i].name == THING || m.nodes[i].name.starts_with(SECOND) { m.nodes[i].name = format!("{AWAY}-{i}"); m.meshes.retain(|x| x.node != i); } }
     let h = Hand::of(m, r, p.hand).ok_or("this rig has no fingers to hold with")?;
     let rest = World::of(m, &m.rest());
     let inv = rest.rot(h.bone).inverse();
     let big = rest.m[h.bone].to_scale_rotation_translation().0.x.abs().max(1e-6);
     let frame = Mat3::from_cols(h.along, h.side, h.along.cross(h.side));
-    let (len, rad, handle) = (p.length / 100.0, p.radius / 100.0, p.handle / 100.0);
+    let cm = r.metre / 100.0;
+    let (len, rad, handle) = (p.length * cm, p.radius * cm, p.handle * cm);
     let mut parts: Vec<Mesh> = Vec::new();
-    let top = 0.055;
+    let top = 5.5 * cm;
     let node = m.nodes.len();
     let dark = [0.02, 0.02, 0.03];
     parts.push(tube(&[(-(handle - top), rad * 0.95), (top, rad)], hand::OVAL, dark, node, "handle", &|_| 0.0));
     match p.kind.as_str() {
         "blade" => {
-            parts.push(tube(&[(top, rad * 2.4), (top + 0.007, rad * 2.4)], 1.15, [0.25, 0.2, 0.08], node, "guard", &|_| 0.0));
+            parts.push(tube(&[(top, rad * 2.4), (top + 0.7 * cm, rad * 2.4)], 1.15, [0.25, 0.2, 0.08], node, "guard", &|_| 0.0));
             let bow = move |y: f32| -0.018 * len * ((y - top) / len).powi(2) * 1.6;
-            let steps: Vec<(f32, f32)> = (0..=14).map(|i| { let u = i as f32 / 14.0; (top + 0.007 + u * len, if i == 14 { 0.001 } else { 0.0155 - 0.004 * u }) }).collect();
+            let steps: Vec<(f32, f32)> = (0..=14).map(|i| { let u = i as f32 / 14.0; (top + 0.7 * cm + u * len, if i == 14 { 0.1 * cm } else { (1.55 - 0.4 * u) * cm }) }).collect();
             parts.push(tube(&steps, 0.26, [0.75, 0.78, 0.84], node, "blade", &bow));
         }
         "stick" => parts.push(tube(&[(top, rad), (top + len, rad * 0.95)], 1.0, [0.3, 0.17, 0.08], node, "stick", &|_| 0.0)),
         k => return Err(format!("unknown prop '{k}', known: blade, stick")),
     }
-    m.nodes.push(Node { name: "livebone-prop".into(), parent: Some(h.bone), rest: Trs { t: inv * h.handle(rad) / big, r: (inv * Quat::from_mat3(&frame)).normalize(), s: Vec3::splat(1.0 / big) } });
+    m.nodes.push(Node { name: THING.into(), parent: Some(h.bone), rest: Trs { t: inv * h.handle(rad) / big, r: (inv * Quat::from_mat3(&frame)).normalize(), s: Vec3::splat(1.0 / big) } });
     m.order.push(node);
     m.is_bone.push(false);
     m.meshes.extend(parts);
     if let Some(down) = p.second {
         // The place of the other hand is a node of its own: the check looks at it, and a game can aim an arm there.
         let other = if p.hand == 'r' { 'l' } else { 'r' };
-        m.nodes.push(Node { name: format!("{SECOND}{other}"), parent: Some(node), rest: Trs { t: Vec3::NEG_Y * down / 100.0, r: Quat::IDENTITY, s: Vec3::ONE } });
+        m.nodes.push(Node { name: format!("{SECOND}{other}"), parent: Some(node), rest: Trs { t: Vec3::NEG_Y * down * cm, r: Quat::IDENTITY, s: Vec3::ONE } });
         m.order.push(node + 1);
         m.is_bone.push(false);
     }
@@ -110,7 +115,8 @@ pub fn second_hand(m: &Model, r: &Rig, c: &mut Clip, p: &Prop, node: usize) -> R
     };
     let (own, main) = (arm(s)?, arm(p.hand)?);
     let rest_rot = World::of(m, &m.rest()).rot(h.bone);
-    let hold = h.handle(p.radius / 100.0);
+    let cm = r.metre / 100.0;
+    let hold = h.handle(p.radius * cm);
     let start = c.frames.clone();
     let mut give = vec![Vec3::ZERO; start.len()];
     let mut worst = 0.0f32;
@@ -129,7 +135,7 @@ pub fn second_hand(m: &Model, r: &Rig, c: &mut Clip, p: &Prop, node: usize) -> R
             let base = Quat::from_rotation_arc(base * h.side, axis) * base;
             Quat::from_axis_angle(axis, i as f32 / K as f32 * std::f32::consts::TAU) * base
         };
-        let spot = |w: &World| w.m[node].transform_point3(Vec3::NEG_Y * down / 100.0);
+        let spot = |w: &World| w.m[node].transform_point3(Vec3::NEG_Y * down * cm);
         let cost: Vec<[f32; K]> = worlds.iter().map(|w| {
             let (a, b) = (w.at(own[0]), w.at(own[1]));
             let full = (a.distance(b) + b.distance(w.at(own[2]))) * 0.98;
@@ -148,9 +154,9 @@ pub fn second_hand(m: &Model, r: &Rig, c: &mut Clip, p: &Prop, node: usize) -> R
             let goal = spot(w) - d * hold;
             let far = limb::reach(m, r, &mut c.frames[f], own, goal, d * rest_rot);
             worst = worst.max(far);
-            if far > 0.002 { miss[f] = (w.at(own[0]) - goal).normalize_or_zero() * far * 1.15; }
+            if far > 0.002 * r.metre { miss[f] = (w.at(own[0]) - goal).normalize_or_zero() * far * 1.15; }
         }
-        if worst < 0.006 || round == 3 { break; }
+        if worst < 0.006 * r.metre || round == 3 { break; }
         let reach = ((c.fps * 0.15) as usize).max(2);
         for (g, x) in give.iter_mut().zip(crate::arms::ease(&miss, &|v: Vec3| v.length(), Vec3::ZERO, reach)) { *g += x; }
     }

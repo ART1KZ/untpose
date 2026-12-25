@@ -1,5 +1,5 @@
 //! Hair, skirts, tails and straps: every chain of bones nobody animates follows the body and stays out of it.
-use crate::{field::{Fields, Placed}, limb::World, model::{Clip, Model}, rig::Rig, touch::{self, Body, Kind}};
+use crate::{field::{Fields, Placed, bit}, limb::World, model::{Clip, Model}, rig::Rig, touch::{self, Body, Kind}};
 use glam::{Mat4, Quat, Vec3};
 use rayon::prelude::*;
 
@@ -45,12 +45,17 @@ fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
         for mesh in &m.meshes { for s in &mesh.skin { for x in s { if x.1 > 0.02 { u[x.0 as usize] = true; } } } }
         u
     };
+    // A bone from which several strands start only holds them, and so does everything above it.
+    let mut kids = vec![Vec::new(); m.nodes.len()];
+    for &i in &m.order { if let Some(p) = m.nodes[i].parent { if loose(i) && loose(p) { kids[p].push(i); } } }
+    let mut stiff: Vec<bool> = kids.iter().map(|k| k.len() > 1).collect();
+    for &i in m.order.iter().rev() { if let Some(p) = m.nodes[i].parent { if stiff[i] && loose(i) && loose(p) { stiff[p] = true; } } }
     let mut out: Vec<Chain> = Vec::new();
     for &i in &m.order {
         let Some(p) = m.nodes[i].parent else { continue };
-        if !loose(i) || loose(p) || touch::fleshy(&m.nodes[i].name) { continue; }
+        if !loose(i) || stiff[i] || loose(p) && !stiff[p] || touch::fleshy(&m.nodes[i].name) { continue; }
         let mut bones = vec![i];
-        while let Some(&k) = m.order.iter().find(|k| m.nodes[**k].parent == Some(bones[bones.len() - 1]) && loose(**k)) { bones.push(k); }
+        while let [k] = kids[bones[bones.len() - 1]][..] { bones.push(k); }
         if !bones.iter().any(|b| used[*b]) || bones.len() < 2 { continue; }
         let mut rest: Vec<Vec3> = bones.iter().map(|b| w.at(*b)).collect();
         let n = rest.len();
@@ -77,7 +82,7 @@ fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
         out[i].hinge = w.rot(out[i].parent).inverse() * (z - a).cross(away).normalize_or(Vec3::X);
         // Legs and the pelvis are inside the ring: below its top and closer to its middle than its hem.
         let wide = group.iter().map(|k| { let d = out[*k].rest[out[*k].rest.len() - 1] - mid; d.x.hypot(d.z) }).fold(0.0, f32::max);
-        out[i].inside = b.parts.iter().enumerate().take(120).filter(|(_, p)| p.kind == Kind::Solid && { let x = w.at(p.bones[0]) - mid; x.x.hypot(x.z) < wide } && p.bones.iter().any(|b| w.at(*b).y < mid.y + r.height * 0.02)).fold(0, |s, (k, _)| s | 1 << k);
+        out[i].inside = b.parts.iter().enumerate().filter(|(_, p)| p.kind == Kind::Solid && { let x = w.at(p.bones[0]) - mid; x.x.hypot(x.z) < wide } && p.bones.iter().any(|b| w.at(*b).y < mid.y + r.height * 0.02)).fold(0, |s, (k, _)| s | bit(k));
         out[i].ring = true;
         out[i].next = next;
     }
@@ -119,8 +124,8 @@ fn samples(m: &Model, r: &Rig, b: &Body, fields: &Fields, ch: &[Chain], rest_w: 
         if !seen.insert((main, c.x, c.y, c.z)) { return; }
         let mut p = Skin { chain: Vec::new(), other: Vec::new(), skip: own, near: Vec::new() };
         // Roots sit inside the head for good. What only lies on the skin may lie as deep as at rest, but no deeper.
-        while let Some(d) = placed.deep(x, p.skip) { p.skip |= 1 << d.part; if d.depth < 0.008 * r.height / 1.65 { p.near.push((d.part, d.depth)); } }
-        for (q, _) in &p.near { p.skip &= !(1 << q); }
+        while let Some(d) = placed.deep(x, p.skip) { p.skip |= bit(d.part); if d.depth < 0.008 * r.height / 1.65 { p.near.push((d.part, d.depth)); } }
+        for (q, _) in &p.near { p.skip &= !bit(*q); }
         for (bone, w, sum) in mix {
             let at = sum / w;
             match place.get(&bone) {
@@ -248,9 +253,8 @@ fn stand(h: &Chain, (mut p, mut q): (Vec3, Quat), local: &[(Vec3, Quat)], tip: &
 impl Skin {
     /// How far this point has to move and which way, if the body holds it deeper than it may.
     fn deep(&self, placed: &Placed, x: Vec3, but: u128) -> Option<(f32, Vec3)> {
-        let d = placed.deep(x, self.skip | but)?;
-        let free = self.near.iter().find(|n| n.0 == d.part).map_or(0.0, |n| n.1);
-        (d.depth > free).then_some((d.depth - free, d.out))
+        let d = placed.worst(x, self.skip | but, |part| self.near.iter().find(|n| n.0 == part).map_or(0.0, |n| n.1))?;
+        Some((d.depth, d.out))
     }
 }
 
@@ -299,7 +303,7 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
     const SUB: usize = 8;
     let dt = 1.0 / (c.fps * SUB as f32);
     let steady = (240.0 / (c.fps * SUB as f32)).max(0.1);
-    let drop = Vec3::NEG_Y * 9.8 * dt * dt;
+    let drop = Vec3::NEG_Y * 9.8 * r.metre * dt * dt;
     let gap: Vec<Vec<f32>> = ch.iter().map(|h| h.next.map_or(Vec::new(), |o| h.rest[1..].iter().zip(&ch[o].rest[1..]).map(|(a, b)| a.distance(*b)).collect())).collect();
     let (skin, others) = samples(m, r, b, fields, &ch, &rest_w);
     let still = (c.fps * 0.5) as usize;

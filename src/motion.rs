@@ -87,5 +87,5 @@ pub fn apply(m: &Model, rig: &Rig, mo: &Motion, name: &str) -> Result<Clip, Stri
         }
         pose
     }).collect();
-    Ok(Clip { name: name.to_owned(), fps: mo.fps, frames })
+    Ok(Clip::new(name, mo.fps, frames))
 }
