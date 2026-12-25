@@ -1,4 +1,5 @@
 //! Finds out what every bone is for: pelvis, spine, head, arms, legs, fingers, and which way the body faces.
+use crate::shape;
 use crate::model::Model;
 use glam::Vec3;
 use std::collections::BTreeMap;
@@ -48,11 +49,12 @@ impl Rig {
         let mut roles: BTreeMap<String, usize> = BTreeMap::new();
         // Bones that move skin come first: a mesh may be called "Head" too.
         let any_bone = m.is_bone.iter().any(|b| *b);
+        let names = plain_names(m);
         let mut fingers: Vec<(String, usize)> = Vec::new();
         for bones in [true, false] {
             if !bones && any_bone { break; }
             for &i in m.order.iter().filter(|i| m.is_bone[**i] == bones) {
-                if let Some(r) = by_name(&m.nodes[i].name) { if finger(&r) { fingers.push((r, i)); } else { roles.entry(r).or_insert(i); } }
+                if let Some(r) = by_name(&names[i]) { if finger(&r) { fingers.push((r, i)); } else { roles.entry(r).or_insert(i); } }
             }
         }
         // A finger is a finger only below its own hand: earrings and rings carry the same words.
@@ -62,7 +64,6 @@ impl Rig {
             while let Some(p) = k { if p == hand { break; } k = m.nodes[p].parent; }
             if k.is_some() { roles.entry(role).or_insert(i); }
         }
-        backbone(m, &mut roles);
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
         let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
         let mut low: Vec<f32> = (0..m.nodes.len()).map(|i| at(i).y).collect();
@@ -75,6 +76,17 @@ impl Rig {
         }
         if lo > hi { for i in 0..m.nodes.len() { lo = lo.min(at(i).y); hi = hi.max(at(i).y); } }
         let height = (hi - lo).max(1e-3);
+        // Names are the quick way. Where they leave a person incomplete, the shape of the skeleton tells the rest.
+        if !shape::MAIN.iter().all(|r| roles.contains_key(*r)) {
+            if let Some(body) = shape::human(m, &world, lo, height) {
+                let same = |s: &str| roles.get(s) == body.get(s);
+                let known = [same("hand.l"), same("hand.r")];
+                // Fingers with names stay, if they are on the same hand.
+                roles.retain(|k, _| finger(k) && known[usize::from(k.ends_with(".r"))] || matches!(k.as_str(), "jaw" | "eye.l" | "eye.r"));
+                for (k, i) in body { if !finger(&k) || !roles.contains_key(&k) { roles.insert(k, i); } }
+            }
+        }
+        backbone(m, &mut roles);
 
         let mut kids = vec![Vec::new(); m.nodes.len()];
         for (i, n) in m.nodes.iter().enumerate() { if let Some(p) = n.parent { kids[p].push(i); } }
@@ -176,13 +188,33 @@ fn facing(roles: &BTreeMap<String, usize>, at: &dyn Fn(usize) -> Vec3) -> Vec3 {
     Vec3::Z
 }
 
+/// Names without what a program or a site put on all of them alike: "Character1_", "SteamPunkRig_Final:", "_042".
+fn plain_names(m: &Model) -> Vec<String> {
+    let mut all: Vec<Vec<String>> = m.nodes.iter().map(|n| words(&n.name)).collect();
+    let bones: Vec<usize> = (0..all.len()).filter(|i| m.is_bone[*i]).collect();
+    if bones.len() < 12 { return all.iter().map(|w| w.join(" ")).collect(); }
+    let number = |w: &String| w.chars().all(|c| c.is_ascii_digit());
+    let count = |f: &dyn Fn(&Vec<String>) -> bool| bones.iter().filter(|i| f(&all[**i])).count() * 10 / bones.len();
+    // A running number at the end is different on every bone, the number of a joint is not.
+    let last: std::collections::HashSet<&String> = bones.iter().filter_map(|i| all[*i].last().filter(|w| number(w))).collect();
+    if count(&|w| w.len() > 1 && w.last().is_some_and(number)) >= 8 && last.len() * 10 >= bones.len() * 7 { for w in &mut all { if w.len() > 1 && w.last().is_some_and(number) { w.pop(); } } }
+    for _ in 0..3 {
+        let Some(first) = bones.iter().map(|i| all[*i].first().cloned().unwrap_or_default()).max_by_key(|f| bones.iter().filter(|i| all[**i].first() == Some(f)).count()) else { break };
+        if bones.iter().filter(|i| all[**i].first() == Some(&first)).count() * 10 < bones.len() * 6 { break; }
+        for w in &mut all { if w.len() > 1 && w[0] == first { w.remove(0); } }
+    }
+    all.iter().map(|w| w.join(" ")).collect()
+}
+
 /// The words of a bone name, whatever way they are glued together.
 pub fn words(name: &str) -> Vec<String> {
     let base = name.rsplit([':', '|']).next().unwrap_or(name);
     let mut spaced = String::new();
     let mut prev = ' ';
+    let mut ahead = base.chars().skip(1);
     for c in base.chars() {
-        if c.is_uppercase() && prev.is_lowercase() || c.is_ascii_digit() != prev.is_ascii_digit() && prev.is_alphanumeric() && c.is_alphanumeric() { spaced.push(' '); }
+        let next = ahead.next().unwrap_or(' ');
+        if c.is_uppercase() && (prev.is_lowercase() || prev.is_uppercase() && next.is_lowercase()) || c.is_ascii_digit() != prev.is_ascii_digit() && prev.is_alphanumeric() && c.is_alphanumeric() { spaced.push(' '); }
         spaced.push(if c.is_alphanumeric() { c.to_ascii_lowercase() } else { ' ' });
         prev = c;
     }
@@ -223,11 +255,11 @@ pub fn by_name(name: &str) -> Option<String> {
         "jaw" => Some("jaw".into()),
         "eye" => with("eye"),
         "shoulder" | "clavicle" | "collar" => with("clavicle"),
-        "upperarm" | "arm" => with("arm"),
-        "lowerarm" | "forearm" => with("forearm"),
+        "upperarm" | "armupper" | "arm" => with("arm"),
+        "lowerarm" | "armlower" | "forearm" => with("forearm"),
         "hand" | "wrist" => with("hand"),
-        "upperleg" | "upleg" | "thigh" => with("thigh"),
-        "lowerleg" | "leg" | "calf" | "shin" => with("shin"),
+        "upperleg" | "legupper" | "upleg" | "thigh" => with("thigh"),
+        "lowerleg" | "leglower" | "leg" | "calf" | "shin" => with("shin"),
         "foot" | "ankle" => with("foot"),
         "toes" | "toe" | "toebase" | "ball" => with("toe"),
         _ => None,
@@ -239,7 +271,7 @@ mod tests {
     use super::*;
     #[test]
     fn names_of_many_files() {
-        for (name, role) in [("mixamorig:LeftForeArm", "forearm.l"), ("J_Bip_R_UpperLeg", "thigh.r"), ("thumb_01_l", "thumb1.l"), ("Bip01 L Finger", ""), ("RightIndexProximal", "index1.r"), ("upper_arm.L", "arm.l"), ("calf_r", "shin.r"), ("LeftUpperArmTwist0", "")] {
+        for (name, role) in [("mixamorig:LeftForeArm", "forearm.l"), ("J_Bip_R_UpperLeg", "thigh.r"), ("thumb_01_l", "thumb1.l"), ("Bip01 L Finger", ""), ("RightIndexProximal", "index1.r"), ("upper_arm.L", "arm.l"), ("calf_r", "shin.r"), ("LLeg", "shin.l"), ("b_Arm_Upper_Left", ""), ("LeftUpperArmTwist0", "")] {
             assert_eq!(by_name(name).unwrap_or_default(), role, "{name}");
         }
         assert_eq!(words("BustLeft01"), ["bust", "left", "01"]);

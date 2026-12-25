@@ -29,6 +29,7 @@ mod prop;
 mod render;
 mod rhythm;
 mod rig;
+mod shape;
 mod solve;
 mod touch;
 mod whole;
