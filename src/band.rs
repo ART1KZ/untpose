@@ -1,16 +1,14 @@
 //! Solves the large but narrow system of a whole clip: every frame only knows its two neighbours on each side.
 //!
 //! Touches are decided by a hair's breadth, so another order of the same sums can end in another motion, some millimetres away.
-//! That is why the rows are worked on side by side, but every number comes about as it always did.
+//! That is why much is done side by side here, but every number comes about as it always did. Threads do not help: the pieces are
+//! so small that waking somebody takes longer.
 use rayon::prelude::*;
 
 /// Symmetric positive system of `n` frames with `b` unknowns each. Lower part only: blocks (f,f), (f+1,f), (f+2,f), one under
 /// the other, so that all of a column of frames is one tall table. Of (f,f) only what is under the diagonal is read.
 /// Whoever solves one system after another keeps it: fresh memory costs as much as the sums.
 pub struct Band { n: usize, b: usize, a: Vec<f64>, pub g: Vec<f64> }
-
-/// Tables smaller than this are not worth calling others for.
-const SMALL: usize = 24;
 
 impl Band {
     pub fn new(n: usize, b: usize) -> Band { Band { n, b, a: vec![0.0; n * 3 * b * b], g: vec![0.0; n * b] } }
@@ -31,13 +29,12 @@ impl Band {
             factor(d, b)?;
             let e = &mut e[..(n - 1 - f).min(2) * s];
             if e.is_empty() { break; }
-            if b < SMALL { under(e, d, b); } else { e.par_chunks_mut(SMALL / 2 * b).for_each(|e| under(e, d, b)); }
+            under(e, d, b);
             let (e1, e2) = e.split_at(s);
-            let (next, after) = tail.split_at_mut(3 * s);
-            let (d1, rest) = next.split_at_mut(s);
-            if e2.is_empty() { minus(d1, e1, e1, b); continue; }
-            let mut jobs = [(d1, e1, e1), (&mut rest[..s], e2, e1), (&mut after[..s], e2, e2)];
-            if b < SMALL { for (c, x, y) in &mut jobs { minus(c, x, y, b); } } else { jobs.par_iter_mut().for_each(|(c, x, y)| minus(c, x, y, b)); }
+            minus(&mut tail[..s], e1, e1, b, true);
+            if e2.is_empty() { continue; }
+            minus(&mut tail[s..2 * s], e2, e1, b, false);
+            minus(&mut tail[3 * s..4 * s], e2, e2, b, true);
         }
         let (a, x) = (&self.a, &mut self.g);
         let block = |f: usize, d: usize| &a[(f * 3 + d) * s..(f * 3 + d + 1) * s];
@@ -83,16 +80,25 @@ fn factor(a: &mut [f64], b: usize) -> Option<()> {
     Some(())
 }
 
-/// e = e L^-T, row by row.
+/// e = e L^-T, row by row. Every number of a row waits for the one before it, so some rows go together and nobody waits.
 fn under(e: &mut [f64], l: &[f64], b: usize) {
-    for row in e.chunks_exact_mut(b) { for j in 0..b { row[j] = (row[j] - dot(&row[..j], &l[j * b..j * b + j])) / l[j * b + j]; } }
+    for rows in e.chunks_mut(b * 6) { for j in 0..b {
+        let (k, d) = (&l[j * b..j * b + j], l[j * b + j]);
+        for row in rows.chunks_exact_mut(b) { let (done, rest) = row.split_at_mut(j); rest[0] = (rest[0] - dot(done, k)) / d; }
+    } }
 }
 
-/// c -= x yᵀ
-fn minus(c: &mut [f64], x: &[f64], y: &[f64], b: usize) {
-    // Safety: the slices are exactly b x b and the strides describe rows and, for y, the transpose.
+/// c -= x yᵀ. Of a block on the diagonal most of what is above it is left out: nobody reads it.
+fn minus(c: &mut [f64], x: &[f64], y: &[f64], b: usize, half: bool) {
     assert!(c.len() == b * b && x.len() == b * b && y.len() == b * b);
-    unsafe { matrixmultiply::dgemm(b, b, b, -1.0, x.as_ptr(), b as isize, 1, y.as_ptr(), 1, b as isize, 1.0, c.as_mut_ptr(), b as isize, 1); }
+    let part = if half { 24 } else { b };
+    for j in (0..b).step_by(part) {
+        let (top, wide) = (if half { j } else { 0 }, part.min(b - j));
+        let (c, x, y) = (&mut c[top * b + j..], &x[top * b..], &y[j * b..]);
+        // SAFETY: rows from `top` on and `wide` columns from `j` on lie inside the b x b tables, and the strides describe rows and,
+        // for y, the transpose.
+        unsafe { matrixmultiply::dgemm(b - top, b, wide, -1.0, x.as_ptr(), b as isize, 1, y.as_ptr(), 1, b as isize, 1.0, c.as_mut_ptr(), b as isize, 1); }
+    }
 }
 
 /// y -= E z
