@@ -103,8 +103,8 @@ fn thin_out(points: &[Vec3], cell: f32) -> Vec<Vec3> {
 
 /// Writes the body with the thing inside, everything of both files kept as it is.
 fn join(body: &Path, thing: &Path, out: &Path, w: &Wish, lies: Trs) -> Res<()> {
-    let (mut doc, mut bin) = model::gathered(body, true)?;
-    let (mut add, more) = model::gathered(thing, true)?;
+    let (mut doc, mut bin) = model::gathered(body)?;
+    let (mut add, more) = model::gathered(thing)?;
     while !bin.len().is_multiple_of(8) { bin.push(0); }
     let start = bin.len();
     bin.extend_from_slice(&more);

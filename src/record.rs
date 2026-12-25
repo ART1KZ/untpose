@@ -30,7 +30,7 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
     let path = Path::new(&w.file);
     let bvh = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bvh"));
     let wrong = |e: &dyn std::fmt::Display| format!("{}: {e}", w.file);
-    let mut m = if bvh { from_bvh(&std::fs::read_to_string(path).map_err(|e| wrong(&e))?).map_err(|e| wrong(&e))? } else { Model::load(path).map_err(|e| wrong(&e))? };
+    let mut m = if bvh { from_bvh(&String::from_utf8(crate::files::text(std::fs::read(path).map_err(|e| wrong(&e))?).map_err(|e| wrong(&e))?).map_err(|e| wrong(&e))?).map_err(|e| wrong(&e))? } else { Model::load(path).map_err(|e| wrong(&e))? };
     m.join(&crate::rig::unjoined(&m));
     let r = Rig::detect(&m).map_err(|e| wrong(&e))?;
     let c = match &w.clip {

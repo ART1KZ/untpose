@@ -17,6 +17,7 @@ mod export;
 mod face;
 mod feet;
 mod field;
+mod files;
 mod fill;
 mod fingers;
 mod gait;
@@ -41,6 +42,7 @@ mod room;
 mod shape;
 mod soft;
 mod solve;
+mod sound;
 mod style;
 mod touch;
 mod whole;
@@ -169,7 +171,6 @@ fn part(m: &model::Model, r: &rig::Rig, n: &str) -> Res<usize> {
     r.get(n).or_else(|| r.get(&role)).or_else(|| m.find(n)).ok_or_else(|| format!("no part '{n}'; this body has: {}", r.roles.keys().map(String::as_str).collect::<Vec<_>>().join(" ")).into())
 }
 
-fn read(path: &str) -> Res<Vec<u8>> { std::fs::read(path).map_err(|e| format!("{path}: {e}").into()) }
 
 fn run() -> Res<()> {
     let line: Vec<String> = std::env::args().skip(1).collect();
@@ -177,6 +178,12 @@ fn run() -> Res<()> {
     let cmd = a.cmd.name;
     let t = Instant::now();
     let file = |i: usize| a.files.get(i).map(String::as_str).unwrap_or_default();
+    // Where the answer goes is looked at before the work begins.
+    let writes = |f: &str| f.trim_start_matches('[').starts_with("out.");
+    let inputs: Vec<&Path> = a.cmd.files.iter().zip(&a.files).filter(|x| !writes(x.0)).map(|x| Path::new(x.1.as_str())).collect();
+    let kinds = |f: &str| -> &[&str] { if f.contains(".glb") { &["glb", "vrm"] } else if f.contains(".gif") { &["gif"] } else { &["jpg", "jpeg", "png"] } };
+    for (f, to) in a.cmd.files.iter().zip(&a.files).filter(|x| writes(x.0)) { files::target(Path::new(to), kinds(f), if inputs.is_empty() || cmd == "demo" { &[] } else { &inputs })?; }
+    if let Some(to) = a.maybe("show") { files::target(Path::new(to), kinds(".jpg"), &inputs)?; }
     match cmd {
         "guide" => { say!("{}", guide::GUIDE); return Ok(()); }
         "example" => { say!("{}", guide::example(file(0))?.trim_end()); return Ok(()); }
@@ -244,7 +251,7 @@ fn run() -> Res<()> {
         }
         "apply" => {
             let (mo, out) = (file(1), file(2));
-            let motion: motion::Motion = serde_json::from_slice(&read(mo)?).map_err(|e| format!("{mo}: {e}"))?;
+            let motion: motion::Motion = files::json(Path::new(mo))?;
             let name = Path::new(mo).file_stem().and_then(|s| s.to_str()).unwrap_or("motion").to_owned();
             let clip = motion::apply(&m, &r, &motion, &name)?;
             let missing: Vec<_> = motion.roles.iter().filter(|x| r.get(x).is_none()).cloned().collect();
@@ -359,7 +366,7 @@ fn run() -> Res<()> {
         }
         "face" => {
             let out = file(2);
-            let f: face::Face = serde_json::from_slice(&read(file(1))?).map_err(|e| format!("{}: {e}", file(1)))?;
+            let f: face::Face = files::json(Path::new(file(1)))?;
             let mut clip = if m.clips.is_empty() {
                 let n = memory::frames(a.num("time", 4.0), 30.0, m.nodes.len())?;
                 model::Clip::new("face", 30.0, vec![m.rest(); n])
@@ -456,7 +463,8 @@ fn run() -> Res<()> {
             let picked: Vec<&model::Pose> = c.frames.iter().step_by(step).collect();
             if picked.len() > 1800 { return Err("a film may have 1800 frames: cut it with --from and --to".into()); }
             let s = camera(c, 400, 480)?;
-            let mut enc = image::codecs::gif::GifEncoder::new_with_speed(std::fs::File::create(out)?, 20);
+            let mut film = Vec::new();
+            let mut enc = image::codecs::gif::GifEncoder::new_with_speed(&mut film, 20);
             enc.set_repeat(image::codecs::gif::Repeat::Infinite)?;
             // This format counts in hundredths of a second: frames of 30 and 40 ms take turns, so that the whole runs at its real speed.
             let tick = |i: usize| (100.0 * (i * step) as f64 / c.fps as f64).round() as u32;
@@ -470,6 +478,8 @@ fn run() -> Res<()> {
                     enc.encode_frame(image::Frame::from_parts(image::DynamicImage::ImageRgb8(img).to_rgba8(), 0, 0, delay))?;
                 }
             }
+            drop(enc);
+            files::put(Path::new(out), &film)?;
             say!("{out}: {} ms", t.elapsed().as_millis());
         }
         _ => unreachable!("every command of the table is handled"),

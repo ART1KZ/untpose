@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box<dyn std::error::Error>> {
-    let (mut doc, mut bin) = crate::model::gathered(src, false)?;
+    let (mut doc, mut bin) = crate::model::gathered(src)?;
     let written: Vec<String> = clips.iter().map(|c| format!("livebone:{}", c.name)).collect();
     drop_old(&mut doc, &mut bin, &written);
     let known = doc["nodes"].as_array().map_or(0, Vec::len);

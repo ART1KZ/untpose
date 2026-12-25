@@ -206,6 +206,9 @@ pub fn sheet(shots: &[Canvas], cols: usize) -> Canvas {
     Canvas { w: w * cols, h: h * rows, rgb }
 }
 
-pub fn save(c: &Canvas, path: &std::path::Path) -> Result<(), image::ImageError> {
-    image::save_buffer(path, &c.rgb, c.w as u32, c.h as u32, image::ColorType::Rgb8)
+pub fn save(c: &Canvas, path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    let png = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    image::write_buffer_with_format(&mut out, &c.rgb, c.w as u32, c.h as u32, image::ColorType::Rgb8, if png { image::ImageFormat::Png } else { image::ImageFormat::Jpeg })?;
+    crate::files::put(path, &out.into_inner())
 }

@@ -102,7 +102,9 @@ fn looks(json: &serde_json::Value, pieces: &[(usize, usize)], count: &[usize]) -
 /// The JSON of a file and its buffers, whether they sit inside the GLB or beside it.
 pub fn open(path: &Path) -> Res<(serde_json::Value, Vec<Vec<u8>>)> {
     let raw = std::fs::read(path)?;
-    let (json, inner) = if raw.starts_with(b"glTF") {
+    let glb = raw.starts_with(b"glTF");
+    let raw = if glb { raw } else { crate::files::text(raw)? };
+    let (json, inner) = if glb {
         let g = gltf::binary::Glb::from_slice(&raw)?;
         (serde_json::from_slice::<serde_json::Value>(&g.json)?, g.bin.map(|b| b.into_owned()))
     } else { (serde_json::from_slice(&raw).map_err(|_| "this is neither GLB nor glTF")?, None) };
@@ -118,11 +120,12 @@ pub fn open(path: &Path) -> Res<(serde_json::Value, Vec<Vec<u8>>)> {
             Some(u) => fetch(path, u)?,
         });
     }
+    crate::sound::check(&json, &buffers)?;
     Ok((json, buffers))
 }
 
-/// The JSON of a file and all its data in one piece, wherever it was before. `pictures` brings those beside the file inside too.
-pub fn gathered(path: &Path, pictures: bool) -> Res<(serde_json::Value, Vec<u8>)> {
+/// The JSON of a file and all its data in one piece, wherever it was before. Pictures beside the file come inside too.
+pub fn gathered(path: &Path) -> Res<(serde_json::Value, Vec<u8>)> {
     use serde_json::json;
     let (mut doc, parts) = open(path)?;
     let mut bin: Vec<u8> = Vec::new();
@@ -133,20 +136,18 @@ pub fn gathered(path: &Path, pictures: bool) -> Res<(serde_json::Value, Vec<u8>)
         v["byteOffset"] = json!(v["byteOffset"].as_u64().unwrap_or(0) as usize + start.get(k).copied().unwrap_or(0));
         v["buffer"] = json!(0);
     }
-    if pictures {
-        let mut fresh = Vec::new();
-        let first = doc["bufferViews"].as_array().map_or(0, Vec::len);
-        for i in doc["images"].as_array_mut().into_iter().flatten() {
-            let Some(u) = i["uri"].as_str().map(str::to_owned) else { continue };
-            let data = fetch(path, &u)?;
-            while !bin.len().is_multiple_of(8) { bin.push(0); }
-            fresh.push(json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": data.len()}));
-            let kind = if data.starts_with(b"\x89PNG") { "image/png" } else if data.starts_with(b"RIFF") { "image/webp" } else { "image/jpeg" };
-            bin.extend_from_slice(&data);
-            if let Some(o) = i.as_object_mut() { o.remove("uri"); o.insert("bufferView".into(), json!(first + fresh.len() - 1)); o.insert("mimeType".into(), json!(kind)); }
-        }
-        if !fresh.is_empty() { if !doc["bufferViews"].is_array() { doc["bufferViews"] = json!([]); } doc["bufferViews"].as_array_mut().expect("array").append(&mut fresh); }
+    let mut fresh = Vec::new();
+    let first = doc["bufferViews"].as_array().map_or(0, Vec::len);
+    for i in doc["images"].as_array_mut().into_iter().flatten() {
+        let Some(u) = i["uri"].as_str().map(str::to_owned) else { continue };
+        let data = fetch(path, &u)?;
+        while !bin.len().is_multiple_of(8) { bin.push(0); }
+        fresh.push(json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": data.len()}));
+        let kind = if data.starts_with(b"\x89PNG") { "image/png" } else if data.starts_with(b"RIFF") { "image/webp" } else { "image/jpeg" };
+        bin.extend_from_slice(&data);
+        if let Some(o) = i.as_object_mut() { o.remove("uri"); o.insert("bufferView".into(), json!(first + fresh.len() - 1)); o.insert("mimeType".into(), json!(kind)); }
     }
+    if !fresh.is_empty() { if !doc["bufferViews"].is_array() { doc["bufferViews"] = json!([]); } doc["bufferViews"].as_array_mut().expect("array").append(&mut fresh); }
     doc["buffers"] = json!([{"byteLength": bin.len()}]);
     Ok((doc, bin))
 }
@@ -165,16 +166,15 @@ pub fn write(dst: &Path, mut doc: serde_json::Value, bin: Vec<u8>) -> Res<()> {
     doc["buffers"][0]["byteLength"] = serde_json::json!(bin.len());
     let text = serde_json::to_vec(&doc)?;
     let out = gltf::binary::Glb { header: gltf::binary::Header { magic: *b"glTF", version: 2, length: 0 }, json: text.into(), bin: Some(bin.into()) };
-    std::fs::write(dst, out.to_vec()?)?;
-    Ok(())
+    crate::files::put(dst, &out.to_vec()?)
 }
 
 /// Data beside the file or written into it. Nothing outside the folder of the file is ever read.
 fn fetch(path: &Path, uri: &str) -> Res<Vec<u8>> {
     if let Some(d) = uri.strip_prefix("data:") { return unbase64(d.split_once("base64,").ok_or("unknown data address")?.1); }
-    let u = uri.replace("%20", " ");
+    let u = crate::files::address(uri)?;
     let p = Path::new(&u);
-    if u.contains(':') || u.contains('%') || p.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) { return Err(format!("'{uri}' points outside the folder of the file").into()); }
+    if u.contains(':') || p.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) { return Err(format!("'{uri}' points outside the folder of the file").into()); }
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let full = dir.join(p).canonicalize().map_err(|_| format!("'{uri}' is missing"))?;
     if !full.starts_with(dir.canonicalize()?) { return Err(format!("'{uri}' points outside the folder of the file").into()); }
