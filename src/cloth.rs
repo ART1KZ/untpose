@@ -207,7 +207,9 @@ fn bent(drawn: Vec3, way: Vec3, most: f32) -> Vec3 {
 }
 
 /// Strands that hang freely, and how the simulation turned their bones in every frame.
-struct Strands<'a> { g: &'a [usize], ch: &'a [Chain], probes: &'a [Vec<Vec<Probe>>], local: &'a [(Vec3, Quat)], tip: &'a (dyn Fn(&Chain, usize) -> Vec3 + Sync), shells: u128, unit: f32, least: f32 }
+struct Strands<'a> { g: &'a [usize], ch: &'a [Chain], probes: &'a [Vec<Vec<Probe>>], local: &'a [(Vec3, Quat)], tip: &'a (dyn Fn(&Chain, usize) -> Vec3 + Sync), shells: u128, unit: f32, least: f32,
+    /// How firm each strand is: 1 for a short cut that keeps its shape, near 0 for long hair that only hangs.
+    firm: &'a [f32] }
 
 impl Strands<'_> {
     /// Lays the strands on the body. Going out of it and staying smooth in time are asked for in turns until both hold: whatever
@@ -237,7 +239,7 @@ impl Strands<'_> {
                         // However the bone turns, its spots stay this close to where it begins.
                         let far = still.iter().zip(&self.probes[*i][k]).map(|(s, x)| (*s + p * x.w - p).length() + x.at.length() * x.w).fold(0.0, f32::max);
                         let near = mo.placed.near(p, far, self.shells);
-                        let bone = Bone { most: if k == 0 { ROOT } else { FOLD }, probes: &self.probes[*i][k], still, base: face[a][k], p, aim: face[a][k] * tip, drawn: q * tip, near, unit: self.unit };
+                        let bone = Bone { most: if k == 0 { ROOT } else { FOLD } * (1.0 - FIRM * self.firm[*i]), probes: &self.probes[*i][k], still, base: face[a][k], p, aim: face[a][k] * tip, drawn: q * tip, near, unit: self.unit };
                         let y = bone.clear(p + bone.aim);
                         let by = turn(bone.aim, y - p, self.least);
                         face[a][k] = (by * face[a][k]).normalize();
@@ -566,6 +568,8 @@ const SINK: f32 = 0.05;
 /// does not know where to go.
 const HAIR_KEEP: f32 = 0.92;
 const HAIR_PULL: f32 = 0.19;
+/// A short cut is springy: it spreads on a shoulder and sinks into it a little, but does not break in the middle.
+const FIRM: f32 = 0.7;
 
 /// How far cloth around the legs stays off the skin: between two of its spots it is flat, and skin is not.
 const AIR: f32 = 0.007;
@@ -768,7 +772,7 @@ fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &Fie
                             if open <= least + 1e-4 { let into = (y - old[a][k]).dot(way).min(0.0); old[a][k] += way * into; }
                         } else {
                             // Here it only swings and hangs; `drape` lays it on the body afterwards, for the whole clip at once.
-                            y = p + (bent(aim, y - p, if k == 0 { ROOT } else { FOLD })).normalize_or(aim / l) * l;
+                            y = p + (bent(aim, y - p, if k == 0 { ROOT } else { FOLD } * (1.0 - FIRM * hold[*i]))).normalize_or(aim / l) * l;
                             old[a][k] = x + (y - free) * 0.95;
                             // A bone that is dragged along pulls back at the one that drags it (Müller, Kim and Chentanez 2012);
                             // without that the tip of a strand cracks like a whip.
@@ -785,7 +789,7 @@ fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &Fie
             if ring.is_some() { gone.push(away.clone()); }
         }
         let ends: Vec<&Moment> = (warm..seq.len()).map(|n| &moments[n * SUB + SUB - 1]).collect();
-        if ring.is_none() { Strands { g, ch: &ch, probes: &probes, local: &local, tip: &tip, shells: fields.shells, unit, least }.drape(&ends, &mut swung, looped); }
+        if ring.is_none() { Strands { g, ch: &ch, probes: &probes, local: &local, tip: &tip, shells: fields.shells, unit, least, firm: &hold }.drape(&ends, &mut swung, looped); }
         let gone = &gone;
         let frames = ends.iter().zip(&swung).enumerate().map(|(f, (mo, face))| g.iter().enumerate().flat_map(|(a, i)| ch[*i].bones.iter().enumerate().map(move |(k, b)| {
             let up = if k == 0 { mo.real[*i] } else { face[a][k - 1] };
