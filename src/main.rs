@@ -5,6 +5,7 @@ mod air;
 mod arms;
 mod balance;
 mod band;
+mod brain;
 mod check;
 mod cloth;
 mod demo;
@@ -204,8 +205,11 @@ fn run() -> Res<()> {
             let [keys, out, ..] = rest else { return Err("move needs <keys.json> <out.glb>".into()) };
             let mut script = make::Script::read(keys)?;
             let held = match &script.thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
-            let wish = make::Wish { snap: num("--snap", 0.0), fill: fill::Options { seed: num("--seed", 1.0) as u64, takes: (num("--takes", 3.0) as usize).clamp(1, 12), steps: num("--steps", 12.0) as u32, follow: num("--follow", 1.0), brain: opt("--brain").cloned().or_else(fill::nearby) } };
-            if wish.fill.brain.is_none() { say!("  nobody answers at {}: the time between keys is filled with plain curves; start brain/server.py for living motion", fill::HOME); }
+            let home = match opt("--brain").map(String::as_str) { Some("none") => None, Some(b) => Some(b.to_owned()), None => match brain::find() {
+                Ok(b) => Some(b),
+                Err(why) => { say!("  no motion brain ({why}): the time between keys is filled with plain curves, which look like a puppet"); None }
+            } };
+            let wish = make::Wish { snap: num("--snap", 0.0), fill: fill::Options { seed: num("--seed", 1.0) as u64, takes: (num("--takes", 3.0) as usize).clamp(1, 12), steps: num("--steps", 12.0) as u32, follow: num("--follow", 1.0), brain: home } };
             trace.step("load", &m, &r, None);
             let body = touch::Body::of(&m, &r);
             let fields = field::Fields::of(&m, &r, &body);

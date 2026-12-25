@@ -6,15 +6,6 @@ use std::{io::{Read, Write}, net::TcpStream, time::Duration};
 
 pub const FPS: f32 = 30.0;
 
-/// Where the motion brain listens when nothing else is said.
-pub const HOME: &str = "127.0.0.1:8791";
-
-/// The brain of this computer, if somebody is at home. `LIVEBONE_BRAIN` names another place.
-pub fn nearby() -> Option<String> {
-    if let Ok(b) = std::env::var("LIVEBONE_BRAIN") { return Some(b); }
-    TcpStream::connect_timeout(&HOME.parse().ok()?, Duration::from_millis(300)).ok().map(|_| HOME.to_owned())
-}
-
 pub struct Options { pub seed: u64, pub takes: usize, pub steps: u32, pub follow: f32, pub brain: Option<String> }
 
 /// Feet that were not mentioned stand under the body, unless the body is in the air.
@@ -32,8 +23,19 @@ pub fn ground(k: &mut Key) {
     }
 }
 
+/// Feet put under the body by `ground` only help to draw the pose; nobody asked for them, so the brain does not hear of them.
 pub fn solve_keys(keys: &[Key]) -> Vec<Solved> {
-    keys.iter().map(|k| { let mut k = k.clone(); ground(&mut k); solve::solve(&k, None) }).collect()
+    keys.iter().enumerate().map(|(i, k)| {
+        let mut full = k.clone();
+        ground(&mut full);
+        let mut s = solve::solve(&full, None);
+        (s.points, s.turns) = solve::asked(k);
+        // A motion begins and ends in a plain upright stance, unless the key wants something else of the body.
+        let edge = i == 0 || i + 1 == keys.len();
+        let stands = k.hips.is_some_and(|h| (0.88..1.03).contains(&h[1]));
+        if edge && stands && k.chest_yaw.is_none() && k.chest_lean.is_none() && k.chest_side.is_none() && k.head.is_none() { s.points.extend(["chest", "neck", "arm.l", "arm.r"]); }
+        s
+    }).collect()
 }
 
 /// Several takes of the same idea. They pass near the keys, not through them: `whole` finishes that on the real body.
@@ -76,10 +78,9 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>,
 pub fn told(keys: &[Key], frames: usize) -> Vec<[bool; 2]> {
     let mut out = vec![[false; 2]; frames];
     let at = |k: &Key| ((k.t - keys[0].t) * FPS).round() as usize;
-    let keys: Vec<Key> = keys.iter().map(|k| { let mut k = k.clone(); ground(&mut k); k }).collect();
     for s in 0..2 {
         let foot = |k: &Key| if s == 0 { k.foot_l } else { k.foot_r };
-        for k in &keys { if foot(k).is_some_and(|f| f.up < 0.02) { out[at(k).min(frames - 1)][s] = true; } }
+        for k in keys { if foot(k).is_some_and(|f| f.up < 0.02) { out[at(k).min(frames - 1)][s] = true; } }
         for w in keys.windows(2) {
             let (Some(a), Some(b)) = (foot(&w[0]), foot(&w[1])) else { continue };
             if a.up < 0.02 && b.up < 0.02 && (a.at[0] - b.at[0]).hypot(a.at[1] - b.at[1]) < 0.06 { for f in out.iter_mut().take(at(&w[1]) + 1).skip(at(&w[0])) { f[s] = true; } }

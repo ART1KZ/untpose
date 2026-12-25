@@ -42,10 +42,11 @@ A two-second motion takes about ten seconds the first time and about four when t
 `move` works without it, but then the time between keys is filled with plain curves. The living part comes from [Kimodo](https://github.com/nv-tlabs/kimodo) by NVIDIA. It runs on the processor and needs neither a graphics card nor its text encoder.
 
 ```
-python brain/server.py --kimodo <clone of kimodo> --weights <folder with Kimodo-SOMA-RP-v1.2>
+python brain/setup.py                      # names the two licenses and stops
+python brain/setup.py --accept-license     # downloads about 1.3 GB into ~/.livebone
 ```
 
-livebone finds it at `127.0.0.1:8791` by itself; `LIVEBONE_BRAIN` or `--brain` name another place. The code of Kimodo is Apache-2.0 and its weights have the NVIDIA Open Model License. Neither is part of this repository: read the terms before you use them.
+After that `move` wakes it by itself and it goes to sleep after half an hour without work. `LIVEBONE_BRAIN` or `--brain host:port` name another computer, `--brain none` does without. The code of Kimodo is Apache-2.0 and its weights have the NVIDIA Open Model License. Neither is part of this repository: read the terms before you use them.
 
 ## Build
 

@@ -22,6 +22,17 @@ fn rad() -> f32 { 1.6 }
 fn grip() -> f32 { 26.0 }
 fn right() -> char { 'r' }
 
+const SECOND: &str = "livebone-second.";
+
+/// How far the other hand is from the place it holds in every moment, if the thing is held with both.
+pub fn loose_hand(m: &Model, r: &Rig, w: &[World]) -> Option<(usize, Vec<f32>)> {
+    let at = m.nodes.iter().position(|n| n.name.starts_with(SECOND))?;
+    let h = Hand::of(m, r, m.nodes[at].name.chars().last()?)?;
+    let rest = World::of(m, &m.rest());
+    let knuckle = rest.m[h.bone].inverse().transform_point3(h.knuckle);
+    Some((h.bone, w.iter().map(|w| w.m[h.bone].transform_point3(knuckle).distance(w.at(at)) - h.size * 0.6).collect()))
+}
+
 /// Adds the thing to the model as a child of the hand. +Y runs along the blade, the origin is in the main grip.
 pub fn attach(m: &mut Model, r: &Rig, p: &Prop) -> Result<usize, String> {
     if let Some(old) = m.find("livebone-prop") { return Ok(old); }
@@ -50,6 +61,13 @@ pub fn attach(m: &mut Model, r: &Rig, p: &Prop) -> Result<usize, String> {
     m.order.push(node);
     m.is_bone.push(false);
     m.meshes.extend(parts);
+    if let Some(down) = p.second {
+        // The place of the other hand is a node of its own: the check looks at it, and a game can aim an arm there.
+        let other = if p.hand == 'r' { 'l' } else { 'r' };
+        m.nodes.push(Node { name: format!("{SECOND}{other}"), parent: Some(node), rest: Trs { t: Vec3::NEG_Y * down / 100.0, r: Quat::IDENTITY, s: Vec3::ONE } });
+        m.order.push(node + 1);
+        m.is_bone.push(false);
+    }
     Ok(node)
 }
 

@@ -58,6 +58,11 @@ def quaternions(m):
     return Rotation.from_matrix(m.reshape(-1, 3, 3)).as_quat().reshape(*m.shape[:-2], 4)
 
 
+try:
+    HALF = bool(torch.cpu._is_avx512_bf16_supported())
+except AttributeError:
+    HALF = False
+
 # The joint that shows where the end of a chain points.
 ENDS = {"hand.l": "LeftHandMiddleEnd", "hand.r": "RightHandMiddleEnd", "foot.l": "LeftToeBase", "foot.r": "RightToeBase"}
 
@@ -127,7 +132,8 @@ def fill(model, job):
     takes, follow = int(job.get("takes", 1)), float(job.get("follow", 1.0))
     # Plain sampling follows the keys softly and stays human; guidance above 1 costs three times as much and starts to snap.
     guide = {"cfg_type": "nocfg"} if follow <= 1.0 else {"cfg_weight": [1.0, follow]}
-    with torch.inference_mode():
+    # Half precision is only used where the processor has instructions for it, elsewhere it would be slower.
+    with torch.inference_mode(), torch.autocast("cpu", dtype=torch.bfloat16, enabled=HALF):
         out = model([""] * takes, [int(job["frames"])] * takes, int(job.get("steps", 12)), constraint_lst=[[lock]] * takes, return_numpy=True,
                     progress_bar=lambda x: x, first_heading_angle=torch.tensor([float(np.arctan2(face[0], face[2]))] * takes), **guide)
     part = sk.get_skel_slice(sk.somaskel77) if hasattr(sk, "somaskel77") else slice(None)
@@ -151,12 +157,14 @@ def main():
     a.add_argument("--weights", required=True)
     a.add_argument("--port", type=int, default=8791)
     a.add_argument("--threads", type=int, default=8)
+    a.add_argument("--idle", type=float, default=0, help="stop after this many seconds without work, 0 never")
     a = a.parse_args()
     torch.set_num_threads(a.threads)
     model = load(a.kimodo, a.weights)
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 10  # A client that stops talking must not block the others.
+        last = time.time()
 
         def do_POST(self):
             t = time.time()
@@ -173,6 +181,7 @@ def main():
                 return
             except Exception as e:  # the caller gets the reason instead of a dropped connection
                 body, code = {"error": f"{type(e).__name__}: {e}"}, 500
+            Handler.last = time.time()
             data = json.dumps(body).encode()
             self.send_response(code)
             self.send_header("Content-Length", str(len(data)))
@@ -182,8 +191,12 @@ def main():
         def log_message(self, *args):
             pass
 
+    server = HTTPServer(("127.0.0.1", a.port), Handler)
     print("ready", flush=True)
-    HTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
+    # One request at a time; between them it only waits, and with --idle not forever.
+    server.timeout = 5
+    while not a.idle or time.time() - Handler.last < a.idle:
+        server.handle_request()
 
 
 if __name__ == "__main__":

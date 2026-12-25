@@ -38,7 +38,7 @@ WHAT MAKES IT GOOD
 OPTIONS OF move
   --show out.jpg  frames and the worst places     --takes 3   variants to choose from      --seed 2   other variants
   --natural       time for the weight             --snap 0.5  anime rhythm: fast parts faster, poses longer
-  --brain host:port   the motion brain; without it 127.0.0.1:8791 is tried, and plain curves are used if nobody answers
+  --brain none|host:port   plain curves, or a motion brain on another computer; by default the one of this computer is woken by itself
 
 LOOK CLOSER
   livebone check out.glb --show bad.png                 every flaw a viewer would see, close up from two sides

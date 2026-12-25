@@ -136,12 +136,15 @@ fn add_node(doc: &mut Value, bin: &mut Vec<u8>, m: &Model, i: usize) {
         mats.push(json!({"name": mesh.name, "pbrMetallicRoughness": {"baseColorFactor": [r, g, b, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.6}}));
         prims.push(json!({"attributes": {"POSITION": p}, "indices": idx, "material": mats.len() - 1}));
     }
-    let meshes = doc["meshes"].as_array_mut().expect("array");
-    meshes.push(json!({"name": m.nodes[i].name, "primitives": prims}));
-    let mesh = meshes.len() - 1;
     let r = m.nodes[i].rest;
+    let mut node = json!({"name": m.nodes[i].name, "translation": r.t.to_array(), "rotation": r.r.to_array(), "scale": r.s.to_array()});
+    if !prims.is_empty() {
+        let meshes = doc["meshes"].as_array_mut().expect("array");
+        meshes.push(json!({"name": m.nodes[i].name, "primitives": prims}));
+        node["mesh"] = json!(meshes.len() - 1);
+    }
     let nodes = doc["nodes"].as_array_mut().expect("array");
-    nodes.push(json!({"name": m.nodes[i].name, "mesh": mesh, "translation": r.t.to_array(), "rotation": r.r.to_array(), "scale": r.s.to_array()}));
+    nodes.push(node);
     let me = nodes.len() - 1;
     if let Some(p) = m.nodes[i].parent {
         if !nodes[p]["children"].is_array() { nodes[p]["children"] = json!([]); }

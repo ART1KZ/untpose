@@ -217,7 +217,7 @@ pub fn solve(k: &Key, start: Option<&Solved>) -> Solved {
 }
 
 /// What a key says, and nothing that was only filled in around it.
-fn asked(k: &Key) -> (Vec<&'static str>, Vec<&'static str>) {
+pub fn asked(k: &Key) -> (Vec<&'static str>, Vec<&'static str>) {
     let (mut points, mut turns) = (Vec::new(), Vec::new());
     let mut say = |on: bool, r: &'static str| if on { points.push(r) };
     say(k.hips.is_some(), "hips");

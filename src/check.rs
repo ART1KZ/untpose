@@ -60,6 +60,11 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body, fixed: bool) -> Vec<Proble
         if d > 12.0 { add(&mut out, "bends too far", x.name.clone(), f, d, "deg past what a human joint does", "run fix, or give this hand or head another direction in the nearest key", w[f].at(x.bone)); if let Some(p) = out.last_mut() { p.frames = over.iter().filter(|o| **o > 6.0).count(); } }
     }
 
+    if let Some((hand, far)) = crate::prop::loose_hand(m, r, &w) {
+        let (f, d) = far.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
+        if d > r.height * 0.02 { add(&mut out, "lets go of the held thing", "the second hand".into(), f, d * 100.0, "cm away", "run move again, or bring the hands closer in the nearest key", w[f].at(hand)); if let Some(p) = out.last_mut() { p.frames = far.iter().filter(|x| **x > r.height * 0.015).count(); } }
+    }
+
     // Standing still in the air is no jump: in a jump the body falls.
     if let Some((f, up, long)) = balance::floating(m, r, c) { add(&mut out, "floats", "the body".into(), f, up * 100.0, "cm over the ground", "run fix, or lower the hips", r.get("hips").map_or(Vec3::ZERO, |h| w[f].at(h))); if let Some(p) = out.last_mut() { p.frames = long; } }
 
