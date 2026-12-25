@@ -355,7 +355,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let parent = |w: &World, i: usize| m.nodes[i].parent.map_or(glam::Mat4::IDENTITY, |p| w.m[p]);
     let start: Vec<Vec3> = source.iter().map(|p| World::of(m, p).at(b.hips)).collect();
     // Unless the source flies, something of it is always on the ground.
-    let flies: Vec<bool> = source.iter().map(|p| { let w = World::of(m, p); b.soles.iter().all(|s| s.lowest(&w) > r.hip_height * 0.05) }).collect();
+    let flies = if plan.apart { source.iter().map(|p| { let w = World::of(m, p); b.soles.iter().all(|s| s.lowest(&w) > r.hip_height * 0.05) }).collect() } else { balance::flies(m, r, c) };
     let rest = World::of(m, &m.rest());
     let height: Vec<(f32, f32)> = b.soles.iter().map(|s| (s.ball_at(&rest).y, s.heel_at(&rest).y)).collect();
     // A correction spreads over about a third of a second.
@@ -385,12 +385,16 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
             eprintln!("round {round:>2}  miss mean {:.1} max {:.1} cm   deepest {:.1} cm   step {last_step:.2} {}", miss.iter().sum::<f32>() / miss.len().max(1) as f32 * 100.0, miss.iter().copied().fold(0.0, f32::max) * 100.0, deep * 100.0, String::new());
         }
         // A foot on its way somewhere else is carried, not dragged, as long as something else stands or the body flies.
-        let carry: Vec<Vec<f32>> = b.soles.iter().enumerate().map(|(k, s)| (0..n).map(|f| {
-            if plan.apart || plan.stands.iter().any(|x| x.foot == k && f + 1 >= x.from && f <= x.to + 1) { return 0.0; }
+        let speed: Vec<Vec<f32>> = b.soles.iter().map(|s| (0..n).map(|f| {
             let (p, q) = (s.ball_at(&worlds[f.saturating_sub(1) * FINE]), s.ball_at(&worlds[(f + 1).min(n - 1) * FINE]));
-            if !flies[f] && !plan.stands.iter().any(|x| x.foot != k && f >= x.from && f <= x.to) { return 0.0; }
-            let speed = Vec3::new(q.x - p.x, 0.0, q.z - p.z).length() * c.fps * 0.5 / r.hip_height;
-            r.hip_height * 0.05 * ((speed - 0.1) / 0.5).clamp(0.0, 1.0)
+            Vec3::new(q.x - p.x, 0.0, q.z - p.z).length() * c.fps * 0.5 / r.hip_height
+        }).collect()).collect();
+        let carry: Vec<Vec<f32>> = (0..b.soles.len()).map(|k| (0..n).map(|f| {
+            if plan.apart || plan.stands.iter().any(|x| x.foot == k && f + 1 >= x.from && f <= x.to + 1) { return 0.0; }
+            let other = plan.stands.iter().any(|x| x.foot != k && f >= x.from && f <= x.to);
+            // With nothing standing the slower foot stays down.
+            if !flies[f] && !other && speed.iter().enumerate().any(|(j, s)| j != k && s[f] * 1.3 > speed[k][f]) { return 0.0; }
+            r.hip_height * 0.05 * ((speed[k][f] - 0.06) / 0.22).clamp(0.0, 1.0)
         }).collect()).collect();
         let sums: Vec<Sum> = (0..n).into_par_iter().map(|f| {
             let mut sum = Sum::new(size);
@@ -438,7 +442,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     for (y, bone, x) in low.into_iter().take(4) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, ground - y, 25.0 / unit, 0.0); }
                 }
                 if !flies[f] && !plan.stands.iter().any(|x| f >= x.from && f <= x.to) {
-                    if let Some((y, bone, x)) = b.soles.iter().flat_map(|s| s.points()).map(|(bone, p)| { let x = w.m[bone].transform_point3(p); (x.y, bone, x) }).min_by(|a, b| a.0.total_cmp(&b.0)) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, b.floor - y, 12.0 / unit, 0.0); }
+                    if let Some((y, bone, x)) = b.soles.iter().enumerate().filter(|(k, _)| carry[*k][f] <= 0.0).flat_map(|(_, s)| s.points()).map(|(bone, p)| { let x = w.m[bone].transform_point3(p); (x.y, bone, x) }).min_by(|a, b| a.0.total_cmp(&b.0)) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, b.floor - y, 12.0 / unit, 0.0); }
                 }
                 for l in &b.limbs {
                     if let Some((x, bone)) = l.skin.iter().map(|s| (w.m[s.bone].transform_point3(s.at), s.bone)).min_by(|a, b| a.0.y.total_cmp(&b.0.y)).filter(|x| x.0.y < b.floor) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, b.floor - x.y, 15.0 / unit, 0.0); }

@@ -14,6 +14,7 @@ mod feet;
 mod field;
 mod fill;
 mod gait;
+mod guide;
 mod hand;
 mod joint;
 mod limb;
@@ -34,10 +35,12 @@ use rayon::prelude::*;
 use std::{path::Path, time::Instant};
 
 const HELP: &str = "livebone <command>
+  guide                                             how to write a motion: read this first
+  example <punch|cut|jump|laugh>                    keys of a motion that works, to start from
   look  <model.glb> [out.png]                       four views of the rest pose
   rig   <model.glb>                                 what every bone is for
   pose  <model.glb> <keys.json> <out.glb>           whole poses from a few hints, one frame per key
-  move  <model.glb> <keys.json> <out.glb> [--brain 127.0.0.1:8791] [--seed 1] [--takes 3] [--steps 12] [--follow 1] [--snap 0..1]
+  move  <model.glb> <keys.json> <out.glb> [--show out.jpg] [--seed 1] [--takes 3] [--natural] [--snap 0..1] [--brain 127.0.0.1:8791]
                                                     a full motion through the keys
   face  <model.glb> <face.json> <out.glb> [--time 4] moods, gaze, blinking and lips, over a clip or over the rest pose
   walk  <model.glb> <out.glb> [--gait walk|trot|gallop] [--speed 1] [--time 3] [--seed 1]   any number of legs
@@ -70,7 +73,33 @@ fn view(m: &model::Model, r: &rig::Rig, p: &model::Pose, s: Shot) -> render::Can
     let w = m.world(p);
     let c = w[r.roles["hips"]].w_axis;
     let center = match s.at { Some(b) => w[b].w_axis.truncate(), None => { let rest = m.world(&m.rest())[r.roles["hips"]].w_axis; Vec3::new(c.x, rest.y, c.z) + r.center } };
-    render::draw(m, p, render::Camera { yaw: front + s.yaw, pitch: s.pitch, center, height: r.size * s.span, floor: r.floor }, s.w, s.h)
+    render::draw(m, p, render::Camera { yaw: front + s.yaw, pitch: s.pitch, center, height: r.size * s.span, floor: r.floor, tile: r.size * 0.15 }, s.w, s.h)
+}
+
+/// The worst places close up, each from two sides, with a ring around the spot.
+fn worst(m: &model::Model, r: &rig::Rig, c: &model::Clip, found: &[check::Problem], count: usize, span: f32, size: usize) -> Vec<render::Canvas> {
+    let front = r.forward.x.atan2(r.forward.z).to_degrees();
+    found.iter().take(count).flat_map(|x| {
+        let p = &c.frames[x.frame.min(c.frames.len() - 1)];
+        let hip = m.world(p)[r.roles["hips"]].w_axis.truncate();
+        let d = x.at - hip;
+        let yaw = if Vec3::new(d.x, 0.0, d.z).length() < 0.04 * r.height { front } else { d.x.atan2(d.z).to_degrees() };
+        [-35.0f32, 35.0].map(|a| {
+            let mut s = render::draw(m, p, render::Camera { yaw: yaw + a, pitch: 8.0, center: x.at, height: r.height * span, floor: r.floor, tile: r.size * 0.15 }, size, size);
+            render::ring(&mut s, size as i32 / 2, size as i32 / 2, size as i32 / 12);
+            s
+        })
+    }).collect()
+}
+
+/// One picture that tells whether a motion is good: its frames, then the worst places.
+fn overview(m: &model::Model, r: &rig::Rig, found: &[check::Problem], out: &Path) -> Res<()> {
+    let c = m.clips.last().ok_or("nothing to show")?;
+    let n = c.frames.len().min(24);
+    let mut shots: Vec<_> = (0..n).into_par_iter().map(|i| view(m, r, &c.frames[i * (c.frames.len() - 1) / (n - 1).max(1)], Shot { yaw: 50.0, pitch: 5.0, at: None, span: 1.2, w: 250, h: 300 })).collect();
+    // Close-ups are as wide as the frames above them.
+    shots.extend(worst(m, r, c, found, 4, 0.24, 250).into_iter().map(|s| render::pad(s, 300)));
+    Ok(render::save(&render::sheet(&shots, 8), out)?)
 }
 
 fn pick<'a>(m: &'a model::Model, name: Option<&String>) -> Res<&'a model::Clip> {
@@ -101,7 +130,9 @@ fn report(p: &[check::Problem], fps: f32) {
 
 fn run() -> Res<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    if a.first().is_some_and(|x| x == "guide") { say!("{}", guide::GUIDE); return Ok(()); }
     let [cmd, file, rest @ ..] = a.as_slice() else { say!("{HELP}"); return Ok(()) };
+    if cmd == "example" { say!("{}", guide::example(file)?.trim_end()); return Ok(()); }
     if cmd == "mcp" { return mcp::serve(file); }
     if cmd == "demo" { demo::write(file, Path::new(rest.first().ok_or("demo needs <out.glb>")?))?; return Ok(()); }
     let t = Instant::now();
@@ -173,7 +204,8 @@ fn run() -> Res<()> {
             let [keys, out, ..] = rest else { return Err("move needs <keys.json> <out.glb>".into()) };
             let mut script = make::Script::read(keys)?;
             let held = match &script.thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
-            let wish = make::Wish { snap: num("--snap", 0.0), fill: fill::Options { seed: num("--seed", 1.0) as u64, takes: (num("--takes", 3.0) as usize).clamp(1, 12), steps: num("--steps", 12.0) as u32, follow: num("--follow", 1.0), brain: opt("--brain").cloned() } };
+            let wish = make::Wish { snap: num("--snap", 0.0), fill: fill::Options { seed: num("--seed", 1.0) as u64, takes: (num("--takes", 3.0) as usize).clamp(1, 12), steps: num("--steps", 12.0) as u32, follow: num("--follow", 1.0), brain: opt("--brain").cloned().or_else(fill::nearby) } };
+            if wish.fill.brain.is_none() { say!("  nobody answers at {}: the time between keys is filled with plain curves; start brain/server.py for living motion", fill::HOME); }
             trace.step("load", &m, &r, None);
             let body = touch::Body::of(&m, &r);
             let fields = field::Fields::of(&m, &r, &body);
@@ -193,6 +225,11 @@ fn run() -> Res<()> {
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&made.clip))?;
             say!("{out}: {:.2} s, {} frames; {}; {} chains of hair and cloth; {} ms in all", made.clip.frames.len() as f32 / made.clip.fps, made.clip.frames.len(), made.source, made.chains, t.elapsed().as_millis());
             report(&made.found, made.clip.fps);
+            if let Some(p) = opt("--show") {
+                m.clips.push(made.clip);
+                overview(&m, &r, &made.found, Path::new(p))?;
+                say!("{p}: frames of the motion, and below the worst places from two sides");
+            }
         }
         "walk" => {
             let out = rest.first().ok_or("walk needs <out.glb>")?;
@@ -263,20 +300,7 @@ fn run() -> Res<()> {
                 if rest.iter().any(|x| x == "--json") { say!("{}", serde_json::json!({"clip": c.name, "problems": h})); }
                 else { say!("{} ({} frames): {} problems", c.name, c.frames.len(), h.len()); report(&h, c.fps); }
                 if let Some(out) = opt("--show") {
-                    // The worst places close up, each from two sides, with a mark on the spot.
-                    let front = r.forward.x.atan2(r.forward.z).to_degrees();
-                    let shots: Vec<_> = h.iter().take(num("--count", 8.0) as usize).flat_map(|x| {
-                        let p = &c.frames[x.frame];
-                        let hip = m.world(p)[r.roles["hips"]].w_axis.truncate();
-                        let d = x.at - hip;
-                        let yaw = d.x.atan2(d.z).to_degrees();
-                        let yaw = if Vec3::new(d.x, 0.0, d.z).length() < 0.04 * r.height { front } else { yaw };
-                        [-35.0f32, 35.0].map(|a| {
-                            let mut s = render::draw(&m, p, render::Camera { yaw: yaw + a, pitch: 8.0, center: x.at, height: r.height * num("--span", 0.24), floor: r.floor }, 330, 330);
-                            render::ring(&mut s, 165, 165, 26);
-                            s
-                        })
-                    }).collect();
+                    let shots = worst(&m, &r, c, &h, num("--count", 8.0) as usize, num("--span", 0.24), 330);
                     if !shots.is_empty() { render::save(&render::sheet(&shots, 6.min(shots.len())), Path::new(out))?; }
                 }
             }

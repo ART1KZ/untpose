@@ -6,6 +6,15 @@ use std::{io::{Read, Write}, net::TcpStream, time::Duration};
 
 pub const FPS: f32 = 30.0;
 
+/// Where the motion brain listens when nothing else is said.
+pub const HOME: &str = "127.0.0.1:8791";
+
+/// The brain of this computer, if somebody is at home. `LIVEBONE_BRAIN` names another place.
+pub fn nearby() -> Option<String> {
+    if let Ok(b) = std::env::var("LIVEBONE_BRAIN") { return Some(b); }
+    TcpStream::connect_timeout(&HOME.parse().ok()?, Duration::from_millis(300)).ok().map(|_| HOME.to_owned())
+}
+
 pub struct Options { pub seed: u64, pub takes: usize, pub steps: u32, pub follow: f32, pub brain: Option<String> }
 
 /// Feet that were not mentioned stand under the body, unless the body is in the air.

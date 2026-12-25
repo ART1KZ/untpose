@@ -6,8 +6,10 @@ use glam::Vec3;
 pub struct Script { pub keys: Vec<Key>, pub thing: Option<prop::Prop>, pub mood: Option<face::Face> }
 
 impl Script {
-    pub fn read(path: &str) -> Res<Script> {
-        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+    pub fn read(path: &str) -> Res<Script> { Script::parse(&std::fs::read(path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}; see `livebone guide`").into()) }
+
+    pub fn parse(text: &[u8]) -> Res<Script> {
+        let raw: serde_json::Value = serde_json::from_slice(text)?;
         // Parsed piece by piece so that a typo is named instead of "did not match any variant".
         let (keys, thing, mood) = if raw.is_array() { (raw, None, None) } else { (raw["keys"].clone(), raw.get("prop").cloned(), raw.get("face").cloned()) };
         let mut keys: Vec<Key> = serde_json::from_value(keys)?;

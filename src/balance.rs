@@ -48,8 +48,11 @@ pub fn effort(m: &Model, r: &Rig, c: &Clip) -> Vec<f32> {
     let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
     let com: Vec<Vec3> = w.iter().map(|w| air::centre(r, w)).collect();
     let g = 9.81 * r.hip_height / 0.93;
+    // Taking off and landing are pushes of their own kind.
+    let fly = flies(m, r, c);
+    let near = (c.fps * 0.27) as usize;
     (0..n).map(|f| {
-        if f < k || f + k >= n { return 0.0; }
+        if f < k || f + k >= n || fly[f.saturating_sub(near)..(f + near + 1).min(n)].contains(&true) { return 0.0; }
         let mut pts: Vec<Vec2> = Vec::new();
         for s in &soles { if s.lowest(&w[f]) < r.hip_height * 0.05 { pts.push(flat(s.ball_at(&w[f]))); pts.push(flat(s.heel_at(&w[f]))); } }
         if pts.is_empty() { return 0.0; }
@@ -63,23 +66,41 @@ pub fn effort(m: &Model, r: &Rig, c: &Clip) -> Vec<f32> {
     }).collect()
 }
 
-/// The longest stretch in which the body hangs over the ground without falling: first frame, height, length in frames.
-pub fn floating(m: &Model, r: &Rig, c: &Clip) -> Option<(usize, f32, usize)> {
+/// How high the lowest sole is and whether the body falls freely, frame by frame.
+fn airborne(m: &Model, r: &Rig, c: &Clip) -> Vec<(f32, bool)> {
     let soles = feet::soles(m, r);
     let n = c.frames.len();
     let k = ((c.fps * 0.07) as usize).max(1);
-    if soles.is_empty() || n < 2 * k + 3 { return None; }
+    if soles.is_empty() || n < 2 * k + 3 { return vec![(0.0, false); n]; }
     let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
     let com: Vec<f32> = w.iter().map(|w| air::centre(r, w).y).collect();
     let g = 9.81 * r.hip_height / 0.93;
-    let up: Vec<f32> = w.iter().map(|w| soles.iter().map(|s| s.lowest(w)).fold(f32::MAX, f32::min)).collect();
-    let hangs: Vec<bool> = (0..n).map(|f| {
+    (0..n).map(|f| {
         let q = f.clamp(k, n - 1 - k);
         let fall = -(com[q + k] - 2.0 * com[q] + com[q - k]) * (c.fps / k as f32).powi(2) / g;
-        up[f] > r.hip_height * 0.02 && fall < 0.4
-    }).collect();
+        (soles.iter().map(|s| s.lowest(&w[f])).fold(f32::MAX, f32::min), fall > 0.4)
+    }).collect()
+}
+
+/// The longest stretch in which the body hangs over the ground without falling: first frame, height, length in frames.
+pub fn floating(m: &Model, r: &Rig, c: &Clip) -> Option<(usize, f32, usize)> {
+    let air = airborne(m, r, c);
+    let hangs: Vec<bool> = air.iter().map(|(up, falls)| *up > r.hip_height * 0.02 && !falls).collect();
     let (a, z) = feet::runs(&hangs, 1).into_iter().max_by_key(|x| x.1 - x.0)?;
-    ((z - a) as f32 > c.fps * 0.25).then(|| { let mut v = up[a..=z].to_vec(); v.sort_by(f32::total_cmp); (a, v[v.len() / 2], z - a + 1) })
+    ((z - a) as f32 > c.fps * 0.17).then(|| { let mut v: Vec<f32> = air[a..=z].iter().map(|x| x.0).collect(); v.sort_by(f32::total_cmp); (a, v[v.len() / 2], z - a + 1) })
+}
+
+/// Frames of a real flight: both feet are up and the body falls as anything thrown does.
+/// Feet that merely lost the ground, because these legs are shorter than those of the source, do not fly.
+pub fn flies(m: &Model, r: &Rig, c: &Clip) -> Vec<bool> {
+    let air = airborne(m, r, c);
+    let up: Vec<bool> = air.iter().map(|x| x.0 > r.hip_height * 0.04).collect();
+    let mut out = vec![false; air.len()];
+    for (a, z) in feet::runs(&up, 0) {
+        let falls = air[a..=z].iter().filter(|x| x.1).count();
+        if falls * 2 > z - a + 1 && falls as f32 > c.fps * 0.08 { out[a..=z].fill(true); }
+    }
+    out
 }
 
 /// The stretch where legs would have to push hardest: first frame, last frame, how many times harder than a body stands it.

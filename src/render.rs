@@ -4,7 +4,9 @@ use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
-pub struct Camera { pub yaw: f32, pub pitch: f32, pub center: Vec3, pub height: f32, pub floor: f32 }
+pub struct Camera { pub yaw: f32, pub pitch: f32, pub center: Vec3, pub height: f32, pub floor: f32,
+    /// Width of a floor tile, a quarter of a metre on a grown person.
+    pub tile: f32 }
 
 pub struct Canvas { pub w: usize, pub h: usize, pub rgb: Vec<u8> }
 
@@ -37,15 +39,22 @@ pub fn draw(model: &Model, pose: &Pose, cam: Camera, w: usize, h: usize) -> Canv
     }).collect();
 
     const BAND: usize = 24;
+    let tile = cam.tile;
     let floor = to_screen(Vec3::new(cam.center.x, cam.floor, cam.center.z)).y;
     let mut rgb = vec![0u8; w * h * 3];
     rgb.par_chunks_mut(w * 3 * BAND).enumerate().for_each(|(b, out)| {
         let y0 = b * BAND;
         let rows = out.len() / (w * 3);
         for y in 0..rows {
-            let below = (y0 + y) as f32 > floor;
-            let c = if below { [206, 206, 210] } else { [232, 233, 236] };
-            for px in out[y * w * 3..(y + 1) * w * 3].chunks_exact_mut(3) { px.copy_from_slice(&c); }
+            let below = (y0 + y) as f32 - floor;
+            for (x, px) in out[y * w * 3..(y + 1) * w * 3].chunks_exact_mut(3).enumerate() {
+                // Tiles that belong to the world, not to the camera: a sliding foot shows against them.
+                let c = if below <= 0.0 { [232, 233, 236] } else {
+                    let along = (cam.center.dot(right) + (x as f32 + 0.5 - w as f32 * 0.5) / scale) / tile;
+                    if below < 1.5 { [120, 120, 128] } else if along.floor() as i64 & 1 == 0 { [208, 208, 212] } else { [186, 187, 194] }
+                };
+                px.copy_from_slice(&c);
+            }
         }
         let mut z = vec![f32::NEG_INFINITY; w * rows];
         for t in &tris { fill(model, t, out, &mut z, w, y0, rows); }
@@ -102,6 +111,9 @@ pub fn ring(c: &mut Canvas, x: i32, y: i32, r: i32) {
         }
     }
 }
+
+/// The same picture on a taller sheet.
+pub fn pad(mut c: Canvas, h: usize) -> Canvas { c.rgb.resize(c.w * h * 3, 255); c.h = h; c }
 
 /// Puts equal pictures side by side, `cols` in a row.
 pub fn sheet(shots: &[Canvas], cols: usize) -> Canvas {

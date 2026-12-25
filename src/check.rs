@@ -21,6 +21,18 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body, fixed: bool) -> Vec<Proble
     let add = |out: &mut Vec<Problem>, what, part: String, frame, amount, unit, hint: &str, at| out.push(Problem { what, part, into: None, frame, frames: 1, amount, unit, hint: hint.to_owned(), bone: None, at, time: None });
 
     let low = |points: &[(usize, Vec3)], f: usize| points.iter().map(|(b, p)| w[f].m[*b].transform_point3(*p)).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or_default();
+    // A trailing foot without weight on it may drag along, a loaded one may not.
+    let soles = feet::soles(m, r);
+    let load = |name: &str, f: usize| -> f32 {
+        let Some(k) = soles.iter().position(|s| m.nodes[s.limb[2]].name == name) else { return 1.0 };
+        let Some(o) = soles.get(1 - k.min(1)).filter(|_| soles.len() == 2) else { return 1.0 };
+        let (a, b) = (soles[k].ball_at(&w[f]), o.ball_at(&w[f]));
+        if o.lowest(&w[f]) > r.hip_height * 0.03 { return 1.0; }
+        let (d, c) = (a - b, crate::air::centre(r, &w[f]) - b);
+        let long = d.x * d.x + d.z * d.z;
+        if long < (r.hip_height * 0.12).powi(2) { return 1.0; }
+        if (c.x * d.x + c.z * d.z) / long < 0.42 { 0.3 } else { 1.0 }
+    };
     for (name, points) in touching(m, r) {
         let at: Vec<Vec3> = (0..n).map(|f| low(&points, f)).collect();
         let near = r.floor + r.hip_height * 0.022;
@@ -31,7 +43,7 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body, fixed: bool) -> Vec<Proble
             let a = f;
             while f + 1 < n && at[f + 1].y <= near { f += 1; }
             if (f - a) as f32 >= c.fps * 0.1 {
-                let way: f32 = (a..f).map(|k| { let bone = points[0].0; let p = points[0].1; let d = w[k + 1].m[bone].transform_point3(p) - w[k].m[bone].transform_point3(p); Vec3::new(d.x, 0.0, d.z).length() }).filter(|d| d * c.fps > r.hip_height * 0.12).sum();
+                let way: f32 = (a..f).map(|k| { let bone = points[0].0; let p = points[0].1; let d = w[k + 1].m[bone].transform_point3(p) - w[k].m[bone].transform_point3(p); Vec3::new(d.x, 0.0, d.z).length() * load(&name, k) }).filter(|d| d * c.fps > r.hip_height * 0.12).sum();
                 if way > worst.0 { worst = (way, f); }
             }
             f += 1;

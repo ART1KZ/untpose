@@ -1,5 +1,5 @@
 //! Flight: once both feet leave the ground, the centre of mass can only follow a parabola, whatever the limbs do.
-use crate::{feet, limb::World, model::{Clip, Model}, rig::Rig};
+use crate::{balance, feet, limb::World, model::{Clip, Model}, rig::Rig};
 use glam::Vec3;
 
 /// Share of the body's mass and the two joints it lies between.
@@ -41,7 +41,7 @@ pub fn flight(m: &Model, r: &Rig, c: &Clip) -> (Vec<(usize, Vec3)>, Vec<String>)
     if soles.len() < 2 || n < 6 { return (Vec::new(), Vec::new()); }
     let mut goals = Vec::new();
     let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
-    let up: Vec<bool> = w.iter().map(|w| soles.iter().all(|s| s.lowest(w) > r.hip_height * 0.05)).collect();
+    let up = balance::flies(m, r, c);
     let mut notes = Vec::new();
     let mut f = 0;
     while f < n {
