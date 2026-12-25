@@ -20,13 +20,15 @@ const DOG: [Bone; 25] = [
     b("back1.r", 0, [-0.07, 0.5, -0.27], [-0.08, 0.31, -0.2], [0.068, 0.04], 0), b("back2.r", 21, [-0.08, 0.31, -0.2], [-0.08, 0.14, -0.34], [0.036, 0.024], 0), b("back3.r", 22, [-0.08, 0.14, -0.34], [-0.08, 0.03, -0.29], [0.024, 0.03], 1),
     b("jaw", 4, [0.0, 0.69, 0.42], [0.0, 0.665, 0.54], [0.035, 0.022], 1),
 ];
+/// The first one is skin, the others are fur, cloth or hair.
 const COLORS: [[f32; 3]; 3] = [[0.42, 0.2, 0.07], [0.75, 0.62, 0.45], [0.16, 0.07, 0.03]];
 
 pub fn write(kind: &str, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let bones: Vec<Bone> = match kind {
         "dog" => DOG.into_iter().collect(),
         "spider" => spider(),
-        _ => return Err(format!("unknown demo '{kind}', known: dog, spider").into()),
+        "person" => person(),
+        _ => return Err(format!("unknown demo '{kind}', known: person, dog, spider").into()),
     };
     let mut bin: Vec<u8> = Vec::new();
     let (mut views, mut acc) = (Vec::new(), Vec::new());
@@ -65,11 +67,53 @@ pub fn write(kind: &str, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
     }).chain([json!({"name": "body", "mesh": 0, "skin": 0})]).collect();
     let doc = json!({"asset": {"version": "2.0", "generator": "livebone"}, "scene": 0, "scenes": [{"nodes": [0, bones.len()]}], "nodes": nodes,
         "meshes": [{"primitives": prims}], "skins": [{"joints": (0..bones.len()).collect::<Vec<_>>(), "inverseBindMatrices": ib}],
-        "materials": COLORS.map(|c| json!({"pbrMetallicRoughness": {"baseColorFactor": [c[0], c[1], c[2], 1.0], "metallicFactor": 0.0}})),
+        "materials": (if kind == "person" { [[0.8, 0.56, 0.42], [0.62, 0.12, 0.12], [0.05, 0.06, 0.09]] } else { COLORS }).map(|c| json!({"pbrMetallicRoughness": {"baseColorFactor": [c[0], c[1], c[2], 1.0], "metallicFactor": 0.0}})),
         "bufferViews": views, "accessors": acc, "buffers": [{"byteLength": bin.len()}]});
     let glb = gltf::binary::Glb { header: gltf::binary::Header { magic: *b"glTF", version: 2, length: 0 }, json: serde_json::to_vec(&doc)?.into(), bin: Some(bin.into()) };
     std::fs::write(out, glb.to_vec()?)?;
     Ok(())
+}
+
+/// A plain grown-up in a T-pose, with fingers, a ponytail and a skirt of strips: everything that can go wrong is there.
+fn person() -> Vec<Bone> {
+    let mut v = vec![
+        b("Hips", 0, [0.0, 0.96, 0.0], [0.0, 1.05, 0.0], [0.13, 0.12], 2), b("Spine", 0, [0.0, 1.07, 0.0], [0.0, 1.17, -0.01], [0.115, 0.12], 1), b("Chest", 1, [0.0, 1.2, -0.01], [0.0, 1.34, -0.01], [0.13, 0.12], 1),
+        b("Neck", 2, [0.0, 1.45, -0.01], [0.0, 1.52, 0.0], [0.05, 0.048], 0), b("Head", 3, [0.0, 1.54, 0.0], [0.0, 1.66, 0.02], [0.085, 0.1], 0),
+    ];
+    let mut add = |name: String, parent: usize, at: Vec3, end: Vec3, r: [f32; 2], color: usize| -> usize { v.push(Bone { name: Box::leak(name.into_boxed_str()), parent, at, end, r, color }); v.len() - 1 };
+    for (s, side) in [(1.0f32, "Left"), (-1.0, "Right")] {
+        let p = |x: f32, y: f32, z: f32| Vec3::new(x * s, y, z);
+        let c = add(format!("{side}Shoulder"), 2, p(0.03, 1.4, 0.0), p(0.13, 1.41, -0.01), [0.05, 0.055], 1);
+        let a = add(format!("{side}UpperArm"), c, p(0.17, 1.41, -0.01), p(0.42, 1.41, -0.01), [0.052, 0.038], 1);
+        let f = add(format!("{side}LowerArm"), a, p(0.45, 1.41, -0.01), p(0.68, 1.41, -0.01), [0.037, 0.026], 0);
+        let h = add(format!("{side}Hand"), f, p(0.71, 1.41, -0.01), p(0.78, 1.41, -0.005), [0.03, 0.034], 0);
+        for (k, (finger, z, long)) in [("Index", 0.028, 0.9), ("Middle", 0.008, 1.0), ("Ring", -0.012, 0.93), ("Little", -0.031, 0.75)].into_iter().enumerate() {
+            let (mut up, mut x) = (h, 0.8 - 0.004 * k as f32);
+            for (part, l) in [("Proximal", 0.042f32), ("Intermediate", 0.026), ("Distal", 0.02)] {
+                up = add(format!("{side}{finger}{part}"), up, p(x, 1.41, z), p(x + l * long * 0.8, 1.41, z), [0.0095, 0.0085], 0);
+                x += l * long;
+            }
+        }
+        let (mut up, mut at) = (h, p(0.735, 1.4, 0.03));
+        for (part, l) in [("Proximal", 0.042f32), ("Intermediate", 0.032), ("Distal", 0.026)] {
+            let d = p(0.62, -0.1, 0.78).normalize() * l;
+            up = add(format!("{side}Thumb{part}"), up, at, at + d * 0.8, [0.012, 0.01], 0);
+            at += d;
+        }
+        let t = add(format!("{side}UpperLeg"), 0, p(0.09, 0.92, 0.0), p(0.095, 0.55, 0.0), [0.082, 0.055], 2);
+        let k = add(format!("{side}LowerLeg"), t, p(0.095, 0.5, 0.0), p(0.095, 0.14, -0.02), [0.052, 0.036], 0);
+        let foot = add(format!("{side}Foot"), k, p(0.095, 0.09, -0.025), p(0.095, 0.045, 0.08), [0.045, 0.04], 2);
+        add(format!("{side}Toes"), foot, p(0.095, 0.035, 0.11), p(0.095, 0.032, 0.16), [0.036, 0.032], 2);
+    }
+    let mut up = 4;
+    for k in 0..4 { let y = 1.72 - 0.085 * k as f32; up = add(format!("Hair{k}"), up, Vec3::new(0.0, y, -0.1 - 0.012 * k as f32), Vec3::new(0.0, y - 0.07, -0.11 - 0.012 * k as f32), [0.03, 0.026 - 0.005 * k as f32], 2); }
+    for k in 0..14 {
+        let (x, z) = (k as f32 / 14.0 * std::f32::consts::TAU).sin_cos();
+        let at = |r: f32, y: f32| Vec3::new(x * r, y, z * r);
+        let a = add(format!("Skirt{k}_0"), 0, at(0.15, 0.98), at(0.185, 0.84), [0.03, 0.034], 1);
+        add(format!("Skirt{k}_1"), a, at(0.195, 0.81), at(0.23, 0.68), [0.034, 0.03], 1);
+    }
+    v
 }
 
 fn spider() -> Vec<Bone> {

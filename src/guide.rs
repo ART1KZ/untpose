@@ -1,6 +1,7 @@
 //! Everything an agent has to know before its first motion, and motions to start from.
 
 pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
+  livebone demo person hero.glb              no character at hand? here is one
   livebone look hero.glb look.png            see the model and what its bones are for
   livebone example punch > my.json           start from a motion that works: punch, cut, jump, laugh
   livebone move hero.glb my.json out.glb --show out.jpg

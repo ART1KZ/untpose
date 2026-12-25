@@ -145,7 +145,6 @@ impl Body1 {
             let most = (18..=33).map(|k| k as f32 * 5.0).find(|a| shut(*a * side) > 0.024 * unit).unwrap_or(165.0) - 3.0;
             let dir = end.normalize_or(Vec3::Y);
             ranges.push(Range { name: String::new(), bone: low, base: up, axis: w.rot(low).inverse() * dir, from: w.rot(up).inverse() * along, most: most.to_radians() });
-            if std::env::var("DBG").is_ok() { eprintln!("{} closes to {most:.0}", m.nodes[low].name); }
         }
         Body1 { joints, chain, hips, limbs, limits, bends, ranges, sticks: b.sticks(m), roots: b.parts.iter().map(|p| p.bones[0]).collect(), soles: feet::soles(m, r), unit, floor: r.floor }
     }
@@ -363,7 +362,6 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let root_stay = (0.8f32 / unit).powi(2) as f64;
     let head = r.get("head").map(|h| (h, rest.rot(h).inverse() * r.forward));
     let (mut sides, mut weight, mut notes) = (Sides::new(), Vec::new(), Vec::new());
-    let mut last_step = 0.0f32;
     for round in 0..ROUNDS {
         let fine = (n - 1) * FINE + 1;
         let worlds: Vec<World> = (0..fine).into_par_iter().map(|i| { let (f, k) = (i / FINE, i % FINE); if k == 0 { World::of(m, &c.frames[f]) } else { World::of(m, &between(&c.frames[f], &c.frames[f + 1], k as f32 / FINE as f32)) } }).collect();
@@ -377,12 +375,6 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
             for (f, d) in balance::lean(m, r, c).into_iter().enumerate() { if d.length() > 1e-4 * unit { goals.push((f, air::centre(r, &worlds[f * FINE]) + d, 4.0)); } }
             for g in weight { let g: (usize, Vec3, f32) = g; if !goals.iter().any(|x| x.0 == g.0) { goals.push(g); } }
             weight = goals;
-        }
-        let off = std::env::var("OFF").unwrap_or_default();
-        if std::env::var("DBG").is_ok() {
-            let miss: Vec<f32> = plan.points.iter().map(|p| worlds[p.frame * FINE].m[p.bone].transform_point3(p.at).distance(p.to)).collect();
-            let deep = (0..fine).into_par_iter().map(|i| (0..b.limbs.len()).flat_map(|l| hits(&b, l, &worlds[i], &placed[i], &sides, i)).map(|h| h.over).fold(0.0, f32::max)).reduce(|| 0.0, f32::max);
-            eprintln!("round {round:>2}  miss mean {:.1} max {:.1} cm   deepest {:.1} cm   step {last_step:.2} {}", miss.iter().sum::<f32>() / miss.len().max(1) as f32 * 100.0, miss.iter().copied().fold(0.0, f32::max) * 100.0, deep * 100.0, String::new());
         }
         // A foot on its way somewhere else is carried, not dragged, as long as something else stands or the body flies.
         let speed: Vec<Vec<f32>> = b.soles.iter().map(|s| (0..n).map(|f| {
@@ -404,12 +396,12 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 let u = k as f32 / FINE as f32;
                 let w = &worlds[i];
                 let st = Stance::of(m, &b, w);
-                if !off.contains('h') { for l in 0..b.limbs.len() { for h in hits(&b, l, w, &placed[i], &sides, i) {
+                for l in 0..b.limbs.len() { for h in hits(&b, l, w, &placed[i], &sides, i) {
                     let mut row = st.row();
                     st.point(&mut row, h.bone, h.x, h.n);
                     st.point(&mut row, h.other, h.x, -h.n);
                     sum.add(&row, h.over, 22.0 / unit, u);
-                } } }
+                } }
                 if k > 0 { continue; }
                 let pin = |sum: &mut Sum, bone: usize, at: Vec3, to: Vec3, weight: f32| {
                     let x = w.m[bone].transform_point3(at);
@@ -420,13 +412,13 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     let v = w.rot(p.bone) * p.at;
                     for a in AXES { let mut row = st.row(); st.turn(&mut row, p.bone, v, a, 99); sum.add(&row, (p.to - v).dot(a), p.weight, 0.0); }
                 }
-                if let Some((h, axis)) = head.filter(|_| !off.contains('l')) { for (_, to, weight) in plan.looks.iter().filter(|x| x.0 == f) {
+                if let Some((h, axis)) = head { for (_, to, weight) in plan.looks.iter().filter(|x| x.0 == f) {
                     let v = w.rot(h) * axis;
                     let to = (*to - w.at(h) - Vec3::Y * 0.08 * unit).normalize_or(v);
                     // Only the neck and the head follow the eyes, and not beyond what a neck can do.
                     for a in AXES { let mut row = st.row(); st.turn(&mut row, h, v, a, 3); sum.add(&row, (to - v).clamp_length_max(0.6).dot(a), *weight, 0.0); }
                 } }
-                for s in plan.stands.iter().filter(|s| f >= s.from && f <= s.to && !off.contains('s')) {
+                for s in plan.stands.iter().filter(|s| f >= s.from && f <= s.to) {
                     let sole = &b.soles[s.foot];
                     let (ball, heel) = height[s.foot];
                     let foot = sole.limb[2];
@@ -455,7 +447,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     let way = (way - line * way.dot(line)).normalize_or_zero();
                     let least = (pa.distance(pj) + pj.distance(pz)) * 0.012;
                     let have = (pj - pa).dot(way);
-                    if have < least && !off.contains('b') {
+                    if have < least {
                         let mut row = st.row();
                         st.point(&mut row, *j, pj, way);
                         st.point(&mut row, *a, pa, way * -0.5);
@@ -489,7 +481,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                         sum.add(&row, (along - v).dot(a), 5.0, 0.0);
                     }
                 }
-                for (_, to, weight) in weight.iter().filter(|x| x.0 == f && !off.contains('w')) {
+                for (_, to, weight) in weight.iter().filter(|x| x.0 == f) {
                     let x = air::centre(r, w);
                     // On the ground only the lean matters, the height is free.
                     for a in AXES { if a == Vec3::Y && *weight < 10.0 { continue; }
@@ -544,7 +536,6 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 p.local[joint.node].r = (Quat::from_scaled_axis(u) * p.local[joint.node].r).normalize();
             }
         }
-        last_step = big;
         if big < 0.004 && round > 6 { break; }
     }
     for p in &plan.points {
@@ -621,4 +612,63 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
     } }
     if let Some(x) = looks.last() { p.looks.push((x.0, x.1, 2.5)); }
     p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{check, demo, make};
+
+    fn person(name: &str) -> (Model, Rig) {
+        let path = std::env::temp_dir().join(format!("livebone-{name}.glb"));
+        demo::write("person", &path).unwrap();
+        let m = Model::load(&path).unwrap();
+        let r = Rig::detect(&m).unwrap();
+        (m, r)
+    }
+
+    fn act(m: &Model, r: &Rig, keys: &str) -> (Clip, Vec<String>, Body) {
+        let s = make::Script::parse(keys.as_bytes()).unwrap();
+        let poses = crate::fill::solve_keys(&s.keys);
+        let (mo, _) = crate::fill::fill(&s.keys, &poses, &crate::fill::Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain: None }).unwrap();
+        let mut c = crate::motion::apply(m, r, &mo[0], "move").unwrap();
+        let body = Body::of(m, r);
+        let fields = Fields::of(m, r, &body);
+        let marks: Vec<usize> = s.keys.iter().map(|k| ((k.t - s.keys[0].t) * 30.0).round() as usize).collect();
+        let mut p = plan(m, r, &s.keys, &marks, Vec3::from(mo[0].root[0]), None);
+        p.stand(feet::stands(m, r, &c, &[], &crate::fill::told(&s.keys, c.frames.len())), r.floor, r.height / 1.65);
+        let notes = solve(m, r, &mut c, &body, &fields, &p);
+        (c, notes, body)
+    }
+
+    #[test]
+    fn a_hand_told_to_pass_through_the_head_goes_around_it() {
+        let (m, r) = person("head");
+        // Straight from one ear to the other.
+        let (c, _, body) = act(&m, &r, r#"[{"t":0,"hips":[0,1,0],"hand.r":[-0.35,1.6,0.05]},{"t":0.6,"hips":[0,1,0],"hand.r":[0.3,1.6,0.05]},{"t":1,"hips":[0,1,0],"hand.r":[0.3,1.6,0.3]}]"#);
+        let bad: Vec<String> = check::run(&m, &r, &c, &body, true).iter().filter(|p| p.amount > 2.5 && p.unit == "cm" && p.part.contains("right") && p.into.as_ref().is_some_and(|x| x.contains("head"))).map(|p| format!("{} {} {:?} {:.1}", p.part, p.what, p.into, p.amount)).collect();
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+
+    #[test]
+    fn hands_and_feet_reach_what_is_possible_and_say_what_is_not() {
+        let (m, r) = person("reach");
+        let (c, notes, _) = act(&m, &r, r#"[{"t":0,"hips":[0,0.95,0],"foot.l":{"at":[0.12,0]},"foot.r":{"at":[-0.12,0]}},{"t":0.6,"hips":[0,0.8,0.2],"hand.r":[-0.1,1.1,0.6],"foot.l":{"at":[0.12,0.5]},"foot.r":{"at":[-0.12,0]}}]"#);
+        assert!(notes.is_empty(), "{notes:?}");
+        let k = r.hip_height;
+        let w = World::of(&m, &c.frames[18]);
+        assert!(w.at(r.get("hand.r").unwrap()).distance(Vec3::new(-0.1, 1.1, 0.6) * k + Vec3::Y * r.floor) < 0.03);
+        let (_, notes, _) = act(&m, &r, r#"[{"t":0},{"t":0.6,"hips":[0,0.95,0],"hand.r":[-0.1,1.1,2.5]}]"#);
+        assert!(notes.iter().any(|n| n.starts_with("hand.r")), "{notes:?}");
+    }
+
+    #[test]
+    fn a_standing_foot_does_not_slide() {
+        let (m, r) = person("feet");
+        let (c, ..) = act(&m, &r, r#"[{"t":0,"hips":[0,0.95,0],"foot.l":{"at":[0.12,0.1]},"foot.r":{"at":[-0.12,-0.1]}},{"t":0.5,"hips":[0.08,0.8,0.1],"hips_yaw":40,"foot.l":{"at":[0.12,0.1]},"foot.r":{"at":[-0.12,-0.1]}},{"t":1,"hips":[0,0.95,0],"foot.l":{"at":[0.12,0.1]},"foot.r":{"at":[-0.12,-0.1]}}]"#);
+        for s in feet::soles(&m, &r) {
+            let at: Vec<Vec3> = c.frames.iter().map(|p| s.ball_at(&World::of(&m, p))).collect();
+            assert!(at.iter().all(|x| x.distance(at[0]) < 0.012), "{:?}", at.iter().map(|x| x.distance(at[0])).fold(0.0, f32::max));
+        }
+    }
 }

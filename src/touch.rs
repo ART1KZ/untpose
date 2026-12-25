@@ -168,7 +168,6 @@ impl Body {
     }
 
     pub fn hits(&self, m: &Model, r: &Rig, c: &Clip) -> Vec<Hit> {
-        let t0 = std::time::Instant::now(); let lap = |w: &str| if std::env::var("DBG").is_ok() { eprintln!("hits {w} {} ms", t0.elapsed().as_millis()); };
         let unit = r.height / 1.65;
         let n = self.parts.len();
         let per: Vec<Vec<Hit>> = c.frames.par_iter().enumerate().map(|(f, p)| {
@@ -201,7 +200,6 @@ impl Body {
             } }
             out
         }).collect();
-        lap("pairs");
         // What nobody can see is not a flaw: strands that meet the skin deep under other strands, for example.
         let open: Vec<Vec<Hit>> = per.into_par_iter().map(|l| {
             if l.is_empty() { return l; }
@@ -214,7 +212,6 @@ impl Body {
                 seen_from_outside(skin + out * 0.004 * unit, out, &all, unit)
             }).collect()
         }).collect();
-        lap("seen");
         let per = open;
         let mut all: Vec<Hit> = Vec::new();
         let mut join = |h: Hit| match all.iter_mut().find(|x| (x.a, x.b) == (h.a, h.b) || (x.a, x.b) == (h.b, h.a)) {
@@ -222,9 +219,7 @@ impl Body {
             None => all.push(h),
         };
         for l in per { for h in l { join(h); } }
-        lap("join");
         for h in self.leaps(m, c, unit) { join(h); }
-        lap("leaps");
         all.sort_by(|a, b| (b.depth * (b.frames as f32).sqrt()).total_cmp(&(a.depth * (a.frames as f32).sqrt())));
         all
     }

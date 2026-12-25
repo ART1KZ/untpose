@@ -45,7 +45,7 @@ const HELP: &str = "livebone <command>
   face  <model.glb> <face.json> <out.glb> [--time 4] moods, gaze, blinking and lips, over a clip or over the rest pose
   walk  <model.glb> <out.glb> [--gait walk|trot|gallop] [--speed 1] [--time 3] [--seed 1]   any number of legs
   mcp   <folder>                                    serve these commands to an agent over stdio, inside one folder
-  demo  <dog|spider> <out.glb>                      a simple rigged creature to try things on
+  demo  <person|dog|spider> <out.glb>               a simple rigged body to try things on
   apply <model.glb> <motion.json> <out.glb>         put a motion on this model
   fix   <model.glb> <out.glb> [--hands fist] [--snap 0..1]  clean an existing clip: feet, elbows, snaps, hair and cloth
   check <model.glb> [--json]                        sliding, falling over, jumps, anything passing through anything; --show <out.png> takes the worst places close up
