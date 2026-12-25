@@ -230,7 +230,8 @@ fn run() -> Res<()> {
         }
         "pose" => {
             let out = file(2);
-            let make::Script { keys, thing, .. } = make::Script::read(file(1))?;
+            let make::Script { mut keys, thing, .. } = make::Script::read(file(1))?;
+            places::find(&m, &r, &mut keys)?;
             let held = match &thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
             let solved = fill::solve_keys(&keys);
             let mo = motion::Motion { fps: 1.0, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0,
@@ -287,6 +288,7 @@ fn run() -> Res<()> {
             let body = touch::Body::of(&m, &r);
             let fields = field::Fields::of(&m, &r, &body);
             trace.step("measure", &m, &r, None);
+            places::find(&m, &r, &mut script.keys)?;
             let mut made = make::make(&m, &r, &script, held, &wish, &body, &fields, &trace)?;
             // With --natural the keys get the time a body needs for them.
             for _ in 0..if a.on("natural") { 3 } else { 0 } {

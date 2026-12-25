@@ -50,6 +50,8 @@ pub struct Key {
     #[serde(rename = "hand.l")] pub hand_l: Option<[f32; 3]>, #[serde(rename = "hand.r")] pub hand_r: Option<[f32; 3]>,
     /// A place on the own body the hand lies on: it wins over a point in the room.
     #[serde(rename = "touch.l")] pub touch_l: Option<String>, #[serde(rename = "touch.r")] pub touch_r: Option<String>,
+    /// A place on a thing the body carries, found on the model: see `places::find`.
+    #[serde(skip)] pub spot_l: Option<crate::places::Found>, #[serde(skip)] pub spot_r: Option<crate::places::Found>,
     #[serde(rename = "elbow.l")] pub elbow_l: Option<[f32; 3]>, #[serde(rename = "elbow.r")] pub elbow_r: Option<[f32; 3]>,
     #[serde(rename = "knee.l")] pub knee_l: Option<[f32; 3]>, #[serde(rename = "knee.r")] pub knee_r: Option<[f32; 3]>,
     #[serde(rename = "foot.l")] pub foot_l: Option<Foot>, #[serde(rename = "foot.r")] pub foot_r: Option<Foot>,

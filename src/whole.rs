@@ -797,7 +797,16 @@ pub fn lays(m: &Model, r: &Rig, body: &Body, keys: &[Key], marks: &[usize]) -> V
             let now = if s == 'l' { k.touch_l.as_deref() } else { k.touch_r.as_deref() };
             match now {
                 Some(n) if last == now => if let Some(l) = out.last_mut() { let _ = n; l.1 = *f; },
-                Some(n) => if let Some(l) = crate::places::Lay::of(m, r, body, n, s) { out.push((*f, *f, l)); },
+                Some(n) => {
+                    let l = match if s == 'l' { &k.spot_l } else { &k.spot_r } { Some(spot) => crate::places::Lay::on(m, r, spot, s), None => crate::places::Lay::of(m, r, body, n, s) };
+                    if let Some(l) = l {
+                        // From one place of a thing to the next the hand slides along it.
+                        if let Some((_, end, was)) = out.last().filter(|o| o.2.hand == l.hand && last.is_some_and(|x| x.split(':').next() == n.split(':').next() && n.contains(':'))).cloned() {
+                            for g in end + 1..*f { let u = (g - end) as f32 / (*f - end) as f32; out.push((g, g, was.toward(&l, u * u * (3.0 - 2.0 * u)))); }
+                        }
+                        out.push((*f, *f, l));
+                    }
+                }
                 None => {}
             }
             last = now;
