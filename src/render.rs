@@ -89,6 +89,17 @@ fn fill(model: &Model, t: &Tri, out: &mut [u8], z: &mut [f32], w: usize, y0: usi
     }
 }
 
+/// A thin red ring around a spot worth looking at.
+pub fn ring(c: &mut Canvas, x: i32, y: i32, r: i32) {
+    for a in 0..720 {
+        let (s, k) = (a as f32 * 0.5).to_radians().sin_cos();
+        for q in [r as f32, r as f32 + 1.0] {
+            let (px, py) = (x + (k * q) as i32, y + (s * q) as i32);
+            if (0..c.w as i32).contains(&px) && (0..c.h as i32).contains(&py) { let i = (py as usize * c.w + px as usize) * 3; c.rgb[i..i + 3].copy_from_slice(&[230, 30, 40]); }
+        }
+    }
+}
+
 /// Puts equal pictures side by side, `cols` in a row.
 pub fn sheet(shots: &[Canvas], cols: usize) -> Canvas {
     let (w, h) = (shots[0].w, shots[0].h);

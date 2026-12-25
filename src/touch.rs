@@ -1,0 +1,392 @@
+//! Nothing goes through anything: every part of a model against every other one, on the real surface.
+//!
+//! A part is a stretch of the body (a hand, a thigh, the trunk), the hair, a skirt, a tail or a held thing.
+//! Only what already overlapped in the rest pose, or meets at a joint, is forgiven.
+use crate::{limb::World, model::{Clip, Mesh, Model, Pose}, rig::Rig};
+use glam::Vec3;
+use rayon::prelude::*;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind { Solid, Hair, Cloth, Prop }
+
+pub struct Part {
+    pub name: String,
+    pub kind: Kind,
+    /// Bones it stands on, from the body outwards.
+    pub bones: Vec<usize>,
+    /// (mesh, vertex)
+    pub verts: Vec<(u32, u32)>,
+    tris: Vec<(u32, [u32; 3])>,
+}
+
+pub struct Body { pub parts: Vec<Part>, pub joined: Vec<Vec<bool>>, inside_at_rest: Vec<Vec<Vec<bool>>> }
+
+#[derive(Clone, Debug)]
+pub struct Hit { pub a: usize, pub b: usize, pub frame: usize, pub depth: f32, pub frames: usize, seen: Vec<usize>, pub at: Vec3, pub how: &'static str, pub bone: usize }
+
+fn main_bone(s: &[(u32, f32); 4]) -> usize { s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |x| x.0 as usize) }
+
+impl Body {
+    pub fn of(m: &Model, r: &Rig) -> Body {
+        let n = m.nodes.len();
+        let mut parts: Vec<Part> = Vec::new();
+        let mut owner: Vec<Option<usize>> = vec![None; n];
+        let mut add = |name: &str, kind: Kind, bones: Vec<usize>, owner: &mut Vec<Option<usize>>| {
+            if bones.is_empty() { return; }
+            for b in &bones { owner[*b] = Some(parts.len()); }
+            parts.push(Part { name: name.to_owned(), kind, bones, verts: Vec::new(), tris: Vec::new() });
+        };
+        let own = |list: &[&str]| -> Vec<usize> { m.order.iter().copied().filter(|i| r.roles.iter().any(|(k, v)| v == i && list.iter().any(|x| k == x || k.split('.').next() == Some(*x) && !x.contains('.') && !k.ends_with(".l") && !k.ends_with(".r")))).collect() };
+        add("the body", Kind::Solid, own(&["hips", "spine", "chest", "upperchest", "neck", "clavicle.l", "clavicle.r"]), &mut owner);
+        add("the head", Kind::Solid, own(&["head", "jaw", "eye.l", "eye.r"]), &mut owner);
+        for (s, word) in [("l", "left"), ("r", "right")] {
+            for (role, name) in [("arm", "upper arm"), ("forearm", "forearm"), ("hand", "hand"), ("thigh", "thigh"), ("shin", "shin"), ("foot", "foot")] {
+                let mut list = own(&[&format!("{role}.{s}")]);
+                if role == "hand" { list.extend(m.order.iter().filter(|i| r.roles.iter().any(|(k, v)| v == *i && k.ends_with(&format!(".{s}")) && k.split('.').next().is_some_and(|x| x.ends_with(|c: char| c.is_ascii_digit()))))); }
+                if role == "foot" { list.extend(own(&[&format!("toe.{s}")])); }
+                add(&format!("the {word} {name}"), Kind::Solid, list, &mut owner);
+            }
+        }
+        // Legs of animals have no names, only an order.
+        for (k, l) in r.legs.iter().enumerate() {
+            let free: Vec<usize> = l.bones.iter().copied().filter(|b| owner[*b].is_none()).collect();
+            for (i, b) in free.iter().enumerate() { add(&format!("leg {} part {}", k + 1, i + 1), Kind::Solid, vec![*b], &mut owner); }
+        }
+        // Followers: what hangs from the head is hair, the rest is cloth, a tail or a strap.
+        let head = r.get("head");
+        let mut hair = Vec::new();
+        let mut hung: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+        for &i in &m.order {
+            if owner[i].is_some() || !r.loose.contains(&i) { continue; }
+            let (mut root, mut p) = (i, m.nodes[i].parent);
+            while let Some(k) = p { if owner[k].is_some() || !r.loose.contains(&k) { break; } root = k; p = m.nodes[k].parent; }
+            let from = m.nodes[root].parent;
+            let chain = root != i || m.nodes.iter().any(|x| x.parent == Some(i));
+            if !chain { continue; } // Single helper bones, such as twists, belong to the limb they sit on.
+            if from.is_some() && from == head { hair.push(i); } else { hung.entry(from.unwrap_or(0)).or_default().push(i); }
+        }
+        add("the hair", Kind::Hair, hair, &mut owner);
+        for (from, bones) in hung { let name = format!("what hangs from {}", m.nodes[from].name); add(&name, Kind::Cloth, bones, &mut owner); }
+        if let Some(p) = m.find("livebone-prop") { add("the held thing", Kind::Prop, vec![p], &mut owner); }
+        for &i in &m.order { if owner[i].is_none() { owner[i] = m.nodes[i].parent.and_then(|p| owner[p]); } }
+
+        for (k, mesh) in m.meshes.iter().enumerate() {
+            let of: Vec<Option<usize>> = if mesh.skin.is_empty() { vec![owner[mesh.node]; mesh.pos.len()] } else { mesh.skin.iter().map(|s| owner[main_bone(s)]).collect() };
+            // A lock of hair is hair to its root, even where it moves with the skull.
+            let hairy = (0..parts.len()).find(|p| parts[*p].kind == Kind::Hair).filter(|p| of.iter().filter(|x| **x == Some(*p)).count() * 5 > of.len());
+            let of: Vec<Option<usize>> = of.into_iter().map(|x| hairy.or(x)).collect();
+            for (i, p) in of.iter().enumerate() { if let Some(p) = p { parts[*p].verts.push((k as u32, i as u32)); } }
+            for t in &mesh.tris {
+                let v = t.map(|i| of[i as usize]);
+                // A triangle between two parts closes both.
+                let mut seen = [None; 3];
+                for (i, p) in v.iter().enumerate() { if p.is_some() && !seen.contains(p) { seen[i] = *p; parts[p.unwrap_or(0)].tris.push((k as u32, *t)); } }
+            }
+        }
+        let count = parts.len();
+        let mut joined = vec![vec![false; count]; count];
+        for i in 0..n { if let (Some(a), Some(Some(b))) = (owner[i], m.nodes[i].parent.map(|p| owner[p])) { if a != b { joined[a][b] = true; joined[b][a] = true; } } }
+        let mut body = Body { parts, joined, inside_at_rest: Vec::new() };
+        let rest = body.shape(m, &m.rest());
+        body.inside_at_rest = (0..count).map(|a| (0..count).map(|b| {
+            if a == b || body.parts[b].kind != Kind::Solid { return Vec::new(); }
+            let near = Solid::of(&body.parts[b], &rest);
+            body.parts[a].verts.par_iter().map(|v| near.holds(rest[v.0 as usize][v.1 as usize])).collect()
+        }).collect()).collect();
+        body
+    }
+
+    pub fn shape(&self, m: &Model, p: &Pose) -> Vec<Vec<Vec3>> {
+        let w = m.world(p);
+        m.meshes.iter().enumerate().map(|(k, mesh): (usize, &Mesh)| m.deform(mesh, k, p, &w)).collect()
+    }
+
+    pub fn was_inside(&self, a: usize, b: usize, vertex: usize) -> bool { self.inside_at_rest[a][b].get(vertex).copied().unwrap_or(false) }
+
+    /// The bones of a part as a line, and beyond its last joint where it has no child of its own.
+    fn line(&self, m: &Model, w: &World, p: usize) -> Vec<Vec3> {
+        let part = &self.parts[p];
+        let mut v: Vec<Vec3> = Vec::new();
+        let first = part.bones[0];
+        v.push(w.at(first));
+        // Follow the branch that reaches furthest, for a hand this is the middle finger.
+        let mut at = first;
+        loop {
+            let next = (0..m.nodes.len()).filter(|i| m.nodes[*i].parent == Some(at) && m.is_bone[*i] && !m.nodes[*i].name.to_lowercase().contains("twist")).filter(|i| part.bones.contains(i) || part.bones.last() == Some(&at) || at == first).max_by(|a, b| w.at(*a).distance(w.at(at)).total_cmp(&w.at(*b).distance(w.at(at))));
+            let Some(i) = next else { break };
+            v.push(w.at(i));
+            if !part.bones.contains(&i) || v.len() > 8 { break; }
+            at = i;
+        }
+        v
+    }
+
+    fn forgiven(&self, a: usize, b: usize) -> bool {
+        let (x, y) = (&self.parts[a], &self.parts[b]);
+        // The hand holds its thing; the grip has its own check.
+        (x.kind == Kind::Prop && y.name.ends_with("hand")) || (y.kind == Kind::Prop && x.name.ends_with("hand")) || y.kind != Kind::Solid
+    }
+
+    /// Points of `a` inside the solid `b` in one frame: how deep the deepest one is, and where.
+    fn into(&self, a: usize, b: usize, s: &[Vec<Vec3>], solid: &Solid, w: &World, unit: f32) -> Option<(f32, Vec3, usize)> {
+        let rest = &self.inside_at_rest[a][b];
+        let near = self.joined[a][b];
+        let part = &self.parts[a];
+        // Next to a shared joint flesh folds into flesh; further away it may not.
+        let joint = near.then(|| { let (x, y) = (self.parts[a].bones[0], self.parts[b].bones[0]); if self.parts[b].bones.iter().any(|k| *k == x) { y } else { x } });
+        let hinge = joint.map(|_| { let (x, y) = (w.at(part.bones[0]), w.at(self.parts[b].bones[0])); if self.parts[a].bones[0] > self.parts[b].bones[0] { x } else { y } });
+        let soft = if part.kind == Kind::Solid { 0.17 * unit } else { 0.0 };
+        let deep: Vec<(f32, Vec3, usize)> = part.verts.iter().enumerate().filter(|(i, _)| !rest.get(*i).copied().unwrap_or(false))  .filter_map(|(i, v)| {
+            let p = s[v.0 as usize][v.1 as usize];
+            if !solid.near(p) || hinge.is_some_and(|h| h.distance(p) < soft) || !solid.holds(p) { return None; }
+            Some((solid.depth(p), p, i))
+        }).collect();
+        // One stray point is noise of the mesh, three are a hole somebody sees.
+        if deep.len() < 3 { return None; }
+        deep.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    pub fn hits(&self, m: &Model, r: &Rig, c: &Clip) -> Vec<Hit> {
+        let unit = r.height / 1.65;
+        let n = self.parts.len();
+        let per: Vec<Vec<Hit>> = c.frames.par_iter().enumerate().map(|(f, p)| {
+            let s = self.shape(m, p);
+            let w = World::of(m, p);
+            let solids: Vec<Option<Solid>> = self.parts.iter().map(|p| (p.kind == Kind::Solid && !p.tris.is_empty()).then(|| Solid::of(p, &s))).collect();
+            let lines: Vec<Vec<Vec3>> = (0..n).map(|i| self.line(m, &w, i)).collect();
+            let mut out = Vec::new();
+            for a in 0..n { for b in 0..n {
+                if a == b || self.forgiven(a, b) { continue; }
+                if let Some(solid) = &solids[b] {
+                    if let Some((d, at, i)) = self.into(a, b, &s, solid, &w, unit) {
+                        // Flesh gives way a little; hair, cloth and steel do not.
+                        let flesh = self.parts[a].kind == Kind::Solid;
+                        let limit = match (flesh, self.joined[a][b]) { (true, true) => 0.035, (true, false) => 0.012, _ => 0.007 } * unit;
+                        if d > limit { out.push(Hit { a, b, frame: f, depth: d, frames: 1, seen: vec![f], at, how: "goes into", bone: { let v = self.parts[a].verts[i]; let mesh = &m.meshes[v.0 as usize]; mesh.skin.get(v.1 as usize).map_or(mesh.node, main_bone) } }); }
+                    }
+                }
+            } }
+            // A limb whose middle line pierces hair or cloth is on the wrong side of it, however few points are inside.
+            for a in 0..n { for b in 0..n {
+                if self.parts[a].kind != Kind::Solid || !matches!(self.parts[b].kind, Kind::Hair | Kind::Cloth) || self.joined[a][b] { continue; }
+                let l = &lines[a];
+                for k in l.windows(2) {
+                    if let Some(at) = self.parts[b].tris.iter().find_map(|(mesh, t)| pierce(k[0], k[1], t.map(|i| s[*mesh as usize][i as usize]))) {
+                        out.push(Hit { a, b, frame: f, depth: 0.03 * unit, frames: 1, seen: vec![f], at, how: "comes out through", bone: self.parts[a].bones[0] });
+                        break;
+                    }
+                }
+            } }
+            out
+        }).collect();
+        let mut all: Vec<Hit> = Vec::new();
+        let mut join = |h: Hit| match all.iter_mut().find(|x| (x.a, x.b) == (h.a, h.b) || (x.a, x.b) == (h.b, h.a)) {
+            Some(x) => { if !x.seen.contains(&h.frame) { x.seen.push(h.frame); x.frames += 1; } if h.depth > x.depth { (x.frame, x.depth, x.at, x.how, x.a, x.b, x.bone) = (h.frame, h.depth, h.at, h.how, h.a, h.b, h.bone); } }
+            None => all.push(h),
+        };
+        for l in per { for h in l { join(h); } }
+        for h in self.leaps(m, c, unit) { join(h); }
+        all.sort_by(|a, b| (b.depth * (b.frames as f32).sqrt()).total_cmp(&(a.depth * (a.frames as f32).sqrt())));
+        all
+    }
+
+    /// Limbs that change sides between two frames went through each other, even if no frame shows it.
+    fn leaps(&self, m: &Model, c: &Clip, unit: f32) -> Vec<Hit> {
+        let thin: Vec<usize> = (0..self.parts.len()).filter(|i| { let p = &self.parts[*i]; p.kind == Kind::Prop || p.kind == Kind::Solid && !p.name.contains("body") && !p.name.contains("head") }).collect();
+        let lines: Vec<Vec<Option<(Vec3, Vec3)>>> = c.frames.par_iter().map(|p| {
+            let w = World::of(m, p);
+            thin.iter().map(|i| {
+                if self.parts[*i].kind == Kind::Prop {
+                    let node = self.parts[*i].bones[0];
+                    let v = self.parts[*i].verts.iter().map(|v| m.meshes[v.0 as usize].pos[v.1 as usize]).max_by(|a, b| a.y.total_cmp(&b.y))?;
+                    return Some((w.at(node), w.m[node].transform_point3(v)));
+                }
+                let l = self.line(m, &w, *i);
+                (l.len() > 1).then(|| (l[0], l[l.len() - 1]))
+            }).collect()
+        }).collect();
+        let mut out = Vec::new();
+        for i in 0..thin.len() { for j in i + 1..thin.len() {
+            if self.joined[thin[i]][thin[j]] || self.forgiven(thin[i], thin[j]) && self.forgiven(thin[j], thin[i]) { continue; }
+            for f in 1..lines.len() {
+                let (Some(a0), Some(b0), Some(a1), Some(b1)) = (lines[f - 1][i], lines[f - 1][j], lines[f][i], lines[f][j]) else { continue };
+                let (s0, g0, in0) = side(a0, b0);
+                let (s1, g1, in1) = side(a1, b1);
+                let moved = a0.0.distance(a1.0).max(a0.1.distance(a1.1)) + b0.0.distance(b1.0).max(b0.1.distance(b1.1));
+                if s0 * s1 < 0.0 && in0 && in1 && g0 + g1 < moved { out.push(Hit { a: thin[i], b: thin[j], frame: f, depth: 0.03 * unit, frames: 1, seen: vec![f], at: (a1.0 + a1.1) * 0.5, how: "jumps through", bone: self.parts[thin[i]].bones[0] }); }
+            }
+        } }
+        out
+    }
+}
+
+/// On which side of each other two lines pass, how far apart, and whether they really cross each other's length.
+fn side(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> (f32, f32, bool) {
+    let (u, v, w) = (a.1 - a.0, b.1 - b.0, a.0 - b.0);
+    let n = u.cross(v);
+    let l = n.length_squared();
+    if l < 1e-10 { return (0.0, f32::MAX, false); }
+    let s = w.cross(v).dot(n) / -l;
+    let t = w.cross(u).dot(n) / -l;
+    let gap = w.dot(n) / l.sqrt();
+    (gap, gap.abs(), (0.02..=0.98).contains(&s) && (0.02..=0.98).contains(&t))
+}
+
+fn pierce(a: Vec3, b: Vec3, [p, q, r]: [Vec3; 3]) -> Option<Vec3> {
+    let d = b - a;
+    let (e, f) = (q - p, r - p);
+    let h = d.cross(f);
+    let k = e.dot(h);
+    if k.abs() < 1e-12 { return None; }
+    let s = (a - p) / k;
+    let u = s.dot(h);
+    let x = s.cross(e);
+    let v = d.dot(x);
+    let t = f.dot(x);
+    (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&t)).then(|| a + d * t)
+}
+
+/// A closed or nearly closed surface that can say whether a point is inside it.
+pub struct Solid { tris: Vec<[Vec3; 3]>, skip: Vec<bool>, min: Vec3, max: Vec3, groups: Vec<(Vec3, f32, Vec3, std::ops::Range<usize>)> }
+
+impl Solid {
+    pub fn of(p: &Part, s: &[Vec<Vec3>]) -> Solid {
+        let mut tris: Vec<[Vec3; 3]> = p.tris.iter().map(|(m, t)| t.map(|i| s[*m as usize][i as usize])).collect();
+        let (min, max) = tris.iter().flatten().fold((Vec3::MAX, Vec3::MIN), |x, v| (x.0.min(*v), x.1.max(*v)));
+        // Neighbours in space sit together, so a far group can answer as one.
+        let size = (max - min).max_element().max(1e-6);
+        let key = |t: &[Vec3; 3]| { let c = ((t[0] + t[1] + t[2]) / 3.0 - min) / size * 15.99; let (x, y, z) = (c.x as u32, c.y as u32, c.z as u32); (0..4).fold(0, |k, b| k | (x >> b & 1) << (3 * b) | (y >> b & 1) << (3 * b + 1) | (z >> b & 1) << (3 * b + 2)) };
+        tris.sort_by_cached_key(key);
+        let groups = (0..tris.len()).step_by(24).map(|a| {
+            let r = a..(a + 24).min(tris.len());
+            let (mut area, mut c, mut sum) = (Vec3::ZERO, Vec3::ZERO, 0.0);
+            for t in &tris[r.clone()] { let n = (t[1] - t[0]).cross(t[2] - t[0]) * 0.5; let l = n.length(); area += n; c += (t[0] + t[1] + t[2]) / 3.0 * l; sum += l; }
+            let c = if sum > 0.0 { c / sum } else { tris[a][0] };
+            let rad = tris[r.clone()].iter().flatten().map(|v| v.distance(c)).fold(0.0, f32::max);
+            (c, rad, area, r)
+        }).collect();
+        Solid { tris, skip: Vec::new(), min, max, groups }
+    }
+
+    /// The surface together with the bone every triangle moves with.
+    pub fn owned(m: &Model, p: &Part, s: &[Vec<Vec3>]) -> (Solid, Vec<usize>) {
+        let solid = Solid::of(p, s);
+        // `of` sorts triangles, so the owners are found again by the middle of each one.
+        let key = |t: &[Vec3; 3]| ((t[0] + t[1] + t[2]) * 1e5).round().as_ivec3().to_array();
+        let bone = |mesh: &Mesh, i: u32| mesh.skin.get(i as usize).map_or(mesh.node, main_bone);
+        let known: std::collections::HashMap<[i32; 3], usize> = p.tris.iter().map(|(k, t)| {
+            let mesh = &m.meshes[*k as usize];
+            let b = t.map(|i| bone(mesh, i));
+            let own = b.iter().copied().find(|x| p.bones.contains(x) && b.iter().filter(|y| *y == x).count() > 1).or_else(|| b.iter().copied().find(|x| p.bones.contains(x))).unwrap_or(b[0]);
+            (key(&t.map(|i| s[*k as usize][i as usize])), own)
+        }).collect();
+        let owner = solid.tris.iter().map(|t| known.get(&key(t)).copied().unwrap_or(usize::MAX)).collect();
+        (solid, owner)
+    }
+
+    pub fn triangles(&self) -> &[[Vec3; 3]] { &self.tris }
+
+    /// Which triangles are the outside of everything: skin under a shirt is not.
+    pub fn outer(&self, step: f32) -> Vec<bool> {
+        self.tris.par_iter().map(|t| {
+            let c = (t[0] + t[1] + t[2]) / 3.0;
+            let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero() * step;
+            self.holds(c + n) != self.holds(c - n)
+        }).collect()
+    }
+
+    /// From now on distances are measured to these triangles only; what is inside stays the same.
+    pub fn only(&mut self, keep: &[bool]) { if keep.iter().any(|k| *k) { self.skip = keep.iter().map(|k| !k).collect(); } }
+
+    /// Distance, the nearest point and its triangle.
+    pub fn nearest_of(&self, p: Vec3, only: Option<&[bool]>) -> (f32, Vec3, usize) {
+        let mut best = (f32::MAX, p, 0);
+        for (c, rad, _, r) in &self.groups {
+            if c.distance(p) - rad > best.0 { continue; }
+            for i in r.clone() {
+                if self.skip.get(i).copied().unwrap_or(false) || only.is_some_and(|o| !o[i]) { continue; }
+                let q = closest(p, self.tris[i]);
+                let d = q.distance(p);
+                if d < best.0 { best = (d, q, i); }
+            }
+        }
+        best
+    }
+
+    pub fn near(&self, p: Vec3) -> bool { p.cmpge(self.min).all() && p.cmple(self.max).all() }
+
+    /// How many times the surface wraps around the point. Holes at wrists and necks only blur the answer.
+    pub fn holds(&self, p: Vec3) -> bool {
+        if !self.near(p) { return false; }
+        let mut sum = 0.0f32;
+        for (c, rad, area, r) in &self.groups {
+            let d = *c - p;
+            let l = d.length();
+            if l > rad * 2.2 { sum += area.dot(d) / (l * l * l); continue; }
+            for t in &self.tris[r.clone()] {
+                let [a, b, c] = t.map(|v| v - p);
+                let (x, y, z) = (a.length(), b.length(), c.length());
+                sum += 2.0 * a.dot(b.cross(c)).atan2(x * y * z + a.dot(b) * z + b.dot(c) * x + c.dot(a) * y);
+            }
+        }
+        sum.abs() > std::f32::consts::TAU // Half of a full sphere.
+    }
+
+    pub fn nearest(&self, p: Vec3) -> (f32, Vec3) { let (d, q, _) = self.nearest_of(p, None); (d, q) }
+    pub fn depth(&self, p: Vec3) -> f32 { self.nearest(p).0 }
+}
+
+fn closest(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
+    let (ab, ac, ap) = (b - a, c - a, p - a);
+    let (d1, d2) = (ab.dot(ap), ac.dot(ap));
+    if d1 <= 0.0 && d2 <= 0.0 { return a; }
+    let bp = p - b;
+    let (d3, d4) = (ab.dot(bp), ac.dot(bp));
+    if d3 >= 0.0 && d4 <= d3 { return b; }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 { return a + ab * (d1 / (d1 - d3)); }
+    let cp = p - c;
+    let (d5, d6) = (ab.dot(cp), ac.dot(cp));
+    if d6 >= 0.0 && d5 <= d6 { return c; }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 { return a + ac * (d2 / (d2 - d6)); }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 { return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6))); }
+    let k = 1.0 / (va + vb + vc);
+    a + ab * (vb * k) + ac * (vc * k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn cube() -> Solid {
+        let v = |i: usize| Vec3::new((i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2 & 1) as f32);
+        let q = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+        let tris: Vec<(u32, [u32; 3])> = q.iter().flat_map(|f| [(0, [f[0], f[1], f[2]]), (0, [f[0], f[2], f[3]])]).collect();
+        let p = Part { name: String::new(), kind: Kind::Solid, bones: vec![0], verts: Vec::new(), tris };
+        Solid::of(&p, &[(0..8).map(v).collect()])
+    }
+    #[test]
+    fn a_point_knows_whether_it_is_inside() {
+        let c = cube();
+        for (p, yes) in [([0.5, 0.5, 0.5], true), ([0.05, 0.5, 0.9], true), ([1.2, 0.5, 0.5], false), ([0.5, -0.1, 0.5], false)] { assert_eq!(c.holds(p.into()), yes, "{p:?}"); }
+        assert!((c.depth(Vec3::new(0.1, 0.5, 0.5)) - 0.1).abs() < 1e-5);
+    }
+    #[test]
+    fn an_open_end_does_not_confuse_it() {
+        let mut c = cube();
+        c.tris.truncate(10);
+        let c = { let s: Vec<Vec3> = c.tris.iter().flatten().copied().collect(); let p = Part { name: String::new(), kind: Kind::Solid, bones: vec![0], verts: Vec::new(), tris: (0..s.len() as u32 / 3).map(|i| (0, [i * 3, i * 3 + 1, i * 3 + 2])).collect() }; Solid::of(&p, &[s]) };
+        assert!(c.holds(Vec3::splat(0.5)));
+        assert!(!c.holds(Vec3::new(3.0, 0.5, 0.5)));
+    }
+    #[test]
+    fn crossing_lines_change_sides() {
+        let a = |z: f32| (Vec3::new(-1.0, 0.0, z), Vec3::new(1.0, 0.0, z));
+        let b = (Vec3::new(0.0, -1.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+        let (s0, _, i0) = side(a(0.2), b);
+        let (s1, _, i1) = side(a(-0.2), b);
+        assert!(s0 * s1 < 0.0 && i0 && i1);
+        assert!(!side((Vec3::new(2.0, 0.0, 0.2), Vec3::new(3.0, 0.0, 0.2)), b).2);
+    }
+}

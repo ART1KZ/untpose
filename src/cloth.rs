@@ -1,10 +1,13 @@
 //! Hair, skirts, tails and straps: every chain of bones nobody animates follows the body and stays out of it.
-use crate::{limb::World, model::{Clip, Model}, rig::Rig};
-use glam::{Quat, Vec3};
+use crate::{field::{Fields, Placed}, limb::World, model::{Clip, Model}, rig::Rig, touch::Body};
+use glam::{Mat4, Quat, Vec3};
+use rayon::prelude::*;
 
 pub struct Capsule { pub a: usize, pub b: usize, pub ra: f32, pub rb: f32 }
 
-struct Chain { bones: Vec<usize>, parent: usize, ring: bool, next: Option<usize>, rest: Vec<Vec3> }
+struct Chain { bones: Vec<usize>, parent: usize, ring: bool, next: Option<usize>, rest: Vec<Vec3>,
+    /// The axis a strip of a skirt opens around, in the space of the bone it hangs from.
+    hinge: Vec3 }
 
 /// Body capsules measured on the skin itself.
 pub fn body(m: &Model, r: &Rig) -> Vec<Capsule> {
@@ -50,7 +53,7 @@ fn chains(m: &Model, r: &Rig) -> Vec<Chain> {
         let mut rest: Vec<Vec3> = bones.iter().map(|b| w.at(*b)).collect();
         let n = rest.len();
         rest.push(rest[n - 1] + (rest[n - 1] - rest[n - 2]) * 1.2);
-        out.push(Chain { bones, parent: p, ring: false, next: None, rest });
+        out.push(Chain { bones, parent: p, ring: false, next: None, rest, hinge: Vec3::X });
     }
     // Chains that hang around one bone at the same height form a skirt.
     for i in 0..out.len() {
@@ -60,16 +63,153 @@ fn chains(m: &Model, r: &Rig) -> Vec<Chain> {
         let ang = |k: usize| { let d = out[k].rest[0] - mid; d.x.atan2(d.z) };
         let me = ang(i);
         let next = group.iter().filter(|k| **k != i).min_by(|x, y| (ang(**x) - me).rem_euclid(std::f32::consts::TAU).total_cmp(&(ang(**y) - me).rem_euclid(std::f32::consts::TAU))).copied();
+        let (a, z) = (out[i].rest[0], out[i].rest[out[i].rest.len() - 1]);
+        let away = Vec3::new(a.x - mid.x, 0.0, a.z - mid.z).normalize_or(Vec3::Z);
+        out[i].hinge = w.rot(out[i].parent).inverse() * (z - a).cross(away).normalize_or(Vec3::X);
         out[i].ring = true;
         out[i].next = next;
     }
     out
 }
 
+/// One step of the simulation: the body as it stands then.
+struct Moment<'a> { placed: Placed<'a>, bars: Vec<Bar>, root: Vec<(Vec3, Quat)>, others: Vec<Mat4> }
+
+/// A point of real hair or cloth: the chain bones that carry it, seen from each, and the body bones that hold it back.
+struct Skin { chain: Vec<(usize, usize, f32, Vec3)>, other: Vec<(usize, f32, Vec3)>, skip: u128 }
+
+/// Points of the surface that chains can move, the chains they join together and the body bones they need.
+fn samples(m: &Model, r: &Rig, b: &Body, fields: &Fields, ch: &[Chain], rest_w: &World) -> (Vec<Skin>, Vec<usize>) {
+    let shape = b.shape(m, &m.rest());
+    let placed = fields.place(rest_w);
+    let own = fields.hair.map_or(0, |h| 1u128 << h);
+    let place: std::collections::HashMap<usize, (usize, usize)> = ch.iter().enumerate().flat_map(|(i, h)| h.bones.iter().enumerate().map(move |(k, b)| (*b, (i, k)))).collect();
+    let cell = r.height * 0.0085;
+    let mut out = Vec::new();
+    let mut others: Vec<usize> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (k, mesh) in m.meshes.iter().enumerate() { for (i, s) in mesh.skin.iter().enumerate() {
+        let x = shape[k][i];
+        let sum: f32 = s.iter().map(|x| x.1).sum();
+        let free: f32 = s.iter().filter(|x| place.contains_key(&(x.0 as usize))).map(|x| x.1).sum();
+        if sum <= 0.0 || free / sum < 0.12 { continue; }
+        let main = s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |x| x.0);
+        let c = (x / cell).floor().as_ivec3();
+        if !seen.insert((main, c.x, c.y, c.z)) { continue; }
+        let mut p = Skin { chain: Vec::new(), other: Vec::new(), skip: fields.held_at_rest(&placed, x, own) };
+        for (bone, w) in s.iter().filter(|x| x.1 > 0.0) {
+            let (bone, w) = (*bone as usize, w / sum);
+            match place.get(&bone) {
+                Some((c, k)) => p.chain.push((*c, *k, w, rest_w.rot(bone).inverse() * (x - rest_w.at(bone)))),
+                None => { let o = others.iter().position(|y| *y == bone).unwrap_or_else(|| { others.push(bone); others.len() - 1 }); p.other.push((o, w, rest_w.m[bone].inverse().transform_point3(x))); }
+            }
+        }
+        out.push(p);
+    } }
+    (out, others)
+}
+
+/// Takes every point of a group out of the body by turning the bones that carry it, the least that is enough.
+#[allow(clippy::too_many_arguments)]
+fn touch(g: &[usize], worn: &[&Skin], mo: &Moment, ch: &[Chain], local: &[(Vec3, Quat)], tip: &dyn Fn(&Chain, usize) -> Vec3, gap: f32, soft: f32, now: &mut [Vec<Vec3>], old: &mut [Vec<Vec3>]) {
+    let slot = |c: usize| g.iter().position(|x| *x == c);
+    let mut look: Vec<usize> = (0..worn.len()).collect();
+    for round in 0..6 {
+        // Where every bone of the group stands now.
+        let bones: Vec<Vec<(Vec3, Quat)>> = g.iter().enumerate().map(|(n, i)| stand(&ch[*i], mo.root[*i], local, tip, &now[n])).collect();
+        let mut wish: Vec<Vec<(Vec3, f32)>> = bones.iter().map(|b| vec![(Vec3::ZERO, 0.0); b.len()]).collect();
+        let mut wet = Vec::new();
+        for i in look {
+            let s = worn[i];
+            let mut x = Vec3::ZERO;
+            for (c, k, w, at) in &s.chain { let Some(n) = slot(*c) else { continue }; let (p, q) = bones[n][*k]; x += (p + q * *at) * *w; }
+            for (o, w, at) in &s.other { x += mo.others[*o].transform_point3(*at) * *w; }
+            let Some((d, out, _)) = mo.placed.deep(x, s.skip) else { continue };
+            wet.push(i);
+            let go = out * (d + gap);
+            // A bone also moves what its children carry.
+            let mut part: Vec<(usize, usize, f32)> = Vec::new();
+            for (c, k, w, _) in &s.chain { let Some(n) = slot(*c) else { continue }; for up in 0..=*k {
+                let w = w * if up == *k { 1.0 } else { 0.6 };
+                match part.iter_mut().find(|x| (x.0, x.1) == (n, up)) { Some(x) => x.2 += w, None => part.push((n, up, w)) }
+            } }
+            let sum: f32 = part.iter().map(|(n, k, w)| w * w * (x - bones[*n][*k].0).length_squared()).sum();
+            // Damped, so that a point right at a joint does not ask for a wild turn.
+            let sum = sum + soft * soft;
+            for (n, k, w) in part {
+                let turn = (x - bones[n][k].0).cross(go) * (w / sum);
+                let size = turn.length();
+                let e = &mut wish[n][k];
+                e.0 += turn * size;
+                e.1 += size;
+            }
+        }
+        if wet.is_empty() { break; }
+        for (n, w) in wish.iter().enumerate() { for (k, (v, s)) in w.iter().enumerate() {
+            if *s < 1e-6 { continue; }
+            let turn = (*v / *s).clamp_length_max(0.35);
+            let q = Quat::from_scaled_axis(turn);
+            let p = bones[n][k].0;
+            for j in k..now[n].len() { let to = p + q * (now[n][j] - p); let by = to - now[n][j]; now[n][j] = to; old[n][j] += by * 0.9; }
+        } }
+        look = if round == 0 { (0..worn.len()).collect() } else { wet };
+    }
+}
+
+/// Cloth that hangs around the body only ever opens, like an umbrella, so its strips never pull against each other.
+fn open(g: &[usize], worn: &[&Skin], mo: &Moment, ch: &[Chain], local: &[(Vec3, Quat)], tip: &dyn Fn(&Chain, usize) -> Vec3, now: &mut [Vec<Vec3>], old: &mut [Vec<Vec3>]) {
+    let slot: Vec<Option<usize>> = (0..ch.len()).map(|c| g.iter().position(|x| *x == c)).collect();
+    let hinge: Vec<(Vec3, Vec3)> = g.iter().map(|i| { let (p, q) = mo.root[*i]; (p + q * local[ch[*i].bones[0]].0, q * ch[*i].hinge) }).collect();
+    let reach = ch[g[0]].rest[0].distance(ch[g[0]].rest[ch[g[0]].rest.len() - 1]);
+    let mut look: Vec<usize> = (0..worn.len()).collect();
+    for round in 0..5 {
+        let bones: Vec<Vec<(Vec3, Quat)>> = g.iter().enumerate().map(|(n, i)| stand(&ch[*i], mo.root[*i], local, tip, &now[n])).collect();
+        let mut wish = vec![0.0f32; g.len()];
+        let mut wet = Vec::new();
+        for i in look {
+            let s = worn[i];
+            let still: Vec3 = s.other.iter().map(|(o, w, at)| mo.others[*o].transform_point3(*at) * *w).sum();
+            // The same point after its strips have opened by some angle.
+            let at = |by: f32| s.chain.iter().filter_map(|(c, k, w, at)| { let n = slot[*c]?; let (p, q) = bones[n][*k]; let x = p + q * *at; let (o, a) = hinge[n]; Some((o + Quat::from_axis_angle(a, by) * (x - o)) * *w) }).sum::<Vec3>() + still;
+            // A point next to the hinge cannot be freed by opening, only a point with a lever counts.
+            let x = at(0.0);
+            let lever: f32 = s.chain.iter().filter_map(|(c, _, w, _)| slot[*c].map(|n| { let (o, a) = hinge[n]; let v = x - o; (v - a * v.dot(a)).length() * w })).sum();
+            if lever < reach * 0.3 { continue; }
+            let Some((d0, ..)) = mo.placed.deep(x, s.skip) else { continue };
+            wet.push(i);
+            let (mut by, mut best) = (0.0, (d0, 0.0));
+            while by < 1.7 {
+                by += 0.05;
+                match mo.placed.deep(at(by), s.skip) { None => { best = (0.0, by); break; } Some((d, ..)) => if d < best.0 - 0.001 { best = (d, by); } }
+            }
+            for (c, _, w, _) in &s.chain { if let Some(n) = slot[*c] { if *w > 0.08 { wish[n] = wish[n].max(best.1); } } }
+        }
+        if wet.is_empty() { break; }
+        for (n, by) in wish.iter().enumerate() {
+            if *by < 1e-3 { continue; }
+            let (o, a) = hinge[n];
+            let q = Quat::from_axis_angle(a, *by);
+            for j in 0..now[n].len() { let to = o + q * (now[n][j] - o); old[n][j] += (to - now[n][j]) * 0.95; now[n][j] = to; }
+        }
+        look = if round % 2 == 0 { (0..worn.len()).collect() } else { wet };
+    }
+}
+
+/// Joints and turns of one chain for given ends of its bones.
+fn stand(h: &Chain, (mut p, mut q): (Vec3, Quat), local: &[(Vec3, Quat)], tip: &dyn Fn(&Chain, usize) -> Vec3, now: &[Vec3]) -> Vec<(Vec3, Quat)> {
+    (0..h.bones.len()).map(|k| {
+        p += q * local[h.bones[k]].0;
+        q *= local[h.bones[k]].1;
+        let aim = q * tip(h, k);
+        q = Quat::from_rotation_arc(aim.normalize_or(Vec3::Y), (now[k] - p).normalize_or(Vec3::Y)) * q;
+        (p, q)
+    }).collect()
+}
+
 struct Bar { p: Vec3, q: Vec3, ra: f32, rb: f32, turn: Quat }
 
 /// With `looped` the cloth first plays the whole clip once, so its end flows into its start.
-pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool) -> usize {
+pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &Fields) -> usize {
     let ch = chains(m, r);
     if ch.is_empty() { return 0; }
     let caps = body(m, r);
@@ -112,77 +252,103 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool) -> usize {
     let dt = 1.0 / (c.fps * SUB as f32);
     let steady = (240.0 / (c.fps * SUB as f32)).max(0.1);
     let drop = Vec3::NEG_Y * 9.8 * dt * dt;
-    let mut now: Vec<Vec<Vec3>> = Vec::new();
-    for h in &ch {
-        let (mut p, mut q) = (worlds[0].at(h.parent), worlds[0].rot(h.parent));
-        let mut v = Vec::new();
-        for (k, b) in h.bones.iter().enumerate() { p += q * local[*b].0; q *= local[*b].1; v.push(p + q * tip(h, k)); }
-        now.push(v);
-    }
-    let mut old = now.clone();
     let gap: Vec<Vec<f32>> = ch.iter().map(|h| h.next.map_or(Vec::new(), |o| h.rest[1..].iter().zip(&ch[o].rest[1..]).map(|(a, b)| a.distance(*b)).collect())).collect();
+    let (skin, others) = samples(m, r, b, fields, &ch, &rest_w);
     let still = (c.fps * 0.5) as usize;
     let seq: Vec<usize> = std::iter::repeat_n(0, still).chain(0..if looped { c.frames.len() } else { 0 }).chain(0..c.frames.len()).collect();
     let warm = seq.len() - c.frames.len();
-    for (n, &f) in seq.iter().enumerate() {
-        let f0 = if n == 0 { 0 } else { seq[n - 1] };
-        for s in 1..=SUB {
-            let t = s as f32 / SUB as f32;
-            let at = |i: usize| worlds[f0].at(i).lerp(worlds[f].at(i), t);
-            let rot = |i: usize| worlds[f0].rot(i).slerp(worlds[f].rot(i), t);
-            let bars: Vec<Bar> = caps.iter().map(|k| Bar { p: at(k.a), q: at(k.b), ra: k.ra, rb: k.rb, turn: rot(k.a) }).collect();
-            for (i, h) in ch.iter().enumerate() {
-                let hair = !h.ring;
-                let (mut p, mut q) = (at(h.parent), rot(h.parent));
+    // Every moment between two frames, once for all chains.
+    let moments: Vec<Moment> = (0..seq.len() * SUB).into_par_iter().map(|i| {
+        let (n, s) = (i / SUB, i % SUB + 1);
+        let (f, f0, t) = (seq[n], if n == 0 { 0 } else { seq[n - 1] }, s as f32 / SUB as f32);
+        let mat = |i: usize| {
+            if f == f0 { return worlds[f].m[i]; }
+            let (sc, q0, p0) = worlds[f0].m[i].to_scale_rotation_translation();
+            let (_, q1, p1) = worlds[f].m[i].to_scale_rotation_translation();
+            Mat4::from_scale_rotation_translation(sc, q0.slerp(q1, t), p0.lerp(p1, t))
+        };
+        let of = |i: usize| { let x = mat(i); (x.w_axis.truncate(), x.to_scale_rotation_translation().1) };
+        Moment { placed: fields.place_by(&mat), bars: caps.iter().map(|k| { let (p, turn) = of(k.a); Bar { p, q: of(k.b).0, ra: k.ra, rb: k.rb, turn } }).collect(), root: ch.iter().map(|h| of(h.parent)).collect(), others: others.iter().map(|i| mat(*i)).collect() }
+    }).collect();
+    // Chains that share cloth or stand next to each other are one thing, the rest move on their own.
+    let mut of: Vec<usize> = (0..ch.len()).collect();
+    let mut tie = |a: usize, b: usize| { let (x, y) = (of[a].min(of[b]), of[a].max(of[b])); for v in of.iter_mut() { if *v == y { *v = x; } } };
+    for (i, h) in ch.iter().enumerate() { if let Some(o) = h.next { tie(i, o); } }
+    for p in &skin { for x in &p.chain { if x.2 > 0.05 && p.chain[0].2 > 0.05 { tie(p.chain[0].0, x.0); } } }
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for i in 0..ch.len() { if of[i] == i { groups.push((0..ch.len()).filter(|k| of[*k] == i).collect()); } }
+    let worn: Vec<Vec<&Skin>> = groups.iter().map(|g| skin.iter().filter(|p| p.chain.iter().any(|x| g.contains(&x.0) && x.2 > 0.05)).collect()).collect();
+    let done: Vec<Vec<Vec<(usize, Quat)>>> = groups.par_iter().zip(&worn).map(|(g, worn)| {
+        let mut now: Vec<Vec<Vec3>> = g.iter().map(|i| {
+            let h = &ch[*i];
+            let (mut p, mut q) = moments[0].root[*i];
+            h.bones.iter().enumerate().map(|(k, b)| { p += q * local[*b].0; q *= local[*b].1; p + q * tip(h, k) }).collect()
+        }).collect();
+        let mut old = now.clone();
+        let mut frames = Vec::with_capacity(seq.len() - warm);
+        for n in 0..seq.len() {
+            for s in 0..SUB {
+                let mo = &moments[n * SUB + s];
+                for (g, i) in g.iter().enumerate() {
+                    let h = &ch[*i];
+                    let hair = !h.ring;
+                    let (mut p, mut q) = mo.root[*i];
+                    for k in 0..h.bones.len() {
+                        let b = h.bones[k];
+                        p += q * local[b].0;
+                        q *= local[b].1;
+                        let aim = q * tip(h, k);
+                        let l = aim.length().max(1e-5);
+                        let x = now[g][k];
+                        let keep = if hair { 0.95f32 } else { 0.91 }.powf(steady);
+                        let mut y = x + (x - old[g][k]) * keep + drop;
+                        let pull = if hair { 0.14 - 0.05 * k.min(1) as f32 } else { 0.17 - 0.07 * k.min(1) as f32 };
+                        y = y.lerp(p + aim, 1.0 - (1.0 - pull).powf(steady));
+                        if h.ring { for _ in 0..4 {
+                            y = push(y, &mo.bars, &own[*i][k], true, k == 0);
+                            y = p + (y - p).normalize_or(aim / l) * l;
+                        } }
+                        old[g][k] = x;
+                        now[g][k] = y;
+                        q = Quat::from_rotation_arc(aim / l, (y - p) / l) * q;
+                    }
+                }
+                if ch[g[0]].ring { for _ in 0..3 { for (a_i, i) in g.iter().enumerate() {
+                    let Some(o) = ch[*i].next else { continue };
+                    let Some(b_i) = g.iter().position(|x| *x == o) else { continue };
+                    for k in 0..now[a_i].len() {
+                        let (a, b) = (now[a_i][k], now[b_i][k]);
+                        let d = b - a;
+                        let n = d.length().max(1e-6);
+                        let e = d / n * (n - n.clamp(gap[*i][k] * 0.7, gap[*i][k] * 1.35)) * 0.25;
+                        let c0 = (a + b) * 0.5;
+                        let out = (push(c0, &mo.bars, &mid[*i][k], true, false) - c0) * 0.6;
+                        now[a_i][k] = a + e + out;
+                        now[b_i][k] = b - e + out;
+                    }
+                } } }
+                if ch[g[0]].ring { open(g, worn, mo, &ch, &local, &tip, &mut now, &mut old); } else { touch(g, worn, mo, &ch, &local, &tip, 0.0015 * unit, 0.03 * unit, &mut now, &mut old); }
+            }
+            if n < warm { continue; }
+            let mo = &moments[n * SUB + SUB - 1];
+            let mut pose = Vec::new();
+            for (g, i) in g.iter().enumerate() {
+                let h = &ch[*i];
+                let (mut p, mut q) = mo.root[*i];
                 for k in 0..h.bones.len() {
                     let b = h.bones[k];
                     p += q * local[b].0;
-                    q *= local[b].1;
-                    let aim = q * tip(h, k);
-                    let l = aim.length().max(1e-5);
-                    let x = now[i][k];
-                    let keep = if hair { 0.95f32 } else { 0.91 }.powf(steady);
-                    let mut y = x + (x - old[i][k]) * keep + drop;
-                    let pull = if hair { 0.14 - 0.05 * k.min(1) as f32 } else { 0.17 - 0.07 * k.min(1) as f32 };
-                    y = y.lerp(p + aim, 1.0 - (1.0 - pull).powf(steady));
-                    for _ in 0..4 {
-                        y = push(y, &bars, &own[i][k], h.ring, k == 0);
-                        y = p + (y - p).normalize_or(aim / l) * l;
-                    }
-                    old[i][k] = x;
-                    now[i][k] = y;
-                    q = Quat::from_rotation_arc(aim / l, (y - p) / l) * q;
+                    let base = q * local[b].1;
+                    let aim = base * tip(h, k);
+                    let turned = Quat::from_rotation_arc(aim.normalize_or(Vec3::Y), (now[g][k] - p).normalize_or(Vec3::Y)) * base;
+                    pose.push((b, (q.inverse() * turned).normalize()));
+                    q = turned;
                 }
             }
-            for _ in 0..3 {
-                for i in 0..ch.len() {
-                    let Some(o) = ch[i].next else { continue };
-                    for k in 0..now[i].len() {
-                        let (a, b) = (now[i][k], now[o][k]);
-                        let d = b - a;
-                        let n = d.length().max(1e-6);
-                        let e = d / n * (n - n.clamp(gap[i][k] * 0.7, gap[i][k] * 1.35)) * 0.25;
-                        let c0 = (a + b) * 0.5;
-                        let out = (push(c0, &bars, &mid[i][k], true, false) - c0) * 0.6;
-                        now[i][k] = a + e + out;
-                        now[o][k] = b - e + out;
-                    }
-                }
-            }
+            frames.push(pose);
         }
-        if n < warm { continue; }
-        for (i, h) in ch.iter().enumerate() {
-            let (mut p, mut q) = (worlds[f].at(h.parent), worlds[f].rot(h.parent));
-            for k in 0..h.bones.len() {
-                let b = h.bones[k];
-                p += q * local[b].0;
-                let base = q * local[b].1;
-                let aim = base * tip(h, k);
-                let turned = Quat::from_rotation_arc(aim.normalize_or(Vec3::Y), (now[i][k] - p).normalize_or(Vec3::Y)) * base;
-                c.frames[f].local[b].r = (q.inverse() * turned).normalize();
-                q = turned;
-            }
-        }
-    }
+        frames
+    }).collect();
+    for g in done { for (f, pose) in g.into_iter().enumerate() { for (b, q) in pose { c.frames[f].local[b].r = q; } } }
     ch.len()
 }

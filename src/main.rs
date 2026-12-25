@@ -3,6 +3,7 @@ macro_rules! say { ($($x:tt)*) => {{ use std::io::Write; let _ = writeln!(std::i
 
 mod air;
 mod arms;
+mod avoid;
 mod balance;
 mod check;
 mod cloth;
@@ -10,6 +11,7 @@ mod demo;
 mod export;
 mod face;
 mod feet;
+mod field;
 mod fill;
 mod gait;
 mod hand;
@@ -23,6 +25,7 @@ mod render;
 mod rhythm;
 mod rig;
 mod solve;
+mod touch;
 use glam::Vec3;
 use rayon::prelude::*;
 use std::{path::Path, time::Instant};
@@ -145,7 +148,7 @@ fn run() -> Res<()> {
         c.frames = c.frames[a..b].to_vec();
     }
     let shot = |w: usize, h: usize| Shot { yaw: num("--yaw", 60.0), pitch: num("--pitch", 5.0), at, span: num("--span", if at.is_some() { 0.3 } else { 1.25 }), w, h };
-    if let Some(x) = rest.first().filter(|x| x.starts_with("--") && *x != "--json" && !matches!(cmd.as_str(), "look" | "check" | "rig")) { return Err(format!("expected a file name before {x}").into()); }
+    if let Some(x) = rest.first().filter(|x| x.starts_with("--") && *x != "--json" && !matches!(cmd.as_str(), "look" | "check" | "touch" | "rig")) { return Err(format!("expected a file name before {x}").into()); }
     match cmd.as_str() {
         "look" => {
             let shots: Vec<_> = [0.0, 45.0, 90.0, 180.0].iter().map(|&y| view(&m, &r, &m.rest(), Shot { yaw: y, ..shot(480, 560) })).collect();
@@ -214,20 +217,21 @@ fn run() -> Res<()> {
                 feet::steps(&m, &r, &clip, &marks, &mut told);
                 feet::plant(&m, &r, &mut clip, &mo.contacts, &told, &marks, false);
                 if balance::hold(&m, &r, &mut clip) { feet::plant(&m, &r, &mut clip, &mo.contacts, &told, &marks, false); }
-                let caps = cloth::body(&m, &r);
-                arms::clear(&m, &r, &mut clip, &caps, &[]);
+                let body = touch::Body::of(&m, &r);
+                let fields = field::Fields::of(&m, &r, &body);
+            avoid::clear(&m, &r, &mut clip, &body, &fields, avoid::Free::All);
                 if let (Some(p), Some(node)) = (&thing, held) {
                     let far = prop::second_hand(&m, &r, &mut clip, p, node)?;
                     if far > 0.01 { say!("  the second hand misses the handle by up to {:.0} cm: bring the hands closer", far * 100.0); }
                 }
-                if thing.is_some() { arms::clear(&m, &r, &mut clip, &caps, &['l', 'r']); }
+                if thing.is_some() { avoid::clear(&m, &r, &mut clip, &body, &fields, avoid::Free::ArmsTurn); }
                 let snap = num("--snap", 0.0);
                 if snap > 0.0 {
                     let at = rhythm::snap(&m, &r, &mut clip, snap);
                     if seed == o.seed { say!("  keys now at {}", marks.iter().map(|k| format!("{:.2}", at[*k] / clip.fps + keys[0].t)).collect::<Vec<_>>().join(", ")); }
                 }
                 for n in { let mut f = mood.clone().unwrap_or_default(); f.shift(-keys[0].t); face::act(&m, &r, &mut clip, &f)? } { say!("  {n}"); }
-                let chains = cloth::follow(&m, &r, &mut clip, false);
+                let chains = cloth::follow(&m, &r, &mut clip, false, &body, &fields);
                 let score: f32 = check::run(&m, &r, &clip).iter().map(|p| 1.0 + p.amount / if p.unit == "cm" { 4.0 } else { 60.0 }).sum();
                 if takes > 1 { say!("  take {seed}: {score:.1}"); }
                 if best.as_ref().is_none_or(|b| score < b.0) { best = Some((score, seed, clip, note, chains)); }
@@ -244,7 +248,9 @@ fn run() -> Res<()> {
             let o = gait::Walk { gait: opt("--gait").cloned().unwrap_or_else(|| "walk".into()), speed: num("--speed", 1.0), time: num("--time", 3.0), seed: num("--seed", 1.0) as u64 };
             let mut clip = gait::walk(&m, &r, &o)?;
             feet::plant(&m, &r, &mut clip, &[], &[], &[], false);
-            let chains = cloth::follow(&m, &r, &mut clip, false);
+            let body = touch::Body::of(&m, &r);
+            let fields = field::Fields::of(&m, &r, &body);
+            let chains = cloth::follow(&m, &r, &mut clip, false, &body, &fields);
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
             say!("{out}: {} on {} legs, {} followers, {} ms", o.gait, r.legs.len(), chains, t.elapsed().as_millis());
         }
@@ -271,10 +277,12 @@ fn run() -> Res<()> {
                 hands(&m, &r, &mut clip, &[k.clone(), solve::Key { t: 1e6, ..k }])?;
             }
             feet::plant(&m, &r, &mut clip, &[], &[], &[], looped);
-            arms::clear(&m, &r, &mut clip, &cloth::body(&m, &r), &[]);
+            let body = touch::Body::of(&m, &r);
+            let fields = field::Fields::of(&m, &r, &body);
+            avoid::clear(&m, &r, &mut clip, &body, &fields, avoid::Free::All);
             if !looped { rhythm::snap(&m, &r, &mut clip, num("--snap", 0.0)); }
             if looped { limb::close_loop(&mut clip); }
-            cloth::follow(&m, &r, &mut clip, looped);
+            cloth::follow(&m, &r, &mut clip, looped, &body, &fields);
             if looped { limb::close_loop(&mut clip); }
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
             say!("{out}: {before} problems before, {} after, {} ms{}", check::run(&m, &r, &clip).len(), t.elapsed().as_millis(), if looped { "; kept as a loop" } else { "" });
@@ -284,6 +292,31 @@ fn run() -> Res<()> {
             for c in m.clips.iter().filter(|c| opt("--clip").is_none_or(|n| *n == c.name)) {
                 if rest.iter().any(|x| x == "--json") { say!("{}", serde_json::json!({"clip": c.name, "problems": check::run(&m, &r, c)})); }
                 else { say!("{} ({} frames)", c.name, c.frames.len()); report(&m, &r, c); }
+            }
+        }
+        "touch" => {
+            let body = touch::Body::of(&m, &r);
+            for c in m.clips.iter().filter(|c| opt("--clip").is_none_or(|n| *n == c.name)) {
+                let h = body.hits(&m, &r, c);
+                say!("{} ({} frames): {} pairs, {} ms", c.name, c.frames.len(), h.len(), t.elapsed().as_millis());
+                for x in &h { say!("  frame {:>3}  {} {} {} {:.1} cm, {} frames  [{}]", x.frame, body.parts[x.a].name, x.how, body.parts[x.b].name, x.depth * 100.0, x.frames, m.nodes[x.bone].name); }
+                if let Some(out) = opt("--show") {
+                    // The worst places close up, each from two sides, with a mark on the spot.
+                    let front = r.forward.x.atan2(r.forward.z).to_degrees();
+                    let shots: Vec<_> = h.iter().take(num("--count", 8.0) as usize).flat_map(|x| {
+                        let p = &c.frames[x.frame];
+                        let hip = m.world(p)[r.roles["hips"]].w_axis.truncate();
+                        let d = x.at - hip;
+                        let yaw = d.x.atan2(d.z).to_degrees();
+                        let yaw = if Vec3::new(d.x, 0.0, d.z).length() < 0.04 * r.height { front } else { yaw };
+                        [-35.0f32, 35.0].map(|a| {
+                            let mut s = render::draw(&m, p, render::Camera { yaw: yaw + a, pitch: 8.0, center: x.at, height: r.height * num("--span", 0.24), floor: r.floor }, 330, 330);
+                            render::ring(&mut s, 165, 165, 26);
+                            s
+                        })
+                    }).collect();
+                    if !shots.is_empty() { render::save(&render::sheet(&shots, 6.min(shots.len())), Path::new(out))?; }
+                }
             }
         }
         "sheet" => {
