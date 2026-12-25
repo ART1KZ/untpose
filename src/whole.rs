@@ -17,7 +17,9 @@ pub struct Second { hand: usize, at: Vec3, axis: Vec3, thing: usize, down: Vec3 
 
 /// What the motion has to do. Everything it leaves open stays as the source moves.
 #[derive(Default)]
-pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, pub looks: Vec<(usize, Vec3, f32)>, pub stands: Vec<Stand>, pub second: Option<Second>,
+pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, pub looks: Vec<(usize, Vec3, f32)>, pub stands: Vec<Stand>,
+    /// Hands that lie on the own body, from one frame to another.
+    pub lays: Vec<(usize, usize, crate::places::Lay)>, pub second: Option<Second>,
     /// Where a held thing points between two keys that say it, within a cone: the source knows nothing of a sword in the hand.
     pub blades: Vec<(usize, usize, Vec3)>,
     /// The frames are separate poses, not a motion.
@@ -113,7 +115,7 @@ struct Joint { node: usize, stay: Mat3 }
 struct Limb { skin: Vec<Skin> }
 struct Skin { bone: usize, at: Vec3, skip: u128, limits: usize, part: usize }
 
-struct Body1 { joints: Vec<Joint>, chain: Vec<Vec<usize>>, hips: usize, limbs: Vec<Limb>, limits: Vec<Vec<f32>>, bends: Vec<([usize; 3], Vec3)>, ranges: Vec<Range>, sticks: Vec<Option<(usize, Vec3)>>, roots: Vec<usize>, pairs: Vec<(usize, usize)>, arms: usize, bears: Vec<bool>, soles: Vec<feet::Sole>, unit: f32, floor: f32 }
+struct Body1 { joints: Vec<Joint>, chain: Vec<Vec<usize>>, hips: usize, limbs: Vec<Limb>, limits: Vec<Vec<f32>>, bends: Vec<([usize; 3], Vec3)>, ranges: Vec<Range>, sticks: Vec<Option<(usize, Vec3)>>, roots: Vec<usize>, pairs: Vec<(usize, usize)>, bears: Vec<bool>, reaches: Vec<bool>, soles: Vec<feet::Sole>, unit: f32, floor: f32 }
 
 fn stiff(role: &str) -> Option<[f32; 3]> {
     let base = role.split('.').next().unwrap_or(role);
@@ -215,8 +217,10 @@ impl Body1 {
         let pairs = r.legs.iter().flat_map(|x| r.legs.iter().map(move |y| (x.bones[0], y.bones[0]))).filter(|(x, y)| (w.at(*x) - w.at(*y)).normalize_or_zero().dot(across).abs() > 0.8)
             .filter_map(|(x, y)| Some((part_of(x)?, part_of(y)?))).filter(|(p, q)| p != q && !b.sewn[*p][*q]).collect();
         // Legs carry the body: with everything that hangs from them.
-        let bears = (0..m.nodes.len()).map(|i| { let mut k = Some(i); while let Some(j) = k { if r.legs.iter().any(|l| l.bones[0] == j) { return true; } k = m.nodes[j].parent; } false }).collect();
-        Body1 { pairs, arms, bears, joints, chain, hips, limbs, limits, bends, ranges, sticks: b.sticks(m), roots: b.parts.iter().map(|p| p.bones[0]).collect(), soles: feet::soles(m, r), unit, floor: r.floor }
+        let under = |roots: &[usize]| -> Vec<bool> { (0..m.nodes.len()).map(|i| { let mut k = Some(i); while let Some(j) = k { if roots.contains(&j) { return true; } k = m.nodes[j].parent; } false }).collect() };
+        let bears = under(&r.legs.iter().map(|l| l.bones[0]).collect::<Vec<_>>());
+        let reaches = under(&["arm.l", "arm.r"].iter().filter_map(|x| r.get(x)).filter(|x| !bears[*x]).collect::<Vec<_>>());
+        Body1 { pairs, bears, reaches, joints, chain, hips, limbs, limits, bends, ranges, sticks: b.sticks(m), roots: b.parts.iter().map(|p| p.bones[0]).collect(), soles: feet::soles(m, r), unit, floor: r.floor }
     }
 
     fn size(&self) -> usize { 3 + self.joints.len() * 3 }
@@ -494,9 +498,10 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 let st = Stance::of(m, &b, w);
                 for l in 0..b.limbs.len() { for h in hits(&b, l, w, &placed[i], &sides, i) {
                     let mut row = st.row();
-                    st.point(&mut row, h.bone, h.x, h.n);
-                    // An arm gives way to a leg, not the leg that carries the body to the arm.
-                    st.point(&mut row, h.other, h.x, -h.n * if l < b.arms && b.bears[h.other] { 0.1 } else { 1.0 });
+                    // An arm gives way to a leg, whichever of the two noticed the other: the leg carries the body.
+                    let share = |me: usize, it: usize| if b.bears[me] && b.reaches[it] { 0.05 } else { 1.0 };
+                    st.point(&mut row, h.bone, h.x, h.n * share(h.bone, h.other));
+                    st.point(&mut row, h.other, h.x, -h.n * share(h.other, h.bone));
                     sum.add(&row, h.over, 22.0 / unit, u);
                 } }
                 if k > 0 { continue; }
@@ -577,6 +582,20 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                         st.turn(&mut row, x.bone, v, a, 99);
                         st.turn(&mut row, x.base, v, -a, 99);
                         sum.add(&row, (to - v).dot(a), 6.0, 0.0);
+                    }
+                }
+                for (_, _, l) in plan.lays.iter().filter(|l| f >= l.0 && f <= l.1) {
+                    let (x, y) = (w.m[l.hand].transform_point3(l.at), w.m[l.bone].transform_point3(l.spot));
+                    let both = b.chain[l.hand].iter().rev().find(|j| b.chain[l.bone].contains(j)).map_or(b.hips, |j| b.joints[*j].node);
+                    let (palm, out) = (w.rot(l.hand) * l.palm, w.rot(l.bone) * -l.out);
+                    let (along, fingers) = (w.rot(l.hand) * l.along, w.rot(l.bone) * l.fingers);
+                    for a in AXES {
+                        let mut row = st.row();
+                        st.point(&mut row, l.hand, x, a);
+                        // Only the arm that touches moves: nobody turns the head to suit a palm.
+                        st.point(&mut row, both, y, -a);
+                        sum.add(&row, (y - x).dot(a), 32.0 / unit, 0.0);
+                        for (v, to, weight) in [(palm, out, 4.0), (along, fingers, 2.0)] { let mut row = st.row(); st.turn(&mut row, l.hand, v, a, 3); sum.add(&row, (to - v).dot(a), weight, 0.0); }
                     }
                 }
                 if let Some(s) = &plan.second {
@@ -750,6 +769,24 @@ pub fn unturned(m: &Model, r: &Rig, c: &Clip, plan: &Plan) -> Vec<String> {
 /// How far the head is from the pelvis on the person of the keys.
 const HEAD: f32 = 0.6;
 
+/// Where keys lay a hand on the body. The same place in two keys in a row keeps it there all the time between.
+pub fn lays(m: &Model, r: &Rig, body: &Body, keys: &[Key], marks: &[usize]) -> Vec<(usize, usize, crate::places::Lay)> {
+    let mut out: Vec<(usize, usize, crate::places::Lay)> = Vec::new();
+    for s in ['l', 'r'] {
+        let mut last: Option<&str> = None;
+        for (k, f) in keys.iter().zip(marks) {
+            let now = if s == 'l' { k.touch_l.as_deref() } else { k.touch_r.as_deref() };
+            match now {
+                Some(n) if last == now => if let Some(l) = out.last_mut() { let _ = n; l.1 = *f; },
+                Some(n) => if let Some(l) = crate::places::Lay::of(m, r, body, n, s) { out.push((*f, *f, l)); },
+                None => {}
+            }
+            last = now;
+        }
+    }
+    out
+}
+
 pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thing: Option<usize>, apart: bool) -> Plan {
     let rest = World::of(m, &m.rest());
     let hips = r.roles["hips"];
@@ -766,6 +803,7 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
         for (role, to, weight, name) in [("hips", key.hips, 20.0, "hips"), ("head", key.head, 15.0, "head"), ("hand.l", key.hand_l, 30.0, "hand.l"), ("hand.r", key.hand_r, 30.0, "hand.r"),
             ("forearm.l", key.elbow_l, 8.0, "elbow.l"), ("forearm.r", key.elbow_r, 8.0, "elbow.r"), ("shin.l", key.knee_l, 8.0, "knee.l"), ("shin.r", key.knee_r, 8.0, "knee.r")] {
             let (Some(to), Some(bone)) = (to, r.get(role)) else { continue };
+            if name == "hand.l" && key.touch_l.is_some() || name == "hand.r" && key.touch_r.is_some() { continue; }
             let mut to = place(to);
             // The head is as far from the pelvis as it is on this body.
             if let (Some(hips_at), Some(h)) = (key.hips, key.head.filter(|_| name == "head")) {
@@ -898,24 +936,26 @@ mod tests {
     }
 
     #[test]
-    fn an_arm_gives_way_to_a_leg() {
+    fn arms_give_way_to_legs() {
         let (m, r) = person("yield");
-        // The right arm hangs so far inwards that the hand is in the thigh.
+        // Both arms hang so far inwards that the hands are in the thighs. Alike on both sides, so nothing else moves the legs.
         let mut p = m.rest();
-        let w = World::of(&m, &p);
-        let arm = r.get("arm.r").unwrap();
-        let hand = r.get("hand.r").unwrap();
-        let down = w.at(r.get("knee.r").or(r.get("shin.r")).unwrap()) - w.at(arm);
-        crate::limb::set_rot(&m, &mut p, &w, arm, Quat::from_rotation_arc((w.at(hand) - w.at(arm)).normalize(), down.normalize()) * w.rot(arm));
+        let at = |p: &Pose, x: &str| World::of(&m, p).at(r.get(x).unwrap());
+        for side in ["l", "r"] {
+            let w = World::of(&m, &p);
+            let (arm, hand) = (r.get(&format!("arm.{side}")).unwrap(), r.get(&format!("hand.{side}")).unwrap());
+            let down = at(&p, &format!("shin.{side}")) - w.at(arm);
+            crate::limb::set_rot(&m, &mut p, &w, arm, Quat::from_rotation_arc((w.at(hand) - w.at(arm)).normalize(), down.normalize()) * w.rot(arm));
+        }
+        let wide = |p: &Pose| at(p, "shin.l").distance(at(p, "shin.r"));
+        let was = wide(&p);
         let mut c = Clip::new("hang", 30.0, vec![p; 30]);
         let body = Body::of(&m, &r);
-        let deep = |c: &Clip| check::run(&m, &r, c, &body).iter().filter(|p| p.part.contains("right") && p.into.as_ref().is_some_and(|x| x.contains("thigh"))).map(|p| p.amount).fold(0.0, f32::max);
-        assert!(deep(&c) > 3.0, "the hand has to begin in the thigh: {}", deep(&c));
-        let thigh = r.get("thigh.r").unwrap();
-        let was = c.frames[15].local[thigh].r;
+        let deep = |c: &Clip| check::run(&m, &r, c, &body).iter().filter(|p| p.part.contains("hand") && p.into.as_ref().is_some_and(|x| x.contains("thigh"))).map(|p| p.amount).fold(0.0, f32::max);
+        assert!(deep(&c) > 3.0, "the hands have to begin in the thighs: {}", deep(&c));
         solve_long(&m, &r, &mut c, &body, &Fields::of(&m, &r, &body));
-        let turned = was.angle_between(c.frames[15].local[thigh].r).to_degrees();
-        assert!(deep(&c) < 1.5 && turned < 10.0, "the hand is still {:.1} cm deep, the thigh turned {turned:.1} degrees", deep(&c));
+        let moved = (wide(&c.frames[15]) - was).abs() * 100.0;
+        assert!(deep(&c) < 1.5 && moved < 1.5, "the hands are still {:.1} cm deep, the knees moved {moved:.1} cm", deep(&c));
     }
 
     #[test]

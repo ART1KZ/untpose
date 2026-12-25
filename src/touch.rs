@@ -16,6 +16,8 @@ pub struct Part {
     pub kind: Kind,
     /// Bones it stands on, from the body outwards.
     pub bones: Vec<usize>,
+    /// The bone from which hair or cloth hangs.
+    pub holder: Option<usize>,
     /// (mesh, vertex)
     pub verts: Vec<(u32, u32)>,
     tris: Vec<(u32, [u32; 3])>,
@@ -35,6 +37,10 @@ pub fn fleshy(name: &str) -> bool { crate::rig::words(name).iter().any(|w| ["bus
 
 fn main_bone(s: &[(u32, f32); 4]) -> usize { s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |x| x.0 as usize) }
 
+impl Part {
+    pub fn triangles<'a>(&'a self, s: &'a [Vec<Vec3>]) -> impl Iterator<Item = [Vec3; 3]> + 'a { self.tris.iter().map(|(k, t)| t.map(|i| s[*k as usize][i as usize])) }
+}
+
 impl Body {
     pub fn of(m: &Model, r: &Rig) -> Body {
         let n = m.nodes.len();
@@ -43,7 +49,7 @@ impl Body {
         let mut add = |name: &str, kind: Kind, bones: Vec<usize>, owner: &mut Vec<Option<usize>>| {
             if bones.is_empty() { return; }
             for b in &bones { owner[*b] = Some(parts.len()); }
-            parts.push(Part { name: name.to_owned(), kind, bones, verts: Vec::new(), tris: Vec::new() });
+            parts.push(Part { name: name.to_owned(), kind, bones, holder: None, verts: Vec::new(), tris: Vec::new() });
         };
         let own = |list: &[&str]| -> Vec<usize> { m.order.iter().copied().filter(|i| r.roles.iter().any(|(k, v)| v == i && list.iter().any(|x| k == x || k.split('.').next() == Some(*x) && !x.contains('.') && !k.ends_with(".l") && !k.ends_with(".r")))).collect() };
         add("the body", Kind::Solid, own(&["hips", "spine", "chest", "upperchest", "neck", "clavicle.l", "clavicle.r"]), &mut owner);
@@ -68,6 +74,7 @@ impl Body {
         // Followers: what hangs from the head is hair, the rest is cloth, a tail or a strap.
         let head = r.get("head");
         let mut hair = Vec::new();
+        let mut holders: Vec<usize> = Vec::new();
         let mut hung: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
         for &i in &m.order {
             if owner[i].is_some() || !r.loose.contains(&i) { continue; }
@@ -81,9 +88,13 @@ impl Body {
             if from.is_some() && from == head { hair.push(i); } else { hung.entry(from.unwrap_or(0)).or_default().push(i); }
         }
         add("the hair", Kind::Hair, hair, &mut owner);
-        for (from, bones) in hung { let name = format!("what hangs from {}", m.nodes[from].name); add(&name, Kind::Cloth, bones, &mut owner); }
+        // Files tie the strips of one skirt to the pelvis and to both thighs. What hangs from one thigh alone is a strap.
+        if let (Some(l), Some(r), Some(hips)) = (r.get("thigh.l"), r.get("thigh.r"), r.get("hips")) { if hung.contains_key(&l) && hung.contains_key(&r) { for side in [l, r] { let v = hung.remove(&side).unwrap_or_default(); hung.entry(hips).or_default().extend(v); } } }
+        for (from, bones) in hung { let name = format!("what hangs from {}", m.nodes[from].name); add(&name, Kind::Cloth, bones, &mut owner); holders.push(from); }
         if let Some(p) = m.find("livebone-prop").filter(|p| m.meshes.iter().any(|x| x.node == *p)) { add("the held thing", Kind::Prop, vec![p], &mut owner); }
         for &i in &m.order { if owner[i].is_none() { owner[i] = m.nodes[i].parent.and_then(|p| owner[p]); } }
+        let mut holders = holders.into_iter();
+        for p in &mut parts { p.holder = match p.kind { Kind::Hair => head, Kind::Cloth => holders.next(), _ => None }; }
 
         for (k, mesh) in m.meshes.iter().enumerate() {
             let of: Vec<Option<usize>> = if mesh.skin.is_empty() { vec![owner[mesh.node]; mesh.pos.len()] } else { mesh.skin.iter().map(|s| owner[main_bone(s)]).collect() };
@@ -96,6 +107,19 @@ impl Body {
                 for (i, l) in lock.iter().enumerate() { let e = count.entry(*l).or_default(); e.0 += 1; if of[i] == Some(h) { e.1 += 1; } }
                 of.iter().enumerate().map(|(i, x)| { let (all, hairy) = count[&lock[i]]; if hairy * 5 > all { Some(h) } else { *x } }).collect()
             } _ => of };
+            // The same with a skirt: its upper part often moves with the hips and the thighs, but it is no skin of theirs.
+            let cloth: Vec<usize> = (0..parts.len()).filter(|p| parts[*p].kind == Kind::Cloth && of.contains(&Some(*p))).collect();
+            let of = if cloth.is_empty() { of } else {
+                let piece = islands(mesh);
+                let mut count: std::collections::HashMap<u32, (usize, Vec<usize>)> = Default::default();
+                for (i, l) in piece.iter().enumerate() { let e = count.entry(*l).or_insert_with(|| (0, vec![0; cloth.len()])); e.0 += 1; if let Some(c) = cloth.iter().position(|c| of[i] == Some(*c)) { e.1[c] += 1; } }
+                let low: Vec<Option<usize>> = ["hips", "thigh.l", "thigh.r"].iter().map(|x| r.get(x)).collect();
+                of.iter().enumerate().map(|(i, x)| {
+                    let (all, by) = &count[&piece[i]];
+                    let Some((c, most)) = by.iter().enumerate().max_by_key(|x| x.1) else { return *x };
+                    if *most * 5 > *all && low.contains(&Some(main_bone(&mesh.skin[i]))) { Some(cloth[c]) } else { *x }
+                }).collect()
+            };
             for (i, p) in of.iter().enumerate() { if let Some(p) = p { parts[*p].verts.push((k as u32, i as u32)); } }
             for t in &mesh.tris {
                 let v = t.map(|i| of[i as usize]);
@@ -173,9 +197,12 @@ impl Body {
     }
 
     /// Points of `a` inside the solid `b` in one frame: how deep the deepest one is, and where.
-    fn into(&self, a: usize, b: usize, s: &[Vec<Vec3>], solid: &Solid, w: &World, unit: f32) -> Option<(f32, Vec3, usize)> {
+    fn into(&self, a: usize, b: usize, s: &[Vec<Vec3>], solids: &[Option<Solid>], w: &World, unit: f32) -> Option<(f32, Vec3, usize)> {
+        let solid = solids[b].as_ref()?;
         let rest = &self.inside_at_rest[a][b];
         let near = self.joined[a][b];
+        // Cloth that a raised thigh presses against the belly has nowhere to be: in that fold it may disappear.
+        let fold: Vec<&Solid> = if self.parts[a].kind == Kind::Cloth && self.trunk(b) { (0..self.parts.len()).filter(|p| self.parts[*p].name.ends_with("thigh")).filter_map(|p| solids[p].as_ref()).collect() } else { Vec::new() };
         let part = &self.parts[a];
         // Next to a shared joint flesh folds into flesh; further away it may not.
         let hinge = near.then(|| w.at(self.joint[a][b]));
@@ -183,6 +210,7 @@ impl Body {
         let deep: Vec<(f32, Vec3, usize)> = part.verts.iter().enumerate().filter(|(i, _)| !rest.get(*i).copied().unwrap_or(false))  .filter_map(|(i, v)| {
             let p = s[v.0 as usize][v.1 as usize];
             if !solid.near(p) || hinge.is_some_and(|h| h.distance(p) < soft) || !solid.holds(p) { return None; }
+            if fold.iter().any(|t| t.nearer(p, 0.03 * unit) || t.holds(p)) { return None; }
             Some((solid.depth(p), p, i))
         }).collect();
         // One stray point is noise of the mesh, three are a hole somebody sees.
@@ -220,8 +248,8 @@ impl Body {
         Balls { small: tris.chunks(8).map(around).collect(), big: tris.chunks(64).map(around).collect(), tris }
     }
 
-    /// Where the skin goes through the cloth: the places, the way out of the skin and which triangles of the cloth.
-    fn cuts(skin: &Balls, cloth: &Balls, but: Option<&HashSet<usize>>) -> Vec<(Vec3, Vec3, usize)> {
+    /// Where the skin goes through the cloth.
+    fn cuts(skin: &Balls, cloth: &Balls, but: Option<&HashSet<usize>>) -> Vec<Cut> {
         let meet = |a: &(Vec3, f32), b: &(Vec3, f32)| a.0.distance_squared(b.0) <= (a.1 + b.1) * (a.1 + b.1);
         let mut out = Vec::new();
         for (i, x) in cloth.big.iter().enumerate() { for (j, y) in skin.big.iter().enumerate() {
@@ -230,9 +258,9 @@ impl Body {
                 if !meet(x, y) { continue; }
                 for (i, t) in cloth.tris.iter().enumerate().skip(i * 8).take(8) {
                     if but.is_some_and(|x| x.contains(&i)) { continue; }
-                    for o in skin.tris.iter().skip(j * 8).take(8) {
+                    for (j, o) in skin.tris.iter().enumerate().skip(j * 8).take(8) {
                         let edges = |x: &[Vec3; 3], y: &[Vec3; 3]| [(0, 1), (1, 2), (2, 0)].iter().find_map(|(j, k)| pierce(x[*j], x[*k], *y));
-                        if let Some(at) = edges(o, t).or_else(|| edges(t, o)) { out.push((at, (o[1] - o[0]).cross(o[2] - o[0]).normalize_or_zero(), i)); }
+                        if let Some(at) = edges(o, t).or_else(|| edges(t, o)) { out.push(Cut { at, out: (o[1] - o[0]).cross(o[2] - o[0]).normalize_or_zero(), cloth: i, skin: j }); }
                     }
                 }
             } }
@@ -240,12 +268,51 @@ impl Body {
         out
     }
 
+    /// Legs and cloth, and the triangles of the cloth that the skin of the leg goes through as the figure is drawn.
+    fn sewn_in(&self, m: &Model, r: &Rig) -> Vec<(usize, usize, HashSet<usize>)> {
+        let n = self.parts.len();
+        // Cloth is often sewn through the skin at the waist: what is so at rest stays so.
+        let rest = self.shape(m, &m.rest());
+        let legs: Vec<usize> = (0..n).filter(|i| self.parts[*i].kind == Kind::Solid && self.parts[*i].bones.iter().any(|b| r.legs.iter().any(|l| l.bones.contains(b)))).collect();
+        legs.iter().flat_map(|a| (0..n).filter(|b| self.parts[*b].kind == Kind::Cloth).map(|b| (*a, b))).map(|(a, b)| (a, b, Body::cuts(&self.balls(a, &rest), &self.balls(b, &rest), None).into_iter().map(|x| x.cloth).collect())).collect()
+    }
+
+    /// Where a leg can be seen through cloth, frame by frame: which triangle of the cloth, and how far the skin is out there.
+    pub fn pokes(&self, m: &Model, r: &Rig, c: &Clip) -> Vec<Vec<(u32, [u32; 3], f32)>> {
+        let unit = r.height / 1.65;
+        let sewn = self.sewn_in(m, r);
+        c.frames.par_iter().map(|p| {
+            if sewn.is_empty() { return Vec::new(); }
+            let s = self.shape(m, p);
+            // Most of the time nothing meets: only then is the rest of the body needed to tell what can be seen.
+            let some: std::collections::BTreeMap<usize, Balls> = sewn.iter().flat_map(|x| [x.0, x.1]).collect::<std::collections::BTreeSet<_>>().into_iter().map(|p| (p, self.balls(p, &s))).collect();
+            let found: Vec<(usize, usize, Vec<Cut>)> = sewn.iter().map(|(a, b, but)| (*a, *b, Body::cuts(&some[a], &some[b], Some(but)))).filter(|x| !x.2.is_empty()).collect();
+            if found.is_empty() { return Vec::new(); }
+            let round: Vec<Balls> = (0..self.parts.len()).map(|p| self.balls(p, &s)).collect();
+            found.into_iter().flat_map(|(a, b, cuts)| {
+                let (skin, cloth) = (&round[a], &round[b]);
+                let mut known: std::collections::HashMap<glam::IVec3, bool> = Default::default();
+                let mut deep: std::collections::BTreeMap<usize, f32> = Default::default();
+                for x in cuts {
+                    if !*known.entry((x.at / (0.01 * unit)).floor().as_ivec3()).or_insert_with(|| seen_from_outside(x.at + x.out * 0.004 * unit, x.out, &round, unit)) { continue; }
+                    let t = cloth.tris[x.cloth];
+                    let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+                    let n = if n.dot(x.out) < 0.0 { -n } else { n };
+                    let far = skin.tris[x.skin].iter().map(|v| (*v - t[0]).dot(n)).fold(0.0, f32::max);
+                    let e = deep.entry(x.cloth).or_default();
+                    *e = e.max(far);
+                }
+                deep.into_iter().map(|(i, far)| { let (k, t) = self.parts[b].tris[i]; (k, t, far) }).collect::<Vec<_>>()
+            }).collect()
+        }).collect()
+    }
+
     /// Skin that shows through cloth: how long the slit is that somebody can see, its middle, and the bone of the cloth there.
-    fn shows(&self, b: usize, m: &Model, cuts: Vec<(Vec3, Vec3, usize)>, all: &[Balls], unit: f32) -> Option<(f32, Vec3, usize)> {
+    fn shows(&self, b: usize, m: &Model, cuts: Vec<Cut>, all: &[Balls], unit: f32) -> Option<(f32, Vec3, usize)> {
         let near = 0.02 * unit;
         let mut spots: Vec<(Vec3, usize)> = Vec::new();
         let mut looked: Vec<Vec3> = Vec::new();
-        for (at, out, tri) in cuts {
+        for Cut { at, out, cloth: tri, .. } in cuts {
             if looked.iter().any(|x| x.distance(at) < near * 0.4) { continue; }
             looked.push(at);
             if seen_from_outside(at + out * 0.004 * unit, out, all, unit) { spots.push((at, tri)); }
@@ -267,10 +334,7 @@ impl Body {
     pub fn hits(&self, m: &Model, r: &Rig, c: &Clip) -> Vec<Hit> {
         let unit = r.height / 1.65;
         let n = self.parts.len();
-        // Cloth is often sewn through the skin at the waist: what is so at rest stays so.
-        let rest = self.shape(m, &m.rest());
-        let legs: Vec<usize> = (0..n).filter(|i| self.parts[*i].kind == Kind::Solid && self.parts[*i].bones.iter().any(|b| r.legs.iter().any(|l| l.bones.contains(b)))).collect();
-        let sewn: Vec<(usize, usize, HashSet<usize>)> = legs.iter().flat_map(|a| (0..n).filter(|b| self.parts[*b].kind == Kind::Cloth).map(|b| (*a, b))).map(|(a, b)| (a, b, Body::cuts(&self.balls(a, &rest), &self.balls(b, &rest), None).into_iter().map(|x| x.2).collect())).collect();
+        let sewn = self.sewn_in(m, r);
         let per: Vec<Vec<Hit>> = c.frames.par_iter().enumerate().map(|(f, p)| {
             let s = self.shape(m, p);
             let w = World::of(m, p);
@@ -279,8 +343,8 @@ impl Body {
             let mut found = Vec::new();
             for a in 0..n { for b in 0..n {
                 if a == b || self.forgiven(a, b) { continue; }
-                if let Some(solid) = &solids[b] {
-                    if let Some((d, at, i)) = self.into(a, b, &s, solid, &w, unit) {
+                if solids[b].is_some() {
+                    if let Some((d, at, i)) = self.into(a, b, &s, &solids, &w, unit) {
                         // Flesh gives way a little; hair, cloth and steel do not.
                         let flesh = self.parts[a].kind == Kind::Solid;
                         let limit = match (flesh, self.joined[a][b]) { (true, true) if !self.trunk(a) && !self.trunk(b) => 0.05, (true, true) => 0.035, (true, false) => 0.012, _ => 0.007 } * unit;
@@ -396,7 +460,7 @@ pub fn side(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> (f32, f32, bool) {
     (gap, gap.abs(), (0.02..=0.98).contains(&s) && (0.02..=0.98).contains(&t))
 }
 
-fn pierce(a: Vec3, b: Vec3, [p, q, r]: [Vec3; 3]) -> Option<Vec3> {
+pub fn pierce(a: Vec3, b: Vec3, [p, q, r]: [Vec3; 3]) -> Option<Vec3> {
     let d = b - a;
     let (e, f) = (q - p, r - p);
     let h = d.cross(f);
@@ -409,6 +473,9 @@ fn pierce(a: Vec3, b: Vec3, [p, q, r]: [Vec3; 3]) -> Option<Vec3> {
     let t = f.dot(x);
     (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&t)).then(|| a + d * t)
 }
+
+/// One place where skin goes through cloth: where, the way out of the skin, and the two triangles.
+struct Cut { at: Vec3, out: Vec3, cloth: usize, skin: usize }
 
 /// Triangles, and balls around every eight and every sixty-four of them.
 struct Balls { tris: Vec<[Vec3; 3]>, small: Vec<(Vec3, f32)>, big: Vec<(Vec3, f32)> }
@@ -578,7 +645,7 @@ mod tests {
         let v = |i: usize| Vec3::new((i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2 & 1) as f32);
         let q = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
         let tris: Vec<(u32, [u32; 3])> = q.iter().flat_map(|f| [(0, [f[0], f[1], f[2]]), (0, [f[0], f[2], f[3]])]).collect();
-        let p = Part { name: String::new(), kind: Kind::Solid, bones: vec![0], verts: Vec::new(), tris };
+        let p = Part { name: String::new(), kind: Kind::Solid, bones: vec![0], holder: None, verts: Vec::new(), tris };
         Solid::of(&p, &[(0..8).map(v).collect()])
     }
     #[test]
@@ -591,7 +658,7 @@ mod tests {
     fn an_open_end_does_not_confuse_it() {
         let mut c = cube();
         c.tris.truncate(10);
-        let c = { let s: Vec<Vec3> = c.tris.iter().flatten().copied().collect(); let p = Part { name: String::new(), kind: Kind::Solid, bones: vec![0], verts: Vec::new(), tris: (0..s.len() as u32 / 3).map(|i| (0, [i * 3, i * 3 + 1, i * 3 + 2])).collect() }; Solid::of(&p, &[s]) };
+        let c = { let s: Vec<Vec3> = c.tris.iter().flatten().copied().collect(); let p = Part { name: String::new(), kind: Kind::Solid, bones: vec![0], holder: None, verts: Vec::new(), tris: (0..s.len() as u32 / 3).map(|i| (0, [i * 3, i * 3 + 1, i * 3 + 2])).collect() }; Solid::of(&p, &[s]) };
         assert!(c.holds(Vec3::splat(0.5)));
         assert!(!c.holds(Vec3::new(3.0, 0.5, 0.5)));
     }

@@ -15,22 +15,28 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "style": "anime"}
   Only t is needed. WHAT YOU LEAVE OUT IS INVENTED, not kept from the key before, and that is what makes it alive.
   Say what matters (where the fist lands, where a foot steps, how the trunk leans) and nothing else.
   t                      seconds; keys at least 0.04 apart, at most 10 s in all
-  hips [x,y,z]           standing 0.95-1.0, fighting stance 0.85-0.9, lunge 0.7-0.75, squat 0.5
+  hips [x,y,z]           standing straight 1.0-1.02, at ease 0.98, fighting stance 0.85-0.9, lunge 0.7-0.75, squat 0.5
   hips_yaw hips_lean chest_yaw chest_lean chest_side      degrees; + turns or leans to the left / forward
                          without hips_yaw the pelvis faces the way the feet point
   hand.l hand.r          the wrist. Shoulders are at y 1.4, x +-0.17, a straight arm is 0.55: hanging down it ends at y 0.88.
                          The same spot in two keys in a row holds the hand there
+  touch.l touch.r        a place on the own body the hand lies on: chest belly side hip thigh knee mouth chin cheek forehead ear nape throat,
+                         and shoulder arm forearm hand of the other arm. The palm stays there however the body moves. People touch
+                         themselves all the time; a hand that stops in the air in front of the belly looks like a puppet
+  shoulders [up,fwd]     -1 to 1: up in fear or cold, down in relief, forward to hide
   look [x,y,z]           the point the eyes are on; the head follows
   foot.l foot.r          {"at":[x,z], "yaw":deg, "heel":deg, "up":height}. "at" is the middle of the sole. heel + lifts the heel,
                          - lifts the toes; up lifts the whole foot. The same spot in two keys keeps the foot planted, two spots
                          make a step. Let one foot stand while the other steps. In the air leave both out
   fingers.l/r palm.l/r   directions [x,y,z], for a hand that must show something
   elbow.l/r knee.l/r     a point on the side where it bends; only when the side matters.    head: the point of the head joint
-  grip.l grip.r          fist, flat, relaxed, spread, claw, point, grip:<radius in cm>; stays until changed
+  grip.l grip.r          fist, flat, soft, relaxed, spread, claw, point, grip:<radius in cm>; stays until changed
   blade                  direction of the held thing
 PROP   {"kind":"blade"|"stick", "length":70, "radius":1.6, "handle":26, "hand":"r", "second":13}   centimetres; second = other hand down the handle
        {"bone":"Staff", "hand":"l"} is something the model holds already; `livebone rig` names it. "blade" in a key says where it points.
+BREATH "breath": [{"t":0,"breath":"calm|deep|fast|pant|gasp|hold|out|sigh|sob|laugh","strength":1}]   without it she breathes quietly, and out with every accent
 FACE   {"moods":[{"t":0,"mood":"smile|laugh|smirk|serious|angry|tired|sad|surprised","strength":1}],
+        or a mixture: flinch scared brave shy relief pain effort shout disgust
         "gaze":[{"t":1,"to":[left,up] degrees}], "say":[{"t":0.5,"text":"..."}], "anime":0..1}
 
 STYLE  "anime" | "heavy" | "gentle" | your own numbers, here or in a file for --style:
@@ -48,7 +54,9 @@ WHAT MAKES IT GOOD
   Hips move about half a metre in 0.35 s, not faster: legs cannot push harder. --natural gives every stretch the time it needs.
   A jump that rises h metres needs 0.9*sqrt(h) s in the air: 0.3 m is 0.5 s.
   Weight. Before a strike the hips go back and down, at contact the front foot carries them.
-  Feeling. Show it with the whole body and let the face be seen: look at something, do not hide the head.
+  Feeling. Show it with the whole body and let the face be seen: look at something, do not hide the head. First the cause, then the feeling.
+  From inside it goes eyes, brows, breath, head, shoulders, hands, weight, 2-4 frames apart; a shock goes lids, neck, trunk, arms, legs.
+  It leaves more slowly than it came, the brows last. A held pose still breathes.
   Few keys. Four to seven. When it looks like a puppet, delete keys before adding any.
 
 THE PICTURE   frames in reading order, a red time is a key; the keys from the front; the worst places from two sides, numbered as in the report

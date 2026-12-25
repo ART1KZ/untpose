@@ -1,16 +1,19 @@
 //! From keys to a finished motion on one model: the brain invents, one calculation fits it to the body, hair and cloth follow, the check chooses.
-use crate::{arms, check, cloth, face, feet, field::Fields, fill, hand::Hand, model::{Clip, Model, Origin}, motion, prop, rig::Rig, solve::Key, style::{self, Style}, touch::Body, whole, Res, Trace};
+use crate::{arms, check, cloth, face, feet, field::Fields, fill, hand::Hand, life, model::{Clip, Model, Origin}, motion, places, prop, rig::Rig, solve::Key, style::{self, Style}, touch::Body, whole, Res, Trace};
 use glam::Vec3;
 use rayon::prelude::*;
 
 /// What an agent wrote down: keys, a thing in the hands, a face, a style.
-pub struct Script { pub keys: Vec<Key>, pub thing: Option<prop::Prop>, pub mood: Option<face::Face>, pub style: Option<Style> }
+pub struct Script { pub keys: Vec<Key>, pub thing: Option<prop::Prop>, pub mood: Option<face::Face>, pub style: Option<Style>,
+    /// Without a word about it the body breathes quietly, and out with every accent.
+    pub breath: Option<Vec<life::Breath>> }
 
 impl Script {
     pub fn read(path: &str) -> Res<Script> { Script::parse(&std::fs::read(path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}; see `livebone guide`").into()) }
 
     pub fn parse(text: &[u8]) -> Res<Script> {
         let raw: serde_json::Value = serde_json::from_slice(text)?;
+        let breath = raw.get("breath").cloned();
         // Parsed piece by piece so that a typo is named instead of "did not match any variant".
         let (keys, thing, mood, style) = if raw.is_array() { (raw, None, None, None) } else { (raw["keys"].clone(), raw.get("prop").cloned(), raw.get("face").cloned(), raw.get("style").cloned()) };
         // Beyond this a number is a slip of the pen, and what is infinite spoils everything after it.
@@ -30,7 +33,16 @@ impl Script {
                 if p.hand == 'l' || p.second.is_some() { k.grip_l = Some(g); }
             }
         }
-        Ok(Script { keys, thing, mood: mood.map(serde_json::from_value).transpose()?, style: style.as_ref().map(Style::of).transpose()? })
+        let breath: Option<Vec<life::Breath>> = breath.map(serde_json::from_value).transpose().map_err(|e| format!("breath: {e}"))?;
+        if let Some(b) = &breath { life::known(b)?; }
+        if let Some((i, _)) = keys.iter().enumerate().find(|(_, k)| k.shoulders.is_some_and(|s| s.iter().any(|x| x.abs() > 1.0))) { return Err(format!("key {i}: shoulders go from -1 to 1, up and forward").into()); }
+        let mut auto = [false; 2];
+        for k in &mut keys { for (i, (touch, grip)) in [(&k.touch_l, &mut k.grip_l), (&k.touch_r, &mut k.grip_r)].into_iter().enumerate() {
+            if let Some(t) = touch { places::known(t)?; }
+            // A hand on a body lies flat, and is at ease again when it leaves.
+            match (touch.is_some(), grip.is_some()) { (true, false) => { *grip = Some("soft".into()); auto[i] = true; } (false, false) if auto[i] => { *grip = Some("relaxed".into()); auto[i] = false; } (_, true) => auto[i] = false, _ => {} }
+        } }
+        Ok(Script { breath, keys, thing, mood: mood.map(serde_json::from_value).transpose()?, style: style.as_ref().map(Style::of).transpose()? })
     }
 
     /// Gives a stretch of time `by` times its length; everything after it moves along, the face too.
@@ -38,6 +50,7 @@ impl Script {
         let warp = |t: f32| t + (t.min(to) - from).max(0.0) * (by - 1.0);
         for k in &mut self.keys { k.t = warp(k.t); }
         if let Some(f) = &mut self.mood { f.warp(&warp); }
+        for b in self.breath.iter_mut().flatten() { b.t = warp(b.t); }
     }
 }
 
@@ -65,12 +78,13 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         let mut contacts = mo.contacts.clone();
         let styled = style::act(m, r, &mut clip, &mut contacts, &marks, &keys.iter().map(|k| k.accent).collect::<Vec<_>>(), &w.style);
         // The keys between the accents have moved, and everything that is told by them goes along.
-        let (mut moved, mut mood) = (keys.clone(), s.mood.clone());
+        let (mut moved, mut mood, mut breath) = (keys.clone(), s.mood.clone(), s.breath.clone().unwrap_or_else(|| life::with_accents(keys)));
         if let Some((now, _)) = &styled {
             let start = keys[0].t;
             for (k, f) in moved.iter_mut().zip(now) { k.t = start + *f as f32 / fill::FPS; }
             let warp = |t: f32| { let i = keys.partition_point(|k| k.t <= t).clamp(1, keys.len() - 1); let (a, b) = (keys[i - 1].t, keys[i].t); if t < a || t > b { t } else { moved[i - 1].t + (t - a) / (b - a) * (moved[i].t - moved[i - 1].t) } };
             if let Some(f) = &mut mood { f.warp(&warp); }
+            for b in &mut breath { b.t = warp(b.t); }
             marks.clone_from(now);
         }
         let keys = &moved;
@@ -80,12 +94,20 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         let mut told = fill::told(keys, clip.frames.len());
         feet::steps(m, r, &clip, &marks, &mut told);
         if let (Some(p), Some(node)) = (&s.thing, held) { prop::second_hand(m, r, &mut clip, p, node).map_err(|e| e.to_string())?; }
+        // Breath and shoulders come before the hands are laid down: what lies on the chest rises with it.
+        for b in &mut breath { b.t -= keys[0].t; }
+        let shoulders = life::shoulders(keys, &marks, clip.frames.len(), clip.fps);
+        let chest = life::act(m, r, &mut clip, &breath, &shoulders);
         let mut plan = whole::plan(m, r, keys, &marks, Vec3::from(mo.root[0]), held, false);
         if let (Some(p), Some(node)) = (&s.thing, held) { plan.second = whole::Second::of(m, r, p, node); }
+        for a in plan.axes.iter_mut().filter(|a| Some(a.bone) == r.get("chest")) { if let Some(q) = chest.get(a.frame) { a.to = *q * a.to; } }
+        plan.lays = whole::lays(m, r, body, keys, &marks);
         plan.within_reach(m, r, &clip, body, fields);
         plan.stand(feet::stands(m, r, &clip, &contacts, &told), r.floor, r.height / 1.65);
         trace.step("plan", m, r, Some(&clip));
         let mut notes = whole::solve(m, r, &mut clip, body, fields, &plan);
+        let holds = |side: char, _f: usize| s.thing.as_ref().is_some_and(|p| p.second.is_some() || p.hand == side);
+        life::supple(m, r, &mut clip, keys, &marks, &|side, f| holds(side, f) || plan.lays.iter().any(|l| f + 2 >= l.0 && f <= l.1 + 2 && Some(l.2.hand) == r.get(&format!("hand.{side}"))));
         trace.step("whole", m, r, Some(&clip));
         notes.extend(whole::unturned(m, r, &clip, &plan));
         if w.style.plain() && keys.iter().any(|k| k.accent.is_some()) { notes.push("an accent does nothing without a style: say \"style\": \"anime\" or your own".into()); }

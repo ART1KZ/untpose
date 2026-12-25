@@ -36,6 +36,10 @@ fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
         rest.push(rest[n - 1] + (rest[n - 1] - rest[n - 2]) * 1.2);
         out.push(Chain { bones, parent: p, ring: false, inside: 0, trunk: 0, next: None, rest, hold: p, hinge: Vec3::X, around: 0.0, away: Vec3::Z, up: Vec3::Y });
     }
+    // A short skirt may be tied halfway down the thigh: what counts is where the skin of a leg is, not where its joint is.
+    let shape = b.shape(m, &m.rest());
+    let leg = |p: &touch::Part| p.bones.iter().any(|b| r.legs.iter().any(|l| l.bones.contains(b)));
+    let lowest = |p: &touch::Part| p.verts.iter().map(|v| shape[v.0 as usize][v.1 as usize].y).fold(f32::MAX, f32::min);
     // Chains that hang around one bone at the same height form a skirt.
     for i in 0..out.len() {
         // Files tie the strips of one skirt to the pelvis or to the nearer thigh; around the waist they are one thing.
@@ -64,7 +68,7 @@ fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
         (out[i].away, out[i].up) = (back * away, back * Vec3::Y);
         // Legs and the pelvis are inside the ring: below its top and closer to its middle than its hem.
         let wide = group.iter().map(|k| { let d = out[*k].rest[out[*k].rest.len() - 1] - mid; d.x.hypot(d.z) }).fold(0.0, f32::max);
-        out[i].inside = b.parts.iter().enumerate().filter(|(_, p)| p.kind == Kind::Solid && { let x = w.at(p.bones[0]) - mid; x.x.hypot(x.z) < wide } && !p.bones.contains(&hold) && p.bones.iter().any(|b| w.at(*b).y < mid.y + r.height * 0.02)).fold(0, |s, (k, _)| s | bit(k));
+        out[i].inside = b.parts.iter().enumerate().filter(|(_, p)| p.kind == Kind::Solid && { let x = w.at(p.bones[0]) - mid; x.x.hypot(x.z) < wide } && !p.bones.contains(&hold) && (p.bones.iter().any(|b| w.at(*b).y < mid.y + r.height * 0.02) || leg(p) && lowest(p) < mid.y)).fold(0, |s, (k, _)| s | bit(k));
         out[i].trunk = b.parts.iter().enumerate().filter(|(_, p)| p.bones.contains(&hold)).fold(0, |s, (k, _)| s | bit(k));
         out[i].around = round;
         out[i].ring = true;
@@ -305,17 +309,14 @@ impl Ring<'_> {
         Hang { p, q, axis }
     }
 
-    /// How far every strip has to be open at one moment so that its bones of one level lie on the legs, and how far it may be
-    /// open before it runs into a hand. The place is looked for from outside inwards, so cloth never ends up between the legs
-    /// or in them, whatever they do. A spot between two strips opens both alike. What the legs ask of every spot is told as
-    /// well: as long as they stay as they are, it need not be looked for again.
-    fn needs(&self, mo: &Moment, k: usize, above: &dyn Fn(usize, usize) -> f32, push: &[Vec3], known: Option<&Vec<f32>>) -> (Vec<(f32, f32)>, Vec<f32>) {
-        const STEP: f32 = 0.13;
+    /// The bones of one level swing all the way up, once at every moment: where are they in a leg, and where in a hand? What the
+    /// legs answer stays true as long as they stay as they are, and is not asked again when it is `known`. `by` is how far the
+    /// whole strip goes off along its own way out besides.
+    fn sweep(&self, mo: &Moment, k: usize, above: &dyn Fn(usize, usize) -> f32, push: &[Vec3], by: f32, known: Option<&[Sweep]>) -> Vec<Sweep> {
         let first = &self.ch[self.g[0]];
         let slot = |c: usize| self.g.iter().position(|x| *x == c);
         let hang: Vec<Option<Hang>> = (0..self.g.len()).map(|n| (k < self.ch[self.g[n]].bones.len()).then(|| self.hang(mo, n, k, &|j| above(n, j), push[n]))).collect();
-        let mut out = vec![(0.0f32, MOST); self.g.len()];
-        let mut lows: Vec<f32> = Vec::new();
+        let mut out: Vec<Sweep> = match known { Some(s) => s.iter().map(|x| Sweep { legs: x.legs, ..Default::default() }).collect(), None => vec![Sweep::default(); self.g.len()] };
         for (s, level) in &self.spots {
             if *level != k { continue; }
             let mut still: Vec3 = s.other.iter().map(|(o, w, at)| mo.others[*o].transform_point3(*at) * *w).sum();
@@ -332,13 +333,14 @@ impl Ring<'_> {
             }
             // A spot next to the hinge cannot be freed by opening.
             if moves.iter().map(|(_, b, v, w)| (*v - b.axis * v.dot(b.axis)).length() * w).sum::<f32>() < 0.03 * self.unit { continue; }
-            let spot = lows.len() / 3;
             let (mid, far) = (still + moves.iter().map(|(_, b, _, w)| b.p * *w).sum::<Vec3>(), moves.iter().map(|(_, _, v, w)| v.length() * w).sum::<f32>());
             let legs = mo.placed.near(mid, far, self.shells | !first.inside);
             // The trunk the cloth is tied to neither opens it nor presses it in.
             let rest = mo.placed.near(mid, far, self.shells | first.inside | first.trunk);
+            let (legs, rest) = ((known.is_none() && !legs.is_empty()).then_some(legs), (!rest.is_empty()).then_some(rest));
+            if legs.is_none() && rest.is_none() { continue; }
             // Cloth swings to both sides a little, so the place has to be good for that too.
-            for (i, side) in [-SWAY * 0.6, 0.0, SWAY * 0.6].into_iter().enumerate() {
+            for side in [-SWAY * 0.6, 0.0, SWAY * 0.6] {
                 // Every point of it goes around in a circle when the strips open: `k0 + k1 cos + k2 sin`.
                 let (mut k0, mut k1, mut k2) = (still, Vec3::ZERO, Vec3::ZERO);
                 for (_, b, v, w) in &moves {
@@ -348,32 +350,52 @@ impl Ring<'_> {
                     k1 += (v - along) * *w;
                     k2 += b.axis.cross(v) * *w;
                 }
-                let held = |a: f32, what: &Near| { let (sin, cos) = a.sin_cos(); what.holds(k0 + k1 * cos + k2 * sin, |part| s.free(part, self.unit)) };
-                let edge = |mut wet: f32, mut free: f32, what: &Near| { for _ in 0..4 { let m = (free + wet) * 0.5; if held(m, what) { wet = m; } else { free = m; } } free };
-                let low = match known { Some(l) => l[spot * 3 + i], None => {
-                    let mut a = MOST;
-                    // Something may be in the way further out as well, the other knee for example: the cloth lies below that.
-                    while a > 0.0 && held(a, &legs) { a -= STEP; }
-                    if a <= 0.0 { -1.0 } else {
-                        while a > 0.0 && !held(a, &legs) { a -= STEP; }
-                        if a > 0.0 || held(0.0, &legs) { edge(a.max(0.0), a.max(0.0) + STEP, &legs) } else { 0.0 }
+                if by > 0.0 { for (n, b, _, w) in &moves { let out = self.off(mo, *n, 0.0) * by * *w; k1 += out; k2 += b.axis.cross(out); } }
+                for (what, arms) in [(&legs, false), (&rest, true)] {
+                    let Some(what) = what else { continue };
+                    let held = |a: f32| { let (sin, cos) = a.sin_cos(); what.holds(k0 + k1 * cos + k2 * sin, |part| s.free(part, self.unit)) };
+                    let row: [bool; TURNS] = std::array::from_fn(|j| held(turn_of(j)));
+                    // What no turn frees is not the business of turning.
+                    if !row.contains(&true) || !row.contains(&false) { continue; }
+                    let edge = |mut wet: f32, mut free: f32| { for _ in 0..4 { let m = (free + wet) * 0.5; if held(m) { wet = m; } else { free = m; } } free };
+                    let mut mark = Sweep::default();
+                    let side = if arms { &mut mark.arms } else { &mut mark.legs };
+                    for j in 0..TURNS {
+                        side.held[j] = row[j] as u16;
+                        if j > 0 && row[j - 1] && !row[j] { side.after[j] = edge(turn_of(j - 1), turn_of(j)); }
+                        if j + 1 < TURNS && !row[j] && row[j + 1] { side.before[j] = edge(turn_of(j + 1), turn_of(j)); }
                     }
-                } };
-                lows.push(low);
-                if low < 0.0 { continue; }
-                let mut b = low;
-                while b < MOST && !held(b, &rest) { b += STEP; }
-                let high = if b >= MOST { MOST } else if b == low { low } else { edge(b, b - STEP, &rest) };
-                for (n, _, _, w) in &moves { if *w > 0.08 { out[*n].0 = out[*n].0.max(low); out[*n].1 = out[*n].1.min(high); } }
+                    for (n, _, _, w) in &moves { if *w > 0.08 { if arms { out[*n].arms.add(&mark.arms); } else { out[*n].legs.add(&mark.legs); } } }
+                }
             }
         }
-        (out, lows)
+        out
     }
 
     /// Where the beginning of a strip goes that is open by `open`: away from what it lies on.
     fn off(&self, mo: &Moment, n: usize, open: f32) -> Vec3 {
         let (h, q) = (&self.ch[self.g[n]], mo.root[self.g[n]].1);
         Quat::from_axis_angle(q * h.hinge, open) * (q * h.away)
+    }
+
+    /// How far the beginning of every strip can go away before it sinks into the trunk for good. Between a thigh and a belly that
+    /// are pressed together there is no place for cloth: a little of it may disappear there, a whole skirt may not.
+    fn room(&self, mo: &Moment, open: &dyn Fn(usize) -> f32) -> Vec<f32> {
+        const STEPS: usize = 10;
+        let first = &self.ch[self.g[0]];
+        let (most, deep) = (2.0 * LIFT * self.unit, SINK * self.unit);
+        (0..self.g.len()).map(|n| {
+            let (b, way) = (self.hang(mo, n, 0, &|_| 0.0, Vec3::ZERO), self.off(mo, n, open(n)));
+            let i = self.g[n];
+            let bone = self.ch[i].bones[0];
+            let near = mo.placed.near(b.p + way * most * 0.5, most * 0.5 + 0.1 * self.unit, !first.trunk);
+            let spots: Vec<(Vec3, f32)> = self.spots.iter().filter(|(s, l)| *l == 0 && s.chain.iter().any(|x| x.0 == i && x.2 > 0.5)).filter_map(|(s, _)| {
+                let v = self.rest_w.rot(bone).inverse() * (s.x - self.rest_w.at(bone));
+                (v.length() < 0.08 * self.unit).then(|| { let x = b.p + Quat::from_axis_angle(b.axis, open(n)) * (b.q * v); (x, near.worst(x, 0, |_| 0.0).map_or(0.0, |d| d.depth)) })
+            }).collect();
+            if spots.is_empty() { return most; }
+            (1..=STEPS).map(|k| most * k as f32 / STEPS as f32).find(|by| spots.iter().filter(|(x, was)| near.holds(*x + way * *by, |_| was + deep)).count() * 4 > spots.len()).map_or(most, |by| by - most / STEPS as f32)
+        }).collect()
     }
 
     /// How far the beginning of every strip has to go away at one moment, when the strips are open by the given angles. A raised
@@ -421,27 +443,46 @@ impl Ring<'_> {
         let round = 0.05 * fps * HALVES as f32;
         let gap = |t: usize, u: usize| { let d = t.abs_diff(u) as f32; d.hypot(round) - round };
         let near = |t: usize, most: f32, steep: f32| { let reach = (most / steep + round).ceil() as usize; t.saturating_sub(reach)..(t + reach + 1).min(times) };
-        let smooth = |raw: Vec<Vec<(f32, f32)>>| -> Open {
-            let steep = 11.0 / (fps * HALVES as f32);
-            (0..times).into_par_iter().map(|t| (0..strips).map(|n| {
-                let (mut low, mut high) = (0.0f32, MOST);
-                for u in near(t, MOST, steep) {
-                    let wait = steep * gap(t, u);
-                    for (o, x) in raw[u].iter().enumerate() { low = low.max(x.0 - wait - 0.9 * far(n, o)); }
-                    high = high.min(raw[u][n].1 + wait);
-                }
-                (low, high.max(low))
-            }).collect()).collect()
+        let steep = 11.0 / (fps * HALVES as f32);
+        // A strip lies on a leg where all of it is free for the first time; what its neighbours or the next moment make of it
+        // may be in the way again, so it is asked until all agree.
+        let settle = |all: &[Vec<Sweep>]| -> Open {
+            let mut low = vec![vec![0.0f32; strips]; times];
+            for _ in 0..3 {
+                let raw: Vec<Vec<f32>> = low.iter().zip(all).map(|(l, s)| l.iter().zip(s).map(|(l, s)| s.legs.free_from(*l)).collect()).collect();
+                low = (0..times).into_par_iter().map(|t| (0..strips).map(|n| near(t, MOST, steep).flat_map(|u| raw[u].iter().enumerate().map(move |(o, x)| (u, o, *x))).fold(0.0f32, |low, (u, o, x)| if x > low { low.max(x - steep * gap(t, u) - 1.5 * far(n, o)) } else { low })).collect()).collect();
+            }
+            // Between two peaks lies a sharp valley, and a leg that kicks goes through it in no time: the cloth does not follow.
+            for _ in 0..3 { let was = low.clone(); for (t, l) in low.iter_mut().enumerate() { for (n, x) in l.iter_mut().enumerate() { *x = x.max((was[t.saturating_sub(2)][n] + was[(t + 2).min(times - 1)][n]) * 0.5); } } }
+            let raw: Vec<Vec<f32>> = low.iter().zip(all).map(|(l, s)| l.iter().zip(s).map(|(l, s)| s.arms.free_to(*l)).collect()).collect();
+            (0..times).into_par_iter().map(|t| (0..strips).map(|n| { let high = near(t, MOST, steep).map(|u| raw[u][n] + steep * gap(t, u)).fold(MOST, f32::min); (low[t][n], high.max(low[t][n])) }).collect()).collect()
         };
-        if legs.lifted.is_empty() {
+        if legs.base.is_empty() {
             let still = vec![Vec3::ZERO; strips];
-            let open = smooth((0..times).into_par_iter().map(|t| self.needs(moment(t), 0, &|_, _| 0.0, &still, None).0).collect());
-            let raw: Vec<Vec<f32>> = (0..times).into_par_iter().map(|t| self.lifts(moment(t), &|n| open[t][n].0)).collect();
+            // Cloth goes where it has to move least: where turning a strip would throw it far, it goes off as a whole instead.
+            let long: Vec<f32> = self.g.iter().map(|i| self.ch[*i].rest.windows(2).map(|x| x[0].distance(x[1])).sum()).collect();
+            let hanging: Vec<Vec<Sweep>> = (0..times).into_par_iter().map(|t| self.sweep(moment(t), 0, &|_, _| 0.0, &still, 0.0, None)).collect();
+            // Where turning costs next to nothing there is nothing to compare.
+            let cheap: Vec<bool> = hanging.iter().map(|s| s.iter().zip(&long).all(|(s, l)| s.legs.free_from(0.0) * l * 0.5 < 0.02 * self.unit)).collect();
+            let off = [0.3, 0.6, 1.0].map(|x| x * LIFT * self.unit).map(|by| (by, (0..times).into_par_iter().map(|t| if cheap[t] { Vec::new() } else { self.sweep(moment(t), 0, &|_, _| 0.0, &still, by, None) }).collect()));
+            let tried: Vec<(f32, Vec<Vec<Sweep>>)> = [(0.0, hanging)].into_iter().chain(off).collect();
+            let many: Vec<usize> = self.g.iter().map(|i| self.spots.iter().filter(|(s, l)| *l == 0 && s.chain.iter().any(|x| x.0 == *i && x.2 > 0.08)).count()).collect();
+            let best: Vec<Vec<usize>> = (0..times).map(|t| (0..strips).map(|n| {
+                (0..if cheap[t] { 1 } else { tried.len() }).map(|d| { let way = &tried[d].1[t][n].legs; let a = way.free_from(0.0); // Turned, gone off, and what is still in the way: all in centimetres of cloth. Going off has to be worth it.
+                    let stuck = way.least(0.0) as f32 / (3 * many[n]).max(1) as f32;
+                    (d, a * long[n] * 0.5 + tried[d].0 + if d > 0 { 0.02 * self.unit } else { 0.0 } + stuck * 0.5 * self.unit) }).min_by(|x, y| x.1.total_cmp(&y.1)).map_or(0, |x| x.0)
+            }).collect()).collect();
+            let open = settle(&(0..times).map(|t| (0..strips).map(|n| tried[best[t][n]].1[t][n]).collect()).collect::<Vec<_>>());
+            legs.room = (0..times).into_par_iter().map(|t| self.room(moment(t), &|n| open[t][n].0)).collect();
+            legs.base = (0..times).into_par_iter().map(|t| self.lifts(moment(t), &|n| open[t][n].0).into_iter().enumerate().map(|(n, x)| (x.max(tried[best[t][n]].0), open[t][n].0)).collect()).collect();
+        }
+        if legs.lifted.is_empty() {
             let steep = self.unit / (fps * HALVES as f32);
+            let raw = |u: usize, n: usize| (legs.base[u][n].0 + legs.more.get(u).map_or(0.0, |x| x[n])).min(legs.room[u][n]);
             legs.lifted = (0..times).into_par_iter().map(|t| (0..strips).map(|n| {
                 let mut by = 0.0f32;
-                for u in near(t, LIFT * self.unit, steep) { for (o, x) in raw[u].iter().enumerate() { if *x > 0.0 { by = by.max(x - steep * gap(t, u) - 0.09 * self.unit * far(n, o)); } } }
-                (by, open[t][n].0)
+                for u in near(t, 2.0 * LIFT * self.unit, steep) { for o in 0..strips { let x = raw(u, o); if x > 0.0 { by = by.max(x - steep * gap(t, u) - 0.12 * self.unit * far(n, o)); } } }
+                (by, legs.base[t][n].1)
             }).collect()).collect();
         }
         let lifted = legs.lifted.clone();
@@ -449,18 +490,61 @@ impl Ring<'_> {
         // Cloth that went out of the way at the waist need not stand up to pass the leg: the opening is looked for again.
         let mut done: Vec<Open> = Vec::new();
         for k in 0..self.levels() {
-            let known = legs.lows.get(k);
-            let (raw, lows): (Vec<_>, Vec<_>) = (0..times).into_par_iter().map(|t| self.needs(moment(t), k, &|n, j| done[j][t][n].0, &push[t], known.map(|l| &l[t]))).unzip();
-            if known.is_none() { legs.lows.push(lows); }
-            done.push(smooth(raw));
+            let known = legs.sweeps.get(k);
+            let all: Vec<Vec<Sweep>> = (0..times).into_par_iter().map(|t| self.sweep(moment(t), k, &|n, j| done[j][t][n].0, &push[t], 0.0, known.map(|s| &s[t][..]))).collect();
+            done.push(settle(&all));
+            if known.is_none() { legs.sweeps.push(all); }
         }
         (done, lifted)
     }
 }
 
-/// What the legs ask of a skirt: how far its strips are pushed away, and for every level, moment and spot how far it opens.
+/// What the legs ask of a skirt: how far its strips are pushed away, and for every level, moment and strip where they are.
 #[derive(Default)]
-struct Legs { lifted: Vec<Vec<(f32, f32)>>, lows: Vec<Vec<Vec<f32>>> }
+struct Legs { base: Vec<Vec<(f32, f32)>>, room: Vec<Vec<f32>>,
+    /// What the real skin asked for on top, once the cloth lay on it.
+    more: Vec<Vec<f32>>, asked: std::collections::BTreeMap<(usize, usize), f32>, lifted: Vec<Vec<(f32, f32)>>, sweeps: Vec<Vec<Vec<Sweep>>> }
+
+/// So many openings are tried, from hanging straight down to all the way up.
+const TURNS: usize = 22;
+fn turn_of(j: usize) -> f32 { MOST * j as f32 / (TURNS - 1) as f32 }
+
+/// For every opening how many spots are in something there, and exactly where it ends and begins around it.
+#[derive(Clone, Copy)]
+struct Way { held: [u16; TURNS], after: [f32; TURNS], before: [f32; TURNS] }
+
+impl Default for Way { fn default() -> Way { Way { held: [0; TURNS], after: [0.0; TURNS], before: [MOST; TURNS] } } }
+
+impl Way {
+    fn add(&mut self, o: &Way) {
+        for j in 0..TURNS {
+            self.held[j] = self.held[j].saturating_add(o.held[j]);
+            self.after[j] = self.after[j].max(o.after[j]);
+            self.before[j] = self.before[j].min(o.before[j]);
+        }
+    }
+
+    /// The smallest opening from `low` on where nothing is in the way, or as little as possible.
+    fn free_from(&self, low: f32) -> f32 {
+        let from = (0..TURNS).find(|j| turn_of(*j) >= low - 1e-4).unwrap_or(TURNS - 1);
+        let Some(j) = (from..TURNS).min_by_key(|j| self.held[*j]) else { return low };
+        low.max(self.after[j])
+    }
+
+    /// How many spots stay in something at the best opening from `low` on.
+    fn least(&self, low: f32) -> u16 { (0..TURNS).filter(|j| turn_of(*j) >= low - 1e-4).map(|j| self.held[j]).min().unwrap_or(0) }
+
+    /// How far it may open from `low` on before it meets something.
+    fn free_to(&self, low: f32) -> f32 {
+        let from = (0..TURNS).rev().find(|j| turn_of(*j) <= low + 1e-4).unwrap_or(0);
+        if self.held[from] > 0 { return low; }
+        (from..TURNS - 1).find(|j| self.held[*j + 1] > 0).map_or(MOST, |j| self.before[j].max(low))
+    }
+}
+
+/// Where the bones of a strip are in the legs, and where in anything else, hands above all.
+#[derive(Clone, Copy, Default)]
+struct Sweep { legs: Way, arms: Way }
 
 /// How far every strip has to be open and may be open, for every moment.
 type Open = Vec<Vec<(f32, f32)>>;
@@ -472,6 +556,9 @@ const FOLD: f32 = 0.95;
 const HALVES: usize = 2;
 /// How far to the side a strip may swing, in radians.
 const SWAY: f32 = 0.22;
+
+/// How deep cloth may sink into the trunk where a thigh is pressed against it.
+const SINK: f32 = 0.05;
 
 /// How far cloth around the legs stays off the skin: between two of its spots it is flat, and skin is not.
 const AIR: f32 = 0.007;
@@ -508,13 +595,18 @@ pub fn skirts(m: &Model, r: &Rig, b: &Body) -> Vec<Vec<(Vec<usize>, Vec3)>> {
 /// Lays hair and cloth on the body. A hand that is where a skirt has to be for the legs goes aside, and the cloth falls again.
 pub fn dress(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &Fields) -> usize {
     let mut legs = Vec::new();
-    let n = follow(m, r, c, looped, b, fields, &mut legs);
-    for _ in 0..2 { if !crate::aside::make_room(m, r, c, looped, b) { break; } follow(m, r, c, looped, b, fields, &mut legs); }
+    let n = follow(m, r, c, looped, b, fields, &mut legs, &[]);
+    for _ in 0..3 {
+        let pokes = b.pokes(m, r, c);
+        if pokes.iter().all(|x| x.is_empty()) { break; }
+        follow(m, r, c, looped, b, fields, &mut legs, &pokes);
+    }
+    for _ in 0..2 { if !crate::aside::make_room(m, r, c, looped, b) { break; } follow(m, r, c, looped, b, fields, &mut legs, &[]); }
     n
 }
 
 /// With `looped` the cloth first plays the whole clip once, so its end flows into its start.
-fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &Fields, legs: &mut Vec<Legs>) -> usize {
+fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &Fields, legs: &mut Vec<Legs>, pokes: &[Vec<(u32, [u32; 3], f32)>]) -> usize {
     let ch = chains(m, r, b);
     if ch.is_empty() { return 0; }
     let rest_w = World::of(m, &m.rest());
@@ -579,6 +671,21 @@ fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &Fie
         }).collect();
         let mut old = now.clone();
         let ring = ch[g[0]].ring.then(|| Ring { g, ch: &ch, spots: spots.iter().filter(|s| s.chain.iter().any(|x| g.contains(&x.0))).map(|s| (s, Ring::level(&ch, s))).collect(), moments: &moments, local: &local, rest_w: &rest_w, shells: fields.shells, unit });
+        if ring.is_some() && pokes.iter().any(|x| !x.is_empty()) {
+            // The fields are stiff pieces of a leg; real skin folds. What still shows is asked to go further, right there.
+            mind.more.resize(seq.len() * HALVES, vec![0.0; g.len()]);
+            for (f, l) in pokes.iter().enumerate() { for (k, t, far) in l {
+                let mut share = vec![0.0f32; g.len()];
+                for i in t { for (bone, w) in &m.meshes[*k as usize].skin[*i as usize] { if let Some(n) = g.iter().position(|i| ch[*i].bones.contains(&(*bone as usize))) { share[n] += w / 3.0; } } }
+                let all: f32 = share.iter().sum();
+                if all < 0.15 { continue; }
+                let by = ((far + 0.003 * unit) / all).min(0.05 * unit);
+                for (n, w) in share.iter().enumerate() { if *w > 0.05 { for t in 0..HALVES { let x = &mut mind.asked.entry(((warm + f) * HALVES + t, n)).or_default(); **x = x.max(by); } } }
+            } }
+            for ((t, n), by) in std::mem::take(&mut mind.asked) { let x = &mut mind.more[t][n]; *x = (*x + by).min(LIFT * unit); }
+            mind.lifted.clear();
+            mind.sweeps.clear();
+        }
         let bounds = ring.as_ref().map(|r| r.bounds(SUB, c.fps, mind));
         // How every bone is turned in the world, and for cloth around the legs how far it is open and swung aside.
         let mut face: Vec<Vec<Quat>> = g.iter().map(|i| vec![Quat::IDENTITY; ch[*i].bones.len()]).collect();

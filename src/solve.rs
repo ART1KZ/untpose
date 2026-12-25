@@ -43,9 +43,13 @@ pub struct Key {
     pub hips_yaw: Option<f32>, pub hips_lean: Option<f32>,
     pub chest_yaw: Option<f32>, pub chest_lean: Option<f32>, pub chest_side: Option<f32>,
     pub head: Option<[f32; 3]>,
+    /// Shoulders up and forward, -1 to 1: up in fear or cold, down in relief, forward to hide.
+    pub shoulders: Option<[f32; 2]>,
     /// A point the eyes look at.
     pub look: Option<[f32; 3]>,
     #[serde(rename = "hand.l")] pub hand_l: Option<[f32; 3]>, #[serde(rename = "hand.r")] pub hand_r: Option<[f32; 3]>,
+    /// A place on the own body the hand lies on: it wins over a point in the room.
+    #[serde(rename = "touch.l")] pub touch_l: Option<String>, #[serde(rename = "touch.r")] pub touch_r: Option<String>,
     #[serde(rename = "elbow.l")] pub elbow_l: Option<[f32; 3]>, #[serde(rename = "elbow.r")] pub elbow_r: Option<[f32; 3]>,
     #[serde(rename = "knee.l")] pub knee_l: Option<[f32; 3]>, #[serde(rename = "knee.r")] pub knee_r: Option<[f32; 3]>,
     #[serde(rename = "foot.l")] pub foot_l: Option<Foot>, #[serde(rename = "foot.r")] pub foot_r: Option<Foot>,
@@ -72,7 +76,10 @@ impl Key {
 /// A trunk may lean so far without being asked, in radians.
 pub const UNASKED: f32 = 0.55;
 
-enum Goal { Point(usize, Vec3, f32), Axis(usize, Vec3, Vec3, f32) }
+enum Goal { Point(usize, Vec3, f32), Axis(usize, Vec3, Vec3, f32),
+    /// A hand that lies on the own body, its place and its axes: only its own arm brings it there. Were the trunk to help, the
+    /// place would run away from the hand with it.
+    Lay(usize, Vec3, f32), Turn(usize, Vec3, Vec3, f32) }
 
 pub struct Solved { pub root: Vec3, pub world: [Quat; N], #[cfg_attr(not(test), allow(dead_code))] pub pos: [Vec3; N], #[cfg_attr(not(test), allow(dead_code))] pub misses: BTreeMap<&'static str, f32>,
     /// Joints whose place and joints whose turn the key speaks about.
@@ -91,7 +98,7 @@ fn goals(k: &Key) -> Vec<Goal> {
     let mut g = Vec::new();
     let mut point = |r: &str, p: Option<[f32; 3]>, w: f32| if let Some(p) = p { g.push(Goal::Point(id(r), p.into(), w)); };
     point("hips", k.hips, 6.0); point("head", k.head, 4.0);
-    point("hand.l", k.hand_l, 6.0); point("hand.r", k.hand_r, 6.0);
+    point("hand.l", k.hand_l.filter(|_| k.touch_l.is_none()), 6.0); point("hand.r", k.hand_r.filter(|_| k.touch_r.is_none()), 6.0);
     point("forearm.l", k.elbow_l, 2.0); point("forearm.r", k.elbow_r, 2.0);
     point("shin.l", k.knee_l, 2.0); point("shin.r", k.knee_r, 2.0);
     if k.hips_yaw.is_some() || k.hips_lean.is_some() { g.push(Goal::Axis(id("hips"), Vec3::Z, aim(k.hips_yaw.unwrap_or(0.0), k.hips_lean.unwrap_or(0.0)), 1.5)); }
@@ -183,19 +190,28 @@ pub fn solve(k: &Key, from: Option<(Vec3, &[Quat])>) -> Solved {
         let (w, p) = forward(root, &local);
         goals.truncate(fixed);
         if let Some(l) = look { goals.push(Goal::Axis(id("head"), Vec3::Z, (l - p[id("head")] - Vec3::Y * 0.08).normalize_or_zero(), 1.0)); }
+        for s in ['l', 'r'] {
+            let Some((joint, at, palm, fingers)) = crate::places::sketch(k, s) else { continue };
+            let (j, h) = (id(&joint), id(&format!("hand.{s}")));
+            goals.push(Goal::Lay(h, p[j] + w[j] * at, 6.0));
+            // Only the hand turns to fit: nobody twists the head to suit a palm.
+            goals.push(Goal::Turn(h, Vec3::NEG_Y, w[j] * palm, 0.7));
+            goals.push(Goal::Turn(h, if s == 'l' { Vec3::X } else { Vec3::NEG_X }, w[j] * fingers, 0.5));
+        }
         let mut a = vec![0.0f32; DOF * DOF];
         let mut b = vec![0.0f32; DOF];
         for g in &goals {
             let (j, err, arm, weight, moves) = match *g {
                 Goal::Point(j, t, w) => (j, t - p[j], None, w, true),
-                Goal::Axis(j, ax, t, wt) => { let v = w[j] * ax; (j, t - v, Some(v), wt, false) }
+                Goal::Lay(j, t, w) => (j, t - p[j], None, w, false),
+                Goal::Axis(j, ax, t, wt) | Goal::Turn(j, ax, t, wt) => { let v = w[j] * ax; (j, t - v, Some(v), wt, false) }
             };
             let mut row = [Vec3::ZERO; N];
             let mut i = j;
             loop {
                 // d(point) = angle x lever, angle taken in world space.
-                if !(moves && i == j) { row[i] = arm.unwrap_or(p[j] - p[i]); }
-                if i == 0 { break; }
+                row[i] += arm.unwrap_or(p[j] - p[i]);
+                if i == 0 || matches!(g, Goal::Turn(..)) && BODY[i].0.starts_with("arm.") || matches!(g, Goal::Lay(..)) && BODY[i].0.starts_with("clavicle.") { break; }
                 i = BODY[i].1;
             }
             let ww = weight * weight;
@@ -250,10 +266,10 @@ pub fn solve(k: &Key, from: Option<(Vec3, &[Quat])>) -> Solved {
 /// and whole poses. Everything else a key may say reaches it only as part of a whole pose.
 pub fn asked(k: &Key) -> (Vec<&'static str>, Vec<&'static str>) {
     let (mut points, mut turns) = (vec!["hips"], Vec::new());
-    for (on, r) in [(k.hand_l.is_some(), "hand.l"), (k.hand_r.is_some(), "hand.r"), (k.foot_l.is_some(), "foot.l"), (k.foot_r.is_some(), "foot.r")] { if on { points.push(r); } }
+    for (on, r) in [(k.hand_l.is_some() || k.touch_l.is_some(), "hand.l"), (k.hand_r.is_some() || k.touch_r.is_some(), "hand.r"), (k.foot_l.is_some(), "foot.l"), (k.foot_r.is_some(), "foot.r")] { if on { points.push(r); } }
     for (on, r) in [(k.foot_l.is_some(), "foot.l"), (k.foot_r.is_some(), "foot.r"),
-        (k.hand_l.is_some() && (k.fingers_l.is_some() || k.palm_l.is_some() || k.blade.is_some() && k.left_blade), "hand.l"),
-        (k.hand_r.is_some() && (k.fingers_r.is_some() || k.palm_r.is_some() || k.blade.is_some() && !k.left_blade), "hand.r")] { if on { turns.push(r); } }
+        (k.touch_l.is_some() || k.hand_l.is_some() && (k.fingers_l.is_some() || k.palm_l.is_some() || k.blade.is_some() && k.left_blade), "hand.l"),
+        (k.touch_r.is_some() || k.hand_r.is_some() && (k.fingers_r.is_some() || k.palm_r.is_some() || k.blade.is_some() && !k.left_blade), "hand.r")] { if on { turns.push(r); } }
     (points, turns)
 }
 

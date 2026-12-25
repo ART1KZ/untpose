@@ -38,6 +38,9 @@ impl Hand {
         Some(Hand { bone, along, palm, side, knuckle: rest.at(mid[0]), size, chains, thumb, rest, skin })
     }
 
+    /// The bones of every finger from the index to the little one, without the thumb.
+    pub fn fingers(&self) -> impl Iterator<Item = [usize; 3]> + '_ { self.chains.iter().copied() }
+
     fn point(&self, v: [f32; 3]) -> Vec3 { (self.along * v[0] + self.palm * v[1] + self.side * v[2]).normalize() }
 
     fn write(&self, m: &Model, p: &mut Pose, bones: [usize; 3], turns: [Quat; 3]) {
@@ -72,6 +75,7 @@ impl Hand {
         match name {
             "fist" => { self.curl(m, p, [82.0, 96.0, 62.0], 0.0, 0.0); self.thumb(m, p, [[0.4, 0.6, 0.7], [0.45, 0.35, -0.85], [0.05, 0.0, -1.0]]); }
             "flat" => { self.curl(m, p, [3.0, 5.0, 4.0], 1.0, 0.15); self.thumb(m, p, [[0.8, 0.25, 0.4], [0.95, 0.1, 0.05], [1.0, 0.0, -0.1]]); }
+            "soft" => { self.curl(m, p, [10.0, 12.0, 8.0], 2.0, 0.35); self.thumb(m, p, [[0.7, 0.3, 0.6], [0.85, 0.2, 0.35], [0.95, 0.1, 0.15]]); }
             "relaxed" => { self.curl(m, p, [16.0, 26.0, 20.0], 5.0, 0.5); self.thumb(m, p, [[0.65, 0.45, 0.6], [0.8, 0.45, 0.25], [0.88, 0.4, -0.05]]); }
             "spread" => { self.curl(m, p, [-4.0, 6.0, 6.0], 0.0, 1.6); self.thumb(m, p, [[0.5, 0.1, 0.85], [0.65, 0.05, 0.75], [0.75, 0.05, 0.65]]); }
             "claw" => { self.curl(m, p, [10.0, 52.0, 40.0], 2.0, 1.2); self.thumb(m, p, [[0.5, 0.5, 0.7], [0.75, 0.6, 0.2], [0.75, 0.65, -0.1]]); }
@@ -81,21 +85,29 @@ impl Hand {
                 self.write(m, p, i, [Quat::IDENTITY; 3]);
                 self.thumb(m, p, [[0.4, 0.6, 0.7], [0.45, 0.35, -0.85], [0.05, 0.0, -1.0]]);
             }
-            _ => return Err(format!("unknown hand shape '{name}', known: fist, flat, relaxed, spread, claw, point, or a grip like grip:1.6 with the handle radius in cm")),
+            _ => return Err(format!("unknown hand shape '{name}', known: fist, flat, soft, relaxed, spread, claw, point, or a grip like grip:1.6 with the handle radius in cm")),
         }
         Ok(())
     }
 
     /// Centre of a handle of this radius held in the palm, relative to the hand bone in its rest pose.
-    /// The handle lies on the skin of the palm, just behind the roots of the fingers.
+    /// The handle lies on the skin of the palm, a good way behind the roots of the fingers: only then can they close around it.
     pub fn handle(&self, radius: f32) -> Vec3 {
-        let root = self.knuckle - self.along * (radius * 0.45 + self.size * 0.04);
+        let root = self.knuckle - self.along * (radius * 0.45 + self.size * 0.18);
         let wide = self.size * 0.6;
         let palm: Vec<Vec3> = self.skin.iter().filter(|s| s.0 == PALM || s.0 < self.chains.len() && s.1 == 0).map(|s| s.2 - root).filter(|d| d.dot(self.side).abs() < wide).collect();
         let press = 0.0015 * self.size / 0.08;
         let mut up = radius * 0.4;
         while up < radius + self.size * 0.6 && palm.iter().any(|d| self.into(*d - self.palm * up, radius) > press) { up += self.size * 0.006; }
         root + self.palm * up - self.rest.at(self.bone)
+    }
+
+    /// The middle of the palm, on its skin, relative to the hand bone in its rest pose.
+    pub fn face(&self) -> Vec3 {
+        let mid = self.along * self.size * 0.62;
+        let from = self.rest.at(self.bone) + mid;
+        let top = self.skin.iter().filter(|s| s.0 == PALM || s.1 == 0).map(|s| s.2 - from).filter(|d| (*d - self.palm * d.dot(self.palm)).length() < self.size * 0.4).map(|d| d.dot(self.palm)).fold(0.0, f32::max);
+        mid + self.palm * top
     }
 
     /// How deep a point sits in the handle; `d` is counted from its middle.

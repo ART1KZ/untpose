@@ -4,7 +4,7 @@ use glam::{Mat4, UVec3, Vec3};
 use rayon::prelude::*;
 
 /// Raised when the way of measuring changes, so that old files are not used.
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 
 fn checksum(d: &[u8]) -> u64 { d.chunks(8).fold(0xcbf2_9ce4_8422_2325, |h: u64, c| { let mut b = [0u8; 8]; b[..c.len()].copy_from_slice(c); (h ^ u64::from_le_bytes(b)).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(23) }) }
 
@@ -104,11 +104,10 @@ impl Fields {
         let shape = b.shape(m, &rest);
         let unit = r.height / 1.65;
         let mut jobs: Vec<(usize, usize, std::sync::Arc<(Solid, Solid)>, Vec<usize>)> = Vec::new(); // bone, part, surface, its own triangles
-        let head = r.get("head");
         let (mut shells, mut holders) = (0u128, Vec::new());
         for (p, part) in b.parts.iter().enumerate().take(128) {
             // Hair turns with the head and a skirt with the pelvis; seen from outside both are one closed volume.
-            let holder = match part.kind { Kind::Hair => head, Kind::Cloth => m.nodes[part.bones[0]].parent, _ => None };
+            let holder = part.holder;
             let shell = holder.is_some();
             if part.kind != Kind::Solid && !shell { continue; }
             let (s, mut owner) = Solid::owned(m, part, &shape);
@@ -258,6 +257,8 @@ impl Placed<'_> {
 pub struct Near<'a> { all: &'a Placed<'a>, grids: Vec<u32>, balls: Vec<u32> }
 
 impl Near<'_> {
+    pub fn is_empty(&self) -> bool { self.grids.is_empty() && self.balls.is_empty() }
+
     pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> { self.all.pick(x, self.grids.iter().map(|k| *k as usize), self.balls.iter().map(|k| *k as usize), skip, free) }
 
     /// Is the point deeper in any of them than it may be, or, where that is less than nothing, closer to its skin? The first

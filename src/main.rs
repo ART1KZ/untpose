@@ -20,6 +20,7 @@ mod gait;
 mod guide;
 mod hand;
 mod joint;
+mod life;
 mod limb;
 mod make;
 mod mcp;
@@ -28,6 +29,7 @@ mod mind;
 mod model;
 mod motion;
 mod net;
+mod places;
 mod prop;
 mod render;
 mod rig;
@@ -243,6 +245,7 @@ fn run() -> Res<()> {
             let fields = field::Fields::of(&m, &r, &body);
             let marks: Vec<usize> = (0..timed.len()).collect();
             let mut plan = whole::plan(&m, &r, &timed, &marks, solved[0].root, held, true);
+            plan.lays = whole::lays(&m, &r, &body, &timed, &marks);
             if let (Some(p), Some(node)) = (&thing, held) { plan.second = whole::Second::of(&m, &r, p, node); }
             plan.within_reach(&m, &r, &clip, &body, &fields);
             let mut notes = whole::solve(&m, &r, &mut clip, &body, &fields, &plan);
