@@ -104,7 +104,7 @@ fn sink(m: &Model, r: &Rig, c: &mut Clip, told: &[[bool; 2]]) {
     }
 }
 
-pub fn plant(m: &Model, r: &Rig, c: &mut Clip, contacts: &[[bool; 2]], told: &[[bool; 2]]) -> Vec<Vec<(usize, usize)>> {
+pub fn plant(m: &Model, r: &Rig, c: &mut Clip, contacts: &[[bool; 2]], told: &[[bool; 2]], looped: bool) -> Vec<Vec<(usize, usize)>> {
     sink(m, r, c, told);
     let mut all = Vec::new();
     let n = c.frames.len();
@@ -112,7 +112,11 @@ pub fn plant(m: &Model, r: &Rig, c: &mut Clip, contacts: &[[bool; 2]], told: &[[
     for (k, s) in soles(m, r).iter().enumerate() {
         let hint: Option<Vec<bool>> = (contacts.len() == n).then(|| contacts.iter().map(|x| x[k]).collect());
         let must: Option<Vec<bool>> = (told.len() == n).then(|| told.iter().map(|x| x[k]).collect());
-        let runs = standing(m, r, c, s, hint.as_deref(), must.as_deref());
+        let mut runs = standing(m, r, c, s, hint.as_deref(), must.as_deref());
+        if looped && runs.first().is_some_and(|x| x.0 == 0) {
+            // A foot that stands when the loop begins also stands when it ends, even if the clip snaps back there.
+            if let Some(last) = runs.last_mut() { if n - 1 - last.1 <= (c.fps * 0.15) as usize { last.1 = n - 1; } }
+        }
         // Flatten feet that are almost flat, leave raised heels alone.
         let tilt: Vec<Vec3> = c.frames.iter().map(|p| {
             let w = World::of(m, p);
@@ -130,11 +134,18 @@ pub fn plant(m: &Model, r: &Rig, c: &mut Clip, contacts: &[[bool; 2]], told: &[[
         }).collect();
         let w: Vec<World> = turned.iter().map(|p| World::of(m, p)).collect();
         let mut shift = vec![Vec3::ZERO; n];
-        for &(a, b) in &runs {
+        let spot_of = |a: usize, b: usize| -> Vec3 {
             // The spot the foot stands on is where it is slowest, not where it happens to touch first.
             let slow = |f: usize| s.ball_at(&w[f]).distance(s.ball_at(&w[(f + 1).min(n - 1)]));
             let calm = (a..=b).min_by(|x, y| slow(*x).total_cmp(&slow(*y))).unwrap_or(a);
-            let spot = if b - a > 6 { (a + (b - a) / 4..=b - (b - a) / 4).map(|f| s.ball_at(&w[f])).sum::<Vec3>() / ((b - (b - a) / 4) - (a + (b - a) / 4) + 1) as f32 } else { s.ball_at(&w[calm]) };
+            if b - a > 6 { (a + (b - a) / 4..=b - (b - a) / 4).map(|f| s.ball_at(&w[f])).sum::<Vec3>() / ((b - (b - a) / 4) - (a + (b - a) / 4) + 1) as f32 } else { s.ball_at(&w[calm]) }
+        };
+        let mut spots: Vec<Vec3> = runs.iter().map(|x| spot_of(x.0, x.1)).collect();
+        if let (true, [first, .., last]) = (looped, runs.as_slice()) {
+            // The step that ends a loop is the one that begins it.
+            if first.0 == 0 && last.1 == n - 1 { let one = (spots[0] + spots[spots.len() - 1]) * 0.5; spots[0] = one; let k = spots.len() - 1; spots[k] = one; }
+        }
+        for (&(a, b), &spot) in runs.iter().zip(&spots) {
             for f in a..=b {
                 let p = s.ball_at(&w[f]);
                 shift[f] = Vec3::new(spot.x - p.x, -s.lowest(&w[f]), spot.z - p.z);

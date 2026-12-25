@@ -188,7 +188,7 @@ fn run() -> Res<()> {
             arms::unsnap(&m, &r, &mut clip);
             hands(&m, &r, &mut clip, &keys)?;
             let told = fill::told(&keys, clip.frames.len());
-            feet::plant(&m, &r, &mut clip, &mo.contacts, &told);
+            feet::plant(&m, &r, &mut clip, &mo.contacts, &told, false);
             let caps = cloth::body(&m, &r);
             arms::clear(&m, &r, &mut clip, &caps, &[]);
             if let (Some(p), Some(node)) = (&thing, held) {
@@ -197,7 +197,7 @@ fn run() -> Res<()> {
             }
             if thing.is_some() { arms::clear(&m, &r, &mut clip, &caps, &['l', 'r']); }
             for n in face::act(&m, &r, &mut clip, &mood.unwrap_or_default())? { println!("  {n}"); }
-            let chains = cloth::follow(&m, &r, &mut clip);
+            let chains = cloth::follow(&m, &r, &mut clip, false);
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
             println!("{out}: {:.2} s, {} frames; {note}; {chains} chains of hair and cloth; {} ms in all", clip.frames.len() as f32 / clip.fps, clip.frames.len(), t.elapsed().as_millis());
             report(&m, &r, &clip);
@@ -206,7 +206,7 @@ fn run() -> Res<()> {
             let out = rest.first().ok_or("walk needs <out.glb>")?;
             let o = gait::Walk { gait: opt("--gait").cloned().unwrap_or_else(|| "walk".into()), speed: num("--speed", 1.0), time: num("--time", 3.0), seed: num("--seed", 1.0) as u64 };
             let mut clip = gait::walk(&m, &r, &o)?;
-            let chains = cloth::follow(&m, &r, &mut clip);
+            let chains = cloth::follow(&m, &r, &mut clip, false);
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
             println!("{out}: {} on {} legs, {} followers, {} ms", o.gait, r.legs.len(), chains, t.elapsed().as_millis());
         }
@@ -226,16 +226,19 @@ fn run() -> Res<()> {
             let c = pick(&m, opt("--clip"))?;
             let before = check::run(&m, &r, c).len();
             let mut clip = model::Clip { name: c.name.clone(), fps: c.fps, frames: c.frames.clone() };
+            let looped = limb::is_loop(c);
             arms::unsnap(&m, &r, &mut clip);
             if let Some(shape) = opt("--hands") {
                 let k = solve::Key { grip_l: Some(shape.clone()), grip_r: Some(shape.clone()), ..Default::default() };
                 hands(&m, &r, &mut clip, &[k.clone(), solve::Key { t: 1e6, ..k }])?;
             }
-            feet::plant(&m, &r, &mut clip, &[], &[]);
+            feet::plant(&m, &r, &mut clip, &[], &[], looped);
             arms::clear(&m, &r, &mut clip, &cloth::body(&m, &r), &[]);
-            cloth::follow(&m, &r, &mut clip);
+            if looped { limb::close_loop(&mut clip); }
+            cloth::follow(&m, &r, &mut clip, looped);
+            if looped { limb::close_loop(&mut clip); }
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
-            println!("{out}: {before} problems before, {} after, {} ms", check::run(&m, &r, &clip).len(), t.elapsed().as_millis());
+            println!("{out}: {before} problems before, {} after, {} ms{}", check::run(&m, &r, &clip).len(), t.elapsed().as_millis(), if looped { "; kept as a loop" } else { "" });
             report(&m, &r, &clip);
         }
         "check" => {

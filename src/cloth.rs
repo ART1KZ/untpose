@@ -68,7 +68,8 @@ fn chains(m: &Model, r: &Rig) -> Vec<Chain> {
 
 struct Bar { p: Vec3, q: Vec3, ra: f32, rb: f32, turn: Quat }
 
-pub fn follow(m: &Model, r: &Rig, c: &mut Clip) -> usize {
+/// With `looped` the cloth first plays the whole clip once, so its end flows into its start.
+pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool) -> usize {
     let ch = chains(m, r);
     if ch.is_empty() { return 0; }
     let caps = body(m, r);
@@ -119,8 +120,9 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip) -> usize {
     }
     let mut old = now.clone();
     let gap: Vec<Vec<f32>> = ch.iter().map(|h| h.next.map_or(Vec::new(), |o| h.rest[1..].iter().zip(&ch[o].rest[1..]).map(|(a, b)| a.distance(*b)).collect())).collect();
-    let warm = (c.fps * 0.5) as usize;
-    let seq: Vec<usize> = std::iter::repeat_n(0, warm).chain(0..c.frames.len()).collect();
+    let still = (c.fps * 0.5) as usize;
+    let seq: Vec<usize> = std::iter::repeat_n(0, still).chain(0..if looped { c.frames.len() } else { 0 }).chain(0..c.frames.len()).collect();
+    let warm = seq.len() - c.frames.len();
     for (n, &f) in seq.iter().enumerate() {
         let f0 = if n == 0 { 0 } else { seq[n - 1] };
         for s in 1..=SUB {

@@ -1,5 +1,5 @@
 //! Two-bone reach on a real rig and small helpers shared by the finishing steps.
-use crate::model::{Model, Pose};
+use crate::model::{Clip, Model, Pose};
 use glam::{Mat4, Quat, Vec3};
 
 pub struct World { pub m: Vec<Mat4> }
@@ -63,4 +63,42 @@ pub fn spread(runs: &[(usize, usize)], value: &dyn Fn(usize) -> Vec3, frames: us
         out[f] = (before.map_or(Vec3::ZERO, |e| value(e) * wa) + after.map_or(Vec3::ZERO, |e| value(e) * wb)) / total;
     }
     out
+}
+
+/// A clip is a loop when its last pose is its first one again.
+pub fn is_loop(c: &Clip) -> bool {
+    let (Some(a), Some(z)) = (c.frames.first(), c.frames.last()) else { return false };
+    c.frames.len() > 10 && a.local.iter().zip(&z.local).all(|(x, y)| x.r.angle_between(y.r) < 0.05 && x.t.distance(y.t) < 0.02 * (1.0 + x.t.length()))
+}
+
+/// Eases the end of a loop back into its start after the frames were changed.
+pub fn close_loop(c: &mut Clip) {
+    let n = c.frames.len();
+    let k = ((c.fps * 0.3) as usize).clamp(2, n / 3);
+    let first = c.frames[0].clone();
+    let last = c.frames[n - 1].clone();
+    for f in n - k..n {
+        let u = (f + k + 1 - n) as f32 / k as f32;
+        let u = u * u * (3.0 - 2.0 * u);
+        for (i, l) in c.frames[f].local.iter_mut().enumerate() {
+            let gap = last.local[i].r.inverse() * first.local[i].r;
+            l.r = (l.r * Quat::IDENTITY.slerp(gap, u)).normalize();
+            l.t += (first.local[i].t - last.local[i].t) * u;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Trs;
+    #[test]
+    fn a_loop_is_closed_without_touching_its_start() {
+        let pose = |a: f32| Pose { local: vec![Trs { t: Vec3::ZERO, r: Quat::from_rotation_x(a), s: Vec3::ONE }], shapes: Vec::new() };
+        let mut c = Clip { name: String::new(), fps: 30.0, frames: (0..40).map(|f| pose((f as f32 * 0.16).sin() * 0.3 + f as f32 * 0.002)).collect() };
+        let start = c.frames[0].local[0].r;
+        close_loop(&mut c);
+        assert!(c.frames[39].local[0].r.angle_between(c.frames[0].local[0].r) < 1e-3);
+        assert_eq!(c.frames[0].local[0].r, start);
+    }
 }
