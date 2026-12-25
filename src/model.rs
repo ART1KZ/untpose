@@ -206,10 +206,13 @@ impl Model {
                 let c = pbr.base_color_factor();
                 let cut = match prim.material().alpha_mode() { gltf::material::AlphaMode::Opaque => 0.0, gltf::material::AlphaMode::Mask => prim.material().alpha_cutoff().unwrap_or(0.5), // Real gaps in blended pictures are empty; a constant third is some other data kept in the same channel.
                     gltf::material::AlphaMode::Blend => 0.08 };
+                // A drawn outline is a dark shell turned inside out: only its far side is meant to be seen, which a picture this simple cannot show.
+                let inside = || tris.iter().map(|t: &[u32; 3]| { let [a, b, c] = t.map(|i| pos.get(i as usize).copied().unwrap_or_default()); a.dot(b.cross(c)) }).sum::<f32>() < 0.0;
+                let outline = !prim.material().double_sided() && pbr.base_color_texture().is_none() && c[..3].iter().all(|x| *x < 0.05) && inside();
                 let mut one = Mesh {
                     name: n.name().or(mesh.name()).unwrap_or("mesh").to_owned(), node: n.index(),
                     uv: rd.read_tex_coords(0).map(|t| t.into_f32().map(Vec2::from).collect()).unwrap_or_else(|| vec![Vec2::ZERO; pos.len()]),
-                    bind: n.skin().map_or_else(|| still.clone(), |s| binds[s.index()].clone()), pos, skin, tris, color: [c[0], c[1], c[2]], cut: if cut > 0.0 && c[3] < 0.05 { 2.0 } else { cut },
+                    bind: n.skin().map_or_else(|| still.clone(), |s| binds[s.index()].clone()), pos, skin, tris, color: [c[0], c[1], c[2]], cut: if outline || cut > 0.0 && c[3] < 0.05 { 2.0 } else { cut },
                     texture: pbr.base_color_texture().map(|t| t.texture().source().index()), shapes,
                 };
                 drop_unseen(&mut one, &textures);
