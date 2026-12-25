@@ -29,10 +29,10 @@ mod motion;
 mod net;
 mod prop;
 mod render;
-mod rhythm;
 mod rig;
 mod shape;
 mod solve;
+mod style;
 mod touch;
 mod whole;
 use glam::Vec3;
@@ -272,7 +272,8 @@ fn run() -> Res<()> {
             let mut script = make::Script::read(file(1))?;
             let held = match &script.thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
             let who = match a.text("brain").map(String::as_str) { Some("none") => fill::Brain::Nobody, Some(b) => fill::Brain::At(b.to_owned()), None => fill::Brain::Here };
-            let wish = make::Wish { snap: a.num("snap", 0.0), fill: fill::Options { seed: a.num("seed", 1.0) as u64, takes: a.num("takes", 3.0) as usize, steps: a.num("steps", 10.0) as u32, follow: a.num("follow", 1.0), brain: who } };
+            let style = match a.text("style") { Some(w) => style::Style::read(w)?, None if a.text("snap").is_some() => style::Style::even(a.num("snap", 0.0)), None => script.style.unwrap_or_default() };
+            let wish = make::Wish { style, fill: fill::Options { seed: a.num("seed", 1.0) as u64, takes: a.num("takes", 3.0) as usize, steps: a.num("steps", 10.0) as u32, follow: a.num("follow", 1.0), brain: who } };
             trace.step("load", &m, &r, None);
             let body = touch::Body::of(&m, &r);
             let fields = field::Fields::of(&m, &r, &body);
@@ -332,6 +333,8 @@ fn run() -> Res<()> {
             trace.step("load, check", &m, &r, Some(&clip));
             arms::unsnap(&r, &mut clip);
             if shaking { motion::settle(&m, &r, &mut clip); }
+            // Rhythm before contacts: feet and flight are cleaned for the time that will be seen.
+            if !looped { let whole = [0, clip.frames.len() - 1]; if let Some((_, n)) = style::act(&m, &r, &mut clip, &mut [], &whole, &[None, Some(1.0)], &style::Style::even(a.num("snap", 0.0))) { say!("  {n}"); } }
             if let Some(shape) = a.text("hands") {
                 let k = solve::Key { grip_l: Some(shape.clone()), grip_r: Some(shape.clone()), ..Default::default() };
                 make::hands(&m, &r, &mut clip, &[k.clone(), solve::Key { t: 1e6, ..k }])?;
@@ -348,7 +351,6 @@ fn run() -> Res<()> {
                 if a.on("travel") { say!("  this clip ran in place; now it travels {far:.2} m"); }
                 else { feet::walk_along(&m, &r, &mut clip, w, -1.0); say!("  this clip runs in place, the ground under it moves {far:.2} m; --travel makes the body move instead"); }
             }
-            if !looped { rhythm::snap(&m, &r, &mut clip, a.num("snap", 0.0)); }
             if looped { limb::close_loop(&mut clip); }
             cloth::follow(&m, &r, &mut clip, looped, &body, &fields);
             if looped { limb::close_loop(&mut clip); }

@@ -22,7 +22,7 @@ const VIEW: &[Opt] = &[
     opt("span", Number(0.01, 20.0), "how much is seen, as a share of the height of the body"),
     opt("size", Number(60.0, 1600.0), "height of one picture in points"),
 ];
-const SNAP: Opt = opt("snap", Number(0.0, 1.0), "anime rhythm: fast parts faster, poses held longer; 0.4-0.7");
+const SNAP: Opt = opt("snap", Number(0.0, 1.0), "rhythm of the whole clip: fast parts faster, slow parts slower; 0.4-0.7");
 const SEED: Opt = opt("seed", Number(0.0, ANY), "another number, another variant");
 const TRACE: Opt = opt("trace", Flag, "how long every step takes");
 
@@ -37,6 +37,7 @@ pub const COMMANDS: &[Command] = &[
         opt("takes", Number(1.0, 12.0), "variants to choose from; 3 by default"),
         opt("natural", Flag, "give every stretch the time a body needs for it"),
         SNAP,
+        opt("style", Text("name|file.json"), "how it feels: anime, heavy, gentle or your own numbers; see the guide"),
         opt("brain", Text("none|host:port"), "plain curves, or another motion brain that listens there; by default the one of this program"),
         opt("steps", Number(1.0, 100.0), "how long the brain thinks; 10 by default, 4 for a quick draft"),
         opt("follow", Number(0.0, 10.0), "how hard the brain is pulled to the keys; 1 by default"),

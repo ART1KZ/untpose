@@ -15,7 +15,7 @@ fn tools() -> Value {
             "model": file("model"), "out": file("GLB to write"), "keys": {"type": "array", "items": {"type": "object"}, "description": KEY_HELP},
             "prop": {"type": "object", "description": "kind blade|stick, length, radius, handle, second (all cm; second = distance of the other hand down the handle), hand l|r"},
             "face": {"type": "object", "description": "moods [{t, mood, strength}], gaze [{t, to:[left,up] degrees}], say [{t, text}], anime 0..1"},
-            "seed": {"type": "integer", "description": "another number gives another variant"}, "takes": {"type": "integer", "description": "variants to make, the cleanest is kept; 3 by default, about 8 s together"}, "snap": {"type": "number", "description": "rhythm: 0 natural, 0.4-0.7 anime - fast parts faster, poses held longer"}, "natural": {"type": "boolean", "description": "give every stretch the time a body needs for it"}}), &["model", "out", "keys"]),
+            "seed": {"type": "integer", "description": "another number gives another variant"}, "takes": {"type": "integer", "description": "variants to make, the cleanest is kept; 3 by default, about 8 s together"}, "style": {"type": "string", "description": "anime, heavy or gentle; your own numbers go into the keys, see the guide"}, "natural": {"type": "boolean", "description": "give every stretch the time a body needs for it"}}), &["model", "out", "keys"]),
         tool("walk", "Walking for a rig with any number of legs.", json!({"model": file("model"), "out": file("GLB to write"), "gait": {"enum": ["walk", "trot", "gallop"]}, "speed": {"type": "number"}, "time": {"type": "number"}, "seed": {"type": "integer"}}), &["model", "out"]),
         tool("fix", "Clean an existing clip, such as a recording: feet, elbows, snaps, hair and cloth. Loops stay loops.", json!({"model": file("GLB with clips"), "out": file("GLB to write"), "clip": {"type": "string"}, "hands": {"type": "string", "description": "hand shape for the whole clip, such as fist"}, "snap": {"type": "number", "description": "rhythm 0..1, see move"}}), &["model", "out"]),
         tool("check", "Everything the eye misses: sliding feet, jumping joints, lost balance, any part passing through any other. Returns the list and the worst places close up, each from two sides.", json!({"model": file("GLB with clips"), "clip": {"type": "string"}, "count": {"type": "integer"}}), &["model"]),
@@ -64,7 +64,7 @@ fn call(root: &Path, name: &str, a: &Value) -> Result<Vec<Value>, String> {
             for k in ["prop", "face"] { if a[k].is_object() { body[k] = a[k].clone(); } }
             std::fs::write(&spec, body.to_string()).map_err(|e| e.to_string())?;
             let mut args = vec!["move".into(), s(&m), s(&spec), s(&out)];
-            args.extend(flags(&["seed", "takes", "snap"]));
+            args.extend(flags(&["seed", "takes", "style"]));
             if a["natural"] == true { args.push("--natural".into()); }
             args.extend(["--show".into(), s(&tmp)]);
             let t = run(args);

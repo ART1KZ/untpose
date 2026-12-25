@@ -36,6 +36,8 @@ pub struct Foot {
 #[serde(deny_unknown_fields)]
 pub struct Key {
     pub t: f32,
+    /// How much of a burst the arrival at this key is, 0 to 1; only with a style.
+    pub accent: Option<f32>,
     pub hips: Option<[f32; 3]>,
     /// Degrees; positive turns to the left.
     pub hips_yaw: Option<f32>, pub hips_lean: Option<f32>,

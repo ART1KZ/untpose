@@ -1,10 +1,10 @@
 //! From keys to a finished motion on one model: the brain invents, one calculation fits it to the body, hair and cloth follow, the check chooses.
-use crate::{arms, check, cloth, face, feet, field::Fields, fill, hand::Hand, model::{Clip, Model, Origin}, motion, prop, rhythm, rig::Rig, solve::Key, touch::Body, whole, Res, Trace};
+use crate::{arms, check, cloth, face, feet, field::Fields, fill, hand::Hand, model::{Clip, Model, Origin}, motion, prop, rig::Rig, solve::Key, style::{self, Style}, touch::Body, whole, Res, Trace};
 use glam::Vec3;
 use rayon::prelude::*;
 
-/// What an agent wrote down: keys, a thing in the hands, a face.
-pub struct Script { pub keys: Vec<Key>, pub thing: Option<prop::Prop>, pub mood: Option<face::Face> }
+/// What an agent wrote down: keys, a thing in the hands, a face, a style.
+pub struct Script { pub keys: Vec<Key>, pub thing: Option<prop::Prop>, pub mood: Option<face::Face>, pub style: Option<Style> }
 
 impl Script {
     pub fn read(path: &str) -> Res<Script> { Script::parse(&std::fs::read(path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}; see `livebone guide`").into()) }
@@ -12,7 +12,7 @@ impl Script {
     pub fn parse(text: &[u8]) -> Res<Script> {
         let raw: serde_json::Value = serde_json::from_slice(text)?;
         // Parsed piece by piece so that a typo is named instead of "did not match any variant".
-        let (keys, thing, mood) = if raw.is_array() { (raw, None, None) } else { (raw["keys"].clone(), raw.get("prop").cloned(), raw.get("face").cloned()) };
+        let (keys, thing, mood, style) = if raw.is_array() { (raw, None, None, None) } else { (raw["keys"].clone(), raw.get("prop").cloned(), raw.get("face").cloned(), raw.get("style").cloned()) };
         let mut keys: Vec<Key> = serde_json::from_value(keys)?;
         if keys.is_empty() { return Err("there are no keys".into()); }
         let thing: Option<prop::Prop> = thing.map(serde_json::from_value).transpose()?;
@@ -24,7 +24,7 @@ impl Script {
                 if p.hand == 'l' || p.second.is_some() { k.grip_l = Some(g); }
             }
         }
-        Ok(Script { keys, thing, mood: mood.map(serde_json::from_value).transpose()? })
+        Ok(Script { keys, thing, mood: mood.map(serde_json::from_value).transpose()?, style: style.as_ref().map(Style::of).transpose()? })
     }
 
     /// Gives a stretch of time `by` times its length; everything after it moves along, the face too.
@@ -42,7 +42,7 @@ pub struct Made { pub clip: Clip, pub chains: usize, pub found: Vec<check::Probl
 /// What a gesture nobody asked for costs when the takes are compared: as much as a clear mistake.
 const ODD: f32 = 12.0;
 
-pub struct Wish { pub fill: fill::Options, pub snap: f32 }
+pub struct Wish { pub fill: fill::Options, pub style: Style }
 
 pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body: &Body, fields: &Fields, trace: &Trace) -> Res<Made> {
     let keys = &s.keys;
@@ -52,30 +52,39 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
     // Several takes of one idea: the one with the fewest and smallest problems wins. They do not know of each other, so all are made at once.
     let one = |mo: &motion::Motion| -> Result<Made, String> {
         let mut clip = motion::apply(m, r, mo, "move")?;
+        let mut marks: Vec<usize> = keys.iter().map(|k| (((k.t - keys[0].t) * fill::FPS).round() as usize).min(clip.frames.len() - 1)).collect();
+        // Style comes first: feet, flight and cloth are worked out for the rhythm that will be seen.
+        let mut contacts = mo.contacts.clone();
+        let styled = style::act(m, r, &mut clip, &mut contacts, &marks, &keys.iter().map(|k| k.accent).collect::<Vec<_>>(), &w.style);
+        // The keys between the accents have moved, and everything that is told by them goes along.
+        let (mut moved, mut mood) = (keys.clone(), s.mood.clone());
+        if let Some((now, _)) = &styled {
+            let start = keys[0].t;
+            for (k, f) in moved.iter_mut().zip(now) { k.t = start + *f as f32 / fill::FPS; }
+            let warp = |t: f32| { let i = keys.partition_point(|k| k.t <= t).clamp(1, keys.len() - 1); let (a, b) = (keys[i - 1].t, keys[i].t); if t < a || t > b { t } else { moved[i - 1].t + (t - a) / (b - a) * (moved[i].t - moved[i - 1].t) } };
+            if let Some(f) = &mut mood { f.warp(&warp); }
+            marks.clone_from(now);
+        }
+        let keys = &moved;
         clip.origin = Origin { by: "move".into(), both_hands: s.thing.as_ref().is_some_and(|p| p.second.is_some()) };
         arms::unsnap(r, &mut clip);
         hands(m, r, &mut clip, keys).map_err(|e| e.to_string())?;
         let mut told = fill::told(keys, clip.frames.len());
-        let marks: Vec<usize> = keys.iter().map(|k| (((k.t - keys[0].t) * fill::FPS).round() as usize).min(clip.frames.len() - 1)).collect();
         feet::steps(m, r, &clip, &marks, &mut told);
         if let (Some(p), Some(node)) = (&s.thing, held) { prop::second_hand(m, r, &mut clip, p, node).map_err(|e| e.to_string())?; }
         let mut plan = whole::plan(m, r, keys, &marks, Vec3::from(mo.root[0]), held, false);
         if let (Some(p), Some(node)) = (&s.thing, held) { plan.second = whole::Second::of(m, r, p, node); }
         plan.within_reach(m, r, &clip, body, fields);
-        plan.stand(feet::stands(m, r, &clip, &mo.contacts, &told), r.floor, r.height / 1.65);
+        plan.stand(feet::stands(m, r, &clip, &contacts, &told), r.floor, r.height / 1.65);
         trace.step("plan", m, r, Some(&clip));
         let mut notes = whole::solve(m, r, &mut clip, body, fields, &plan);
         trace.step("whole", m, r, Some(&clip));
         let odd = whole::unasked(m, r, keys, &marks, &clip);
         let strange = odd.len() as f32 * ODD;
         notes.extend(odd);
-        let mut when: Vec<f32> = marks.iter().map(|k| *k as f32 / clip.fps).collect();
-        if w.snap > 0.0 {
-            let at = rhythm::snap(m, r, &mut clip, w.snap);
-            when = marks.iter().map(|k| at[*k] / clip.fps).collect();
-            notes.push(format!("keys now at {}", when.iter().map(|t| format!("{:.2}", t + keys[0].t)).collect::<Vec<_>>().join(", ")));
-        }
-        notes.extend({ let mut f = s.mood.clone().unwrap_or_default(); f.shift(-keys[0].t); face::act(m, r, &mut clip, &f)? });
+        notes.extend(styled.map(|x| x.1));
+        let when: Vec<f32> = marks.iter().map(|k| *k as f32 / clip.fps).collect();
+        notes.extend({ let mut f = mood.unwrap_or_default(); f.shift(-keys[0].t); face::act(m, r, &mut clip, &f)? });
         let chains = cloth::follow(m, r, &mut clip, false, body, fields);
         trace.step("face, cloth", m, r, Some(&clip));
         let found = check::run(m, r, &clip, body);

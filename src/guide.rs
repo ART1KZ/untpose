@@ -9,7 +9,7 @@ pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
   Read the report, look at the picture, change the keys, run again. Keys seen before need no new thinking.
   Unsure about a pose? livebone pose hero.glb my.json p.glb --show p.jpg draws every key by itself in two seconds.
 
-KEYS   {"keys": [...], "prop": {...}, "face": {...}}
+KEYS   {"keys": [...], "prop": {...}, "face": {...}, "style": "anime"}
   Space: metres of an average person whose pelvis stands at 1.0. +x to the left of the body, +y up, +z forward.
   The same numbers fit every model: where an arm is shorter, the hand goes that way as far as it can.
   Only t is needed. WHAT YOU LEAVE OUT IS INVENTED, not kept from the key before, and that is what makes it alive.
@@ -32,6 +32,16 @@ PROP   {"kind":"blade"|"stick", "length":70, "radius":1.6, "handle":26, "hand":"
 FACE   {"moods":[{"t":0,"mood":"smile|laugh|smirk|serious|angry|tired|sad|surprised","strength":1}],
         "gaze":[{"t":1,"to":[left,up] degrees}], "say":[{"t":0.5,"text":"..."}], "anime":0..1}
 
+STYLE  "anime" | "heavy" | "gentle" | your own numbers, here or in a file for --style:
+       {"burst": {"snap":0.7, "windup":0.5, "overshoot":0.5, "hold":0.2}, "rest": {"drag":0.4}}
+       A style is a contrast: burst is for the moments that matter, rest for everything else. "accent": 0..1 in a key says how much
+       of a burst its arrival is; without any accent the fastest arrival gets one. Accents, the first and
+       the last key keep their time, the keys between them go along with the rhythm.
+       snap       0..1  fast parts faster, slow parts slower          windup     0..1  the body goes the other way first
+       overshoot  0..1  a little too far and back                     hold       0..0.5 seconds the pose lives on after the key
+       drag       0..1  head and arms come later than the trunk
+       One to three accents in a motion; when everything bursts, nothing does. Good poses first: a style cannot save a weak one.
+
 WHAT MAKES IT GOOD
   Time. Ready 0.0, wind-up 0.3-0.4, contact 0.15-0.2 after the push, hold 0.15-0.25, recovery 0.5-0.8 s.
   Hips move about half a metre in 0.35 s, not faster: legs cannot push harder. --natural gives every stretch the time it needs.
@@ -43,7 +53,7 @@ WHAT MAKES IT GOOD
 THE PICTURE   frames in reading order, a red time is a key; the keys from the front; the worst places from two sides, numbered as in the report
 THE REPORT    "flaws in each take, less is better", then every flaw with its second, its size and what to change. Under 5 is clean to the eye.
               A clean report does not mean a good motion: look at it, best as a film.
-NEXT          --seed 2 another idea   --takes 6 more to choose from   --snap 0.5 anime rhythm   livebone move --help   all options
+NEXT          --seed 2 another idea   --takes 6 more to choose from   --style anime sharp and then calm   livebone move --help   all options
 
 LOOK CLOSER
   livebone check out.glb --show bad.png                 every flaw a viewer would see, close up from two sides
