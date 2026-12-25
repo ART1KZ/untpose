@@ -17,7 +17,7 @@ const CLIP: &[Opt] = &[
 ];
 const VIEW: &[Opt] = &[
     opt("yaw", Number(-ANY, ANY), "0 looks at the face, 90 at the left side, 180 at the back; 60 by default"),
-    opt("pitch", Number(-90.0, 90.0), "from above; 5 by default"),
+    opt("pitch", Number(-90.0, 90.0), "from above; 12 by default"),
     opt("at", Text("part"), "follow one part close up: hand.r, head, knee.l or the name of a bone"),
     opt("span", Number(0.01, 20.0), "how much is seen, as a share of the height of the body"),
     opt("size", Number(60.0, 1600.0), "height of one picture in points"),

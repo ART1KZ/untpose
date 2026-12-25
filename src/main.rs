@@ -71,7 +71,7 @@ impl Shot {
             b
         }).reduce(|| start, grow);
         let height = ((hi - lo) * 1.14).max((right - left) * h as f32 / w as f32 * 1.04).max(r.size * 0.5);
-        Shot { yaw, pitch: 5.0, at: None, height, middle: (lo + hi) * 0.5, aside: (left + right) * 0.5, w, h }
+        Shot { yaw, pitch: 12.0, at: None, height, middle: (lo + hi) * 0.5, aside: (left + right) * 0.5, w, h }
     }
 }
 
@@ -192,7 +192,7 @@ fn run() -> Res<()> {
         let high = a.text("size").map_or(h, |_| a.num("size", 0.0) as usize);
         let s = Shot::whole(&m, &r, c.frames.iter(), a.num("yaw", 60.0), w * high / h, high);
         let height = match (a.text("span"), at) { (Some(_), _) => r.size * a.num("span", 1.0), (None, Some(_)) => r.size * 0.3, (None, None) => s.height };
-        Ok(Shot { pitch: a.num("pitch", 5.0), at, height, ..s })
+        Ok(Shot { pitch: a.num("pitch", 12.0), at, height, ..s })
     };
     match cmd {
         "look" => {

@@ -40,26 +40,49 @@ pub fn draw(model: &Model, pose: &Pose, cam: Camera, w: usize, h: usize) -> Canv
 
     const BAND: usize = 24;
     let tile = cam.tile;
-    let floor = to_screen(Vec3::new(cam.center.x, cam.floor, cam.center.z)).y;
+    // The ground is a plane, not a line: a foot further away stands higher in the picture, and only its shadow tells that it stands.
+    let slope = back.y.max(0.02);
+    let near: Vec<(f32, f32, f32)> = shadows(model, &world, pose, cam.floor, tile);
     let mut rgb = vec![0u8; w * h * 3];
     rgb.par_chunks_mut(w * 3 * BAND).enumerate().for_each(|(b, out)| {
         let y0 = b * BAND;
         let rows = out.len() / (w * 3);
         for y in 0..rows {
-            let below = (y0 + y) as f32 - floor;
+            let v = (h as f32 * 0.5 - (y0 + y) as f32 - 0.5) / scale;
             for (x, px) in out[y * w * 3..(y + 1) * w * 3].chunks_exact_mut(3).enumerate() {
-                // Tiles that belong to the world, not to the camera: a sliding foot shows against them.
-                let c = if below <= 0.0 { [232, 233, 236] } else {
-                    let along = (cam.center.dot(right) + (x as f32 + 0.5 - w as f32 * 0.5) / scale) / tile;
-                    if below < 1.5 { [120, 120, 128] } else if along.floor() as i64 & 1 == 0 { [208, 208, 212] } else { [186, 187, 194] }
+                let u = (x as f32 + 0.5 - w as f32 * 0.5) / scale;
+                // Where the line of sight through this point meets the ground.
+                let from = cam.center + right * u + up * v;
+                let hit = from - back * ((from.y - cam.floor) / slope);
+                let deep = (hit - cam.center).dot(back);
+                let c: [f32; 3] = if deep < -tile * 14.0 { [232.0, 233.0, 236.0] } else {
+                    let even = (hit.x / tile).floor() as i64 + (hit.z / tile).floor() as i64 & 1 == 0;
+                    let c = if even { [211.0, 211.0, 215.0] } else { [194.0, 195.0, 201.0] };
+                    let dark = near.iter().map(|(sx, sz, high)| { let d = ((hit.x - sx).powi(2) + (hit.z - sz).powi(2)).sqrt() / (tile * 0.55); (1.0 - d * d).max(0.0) * (1.0 - high / tile).clamp(0.0, 1.0) }).fold(0.0, f32::max);
+                    c.map(|c| c * (1.0 - 0.45 * dark))
                 };
-                px.copy_from_slice(&c);
+                px.copy_from_slice(&c.map(|c| c as u8));
             }
         }
         let mut z = vec![f32::NEG_INFINITY; w * rows];
         for t in &tris { fill(model, t, out, &mut z, w, y0, rows); }
     });
     Canvas { w, h, rgb }
+}
+
+/// Where something comes near to the ground, and how high over it: every spot throws a soft shadow that fades with the height.
+fn shadows(model: &Model, world: &[glam::Mat4], pose: &Pose, floor: f32, tile: f32) -> Vec<(f32, f32, f32)> {
+    let mut cells: std::collections::HashMap<(i32, i32), (f32, f32, f32)> = Default::default();
+    for (i, mesh) in model.meshes.iter().enumerate() { for p in model.deform(mesh, i, pose, world) {
+        let high = p.y - floor;
+        if high > tile { continue; }
+        let e = cells.entry(((p.x / tile * 4.0).floor() as i32, (p.z / tile * 4.0).floor() as i32)).or_insert((p.x, p.z, high));
+        if high < e.2 { *e = (p.x, p.z, high); }
+    } }
+    let mut v: Vec<_> = cells.into_values().collect();
+    v.sort_by(|a, b| a.2.total_cmp(&b.2));
+    v.truncate(60);
+    v
 }
 
 fn fill(model: &Model, t: &Tri, out: &mut [u8], z: &mut [f32], w: usize, y0: usize, rows: usize) {
