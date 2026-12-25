@@ -144,6 +144,20 @@ impl Body {
         deep.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))
     }
 
+    /// Arms, legs and held things are long and thin: where each begins and, seen from its first bone, ends. The trunk, the head and cloth are not.
+    pub fn sticks(&self, m: &Model) -> Vec<Option<(usize, Vec3)>> {
+        let w = World::of(m, &m.rest());
+        self.parts.iter().enumerate().map(|(i, p)| {
+            let node = p.bones[0];
+            let end = match p.kind {
+                Kind::Prop => { let v = p.verts.iter().map(|v| m.meshes[v.0 as usize].pos[v.1 as usize]).max_by(|a, b| a.y.total_cmp(&b.y))?; w.m[node].transform_point3(v) }
+                Kind::Solid if !p.name.contains("body") && !p.name.contains("head") => { let l = self.line(m, &w, i); if l.len() < 2 { return None; } l[l.len() - 1] }
+                _ => return None,
+            };
+            Some((node, w.m[node].inverse().transform_point3(end)))
+        }).collect()
+    }
+
     pub fn hits(&self, m: &Model, r: &Rig, c: &Clip) -> Vec<Hit> {
         let unit = r.height / 1.65;
         let n = self.parts.len();
@@ -219,7 +233,7 @@ impl Body {
 }
 
 /// On which side of each other two lines pass, how far apart, and whether they really cross each other's length.
-fn side(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> (f32, f32, bool) {
+pub fn side(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> (f32, f32, bool) {
     let (u, v, w) = (a.1 - a.0, b.1 - b.0, a.0 - b.0);
     let n = u.cross(v);
     let l = n.length_squared();
