@@ -727,25 +727,26 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         // Stay with the source, and where that is impossible, leave it and come back smoothly.
         let gone: Vec<Vec<Vec3>> = (0..n).into_par_iter().map(|f| std::iter::once(now[f * FINE].w.at(b.hips) - start[f]).chain(b.joints.iter().map(|j| turned(&c.frames[f], &source[f], j.node))).collect()).collect();
         let near = if round < 4 { 1e-3 } else { PROX };
-        // How a frame bends away from the straight way between its neighbours; the first and the last one have none.
+        // A frame bends away from the straight way between its neighbours; the first and the last one have none.
         let inner = |f: usize| f >= 1 && f + 1 < n;
-        let bent = |f: usize, a: f64| if inner(f) { a * long } else { 0.0 };
         system.columns().enumerate().for_each(|(f, (col, g))| {
             if let Some(x) = f.checked_sub(1).map(|p| &next[p]).filter(|x| x.some) {
                 for (a, b) in col.iter_mut().zip(&x.d) { *a += b; }
                 for (a, b) in g.iter_mut().zip(&x.g) { *a += b; }
             }
-            // Later rounds also stay near the round before: a wish that is just fulfilled does not let everything spring back.
-            let with = [1.0 + near + bent(f + 1, 1.0) + bent(f, 4.0) + if f > 0 { bent(f - 1, 1.0) } else { 0.0 }, bent(f + 1, -2.0) + bent(f, -2.0), bent(f + 1, 1.0)];
-            // The next frame, and the one after it, may not be there.
-            let with = [with[0], if f + 1 < n { with[1] } else { 0.0 }, if f + 2 < n { with[2] } else { 0.0 }];
             for j in 0..=b.joints.len() {
                 let w = if j == 0 { Mat3::IDENTITY } else { b.joints[j - 1].stay };
                 let k = if j == 0 { root_stay } else { 1.0 };
-                for (d, x) in with.iter().enumerate() { if *x != 0.0 { for p in 0..3 { for q in 0..3 { col[(d * size + j * 3 + p) * size + j * 3 + q] += w.col(q)[p] as f64 * k * x; } } } }
-                let mut less = |v: Vec3, k: f64| for p in 0..3 { g[j * 3 + p] -= v[p] as f64 * k; };
-                less(w * gone[f][j], k);
-                for (c, a) in [(f.wrapping_sub(1), 1.0), (f, -2.0), (f + 1, 1.0)] { if c < n && inner(c) { less(w * (gone[c - 1][j] - gone[c][j] * 2.0 + gone[c + 1][j]), k * long * a); } }
+                let mut put = |d: usize, x: f64| for p in 0..3 { for q in 0..3 { col[(d * size + j * 3 + p) * size + j * 3 + q] += w.col(q)[p] as f64 * k * x; } };
+                // Later rounds also stay near the round before: a wish that is just fulfilled does not let everything spring back.
+                put(0, 1.0 + near);
+                // The bend around the frame before, around this one and around the next one.
+                if f > 0 && inner(f - 1) { put(0, long); }
+                if inner(f) { put(0, 4.0 * long); put(1, -2.0 * long); }
+                if inner(f + 1) { put(0, long); put(1, -2.0 * long); put(2, long); }
+                let mut less = |v: Vec3, by: [f64; 2]| for p in 0..3 { g[j * 3 + p] -= v[p] as f64 * k * by[0] * by[1]; };
+                less(w * gone[f][j], [1.0, 1.0]);
+                for (c, a) in [(f.wrapping_sub(1), 1.0), (f, -2.0), (f + 1, 1.0)] { if c < n && inner(c) { less(w * (gone[c - 1][j] - gone[c][j] * 2.0 + gone[c + 1][j]), [long, a]); } }
             }
         });
         let Some(x) = system.solve() else { notes.push(format!("the calculation gave up in round {round}: the clip or the keys hold something impossible")); break };
