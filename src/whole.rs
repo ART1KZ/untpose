@@ -26,6 +26,8 @@ pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, /** How high a st
     pub lays: Vec<(usize, usize, crate::places::Lay)>, pub second: Option<Second>,
     /// Where a held thing points between two keys that say it, within a cone: the source knows nothing of a sword in the hand.
     pub blades: Vec<(usize, usize, Vec3)>,
+    /// On which side of the trunk and the head the arms of a recorded person are: frame, bone, bone of the other part, the way out seen from there.
+    pub sides: Vec<(usize, usize, usize, Vec3)>,
     /// The frames are separate poses, not a motion.
     pub apart: bool,
     /// Seconds of the clip before the part somebody will see, and how long that part is; notes speak about it only.
@@ -629,6 +631,9 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let (mut system, mut next) = (Band::new(n, size), (0..n).map(|_| Next::default()).collect::<Vec<_>>());
     let fine = (n - 1) * FINE + 1;
     let mut now: Vec<Now> = (0..fine).map(|_| Now { w: World::default(), placed: fields.place_by(&|_| glam::Mat4::IDENTITY), felt: b.limbs.iter().map(|_| Felt::default()).collect() }).collect();
+    // How far every joint was turned from the source a round ago, and the step that was taken then.
+    let (mut before, mut last): (Option<Vec<Vec<Vec3>>>, Vec<f64>) = (None, Vec::new());
+    let mut pace = vec![1.0f64; n];
     for round in 0..ROUNDS {
         now.par_iter_mut().enumerate().for_each(|(i, x)| {
             let (f, k) = (i / FINE, i % FINE);
@@ -652,6 +657,14 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     for i in from.saturating_sub(way_in) * FINE..=((to + way_in) * FINE).min(fine - 1) { way[i] = Some(now[i].w.rot(c) * ahead); }
                 }
             }
+        }
+        for (f, bone, other, out) in &plan.sides {
+            let of = |b: usize| body.parts.iter().position(|p| p.bones.contains(&b));
+            let (Some(part), Some(to)) = (of(*bone), of(*other)) else { continue };
+            // What a key says about this hand comes first.
+            if *f >= n || plan.lays.iter().any(|l| f + way_in >= l.0 && *f <= l.1 + way_in && (l.2.hand == *bone || l.2.arm[1] == *bone)) { continue; }
+            let way = sides.entry((part, to)).or_insert_with(|| vec![None; fine]);
+            for i in f * FINE..((f + 1) * FINE).min(fine) { way[i] = Some(now[i].w.rot(*other) * *out); }
         }
         for (from, to, l) in &plan.lays {
             let Some(thing) = l.thing.and_then(|t| body.parts.iter().position(|p| p.bones.contains(&t))) else { continue };
@@ -917,6 +930,10 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         // Stay with the source, and where that is impossible, leave it and come back smoothly.
         let gone: Vec<Vec<Vec3>> = (0..n).into_par_iter().map(|f| std::iter::once(now[f * FINE].w.at(b.hips) - start[f]).chain(b.joints.iter().map(|j| turned(&c.frames[f], &source[f], j.node))).collect()).collect();
         let near = if round < 4 { 1e-3 } else { PROX };
+        // Staying near the round before makes the way back to the source a crawl, a seventh of it in a round. What goes the same way for
+        // several rounds takes a longer step: the place it stays near lies a little further on.
+        let on: Option<Vec<Vec<Vec3>>> = before.as_ref().filter(|_| round > 4).map(|b| gone.iter().zip(b).map(|(x, y)| x.iter().zip(y).map(|(x, y)| (*x - *y) * SWING).collect()).collect());
+        before = Some(gone.clone());
         // A frame bends away from the straight way between its neighbours; the first and the last one have none.
         let inner = |f: usize| f >= 1 && f + 1 < n;
         system.columns().enumerate().for_each(|(f, (col, g))| {
@@ -936,6 +953,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 if inner(f + 1) { put(0, long); put(1, -2.0 * long); put(2, long); }
                 let mut less = |v: Vec3, by: [f64; 2]| for p in 0..3 { g[j * 3 + p] -= v[p] as f64 * k * by[0] * by[1]; };
                 less(w * gone[f][j], [1.0, 1.0]);
+                if let Some(on) = &on { less(w * on[f][j], [near, -1.0]); }
                 for (c, a) in [(f.wrapping_sub(1), 1.0), (f, -2.0), (f + 1, 1.0)] { if c < n && inner(c) { less(w * (gone[c - 1][j] - gone[c][j] * 2.0 + gone[c + 1][j]), [long, a]); } }
             }
         });
@@ -943,24 +961,41 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         // A step too long for the equations is made shorter as a whole: cut joint by joint, the shoulder would stop half way while the
         // elbow goes all of it, and the hand would land anywhere. Neighbours go together, or the motion would tear between them.
         let share: Vec<f64> = (0..n).map(|f| (STEP / x[f * size + 3..(f + 1) * size].chunks(3).map(|v| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()).fold(1e-9, f64::max)).min(1.0)).collect();
+        // The ground pushes only what is under it: in one round a foot is pushed out, in the next one nothing holds it there. An arm between the
+        // body and the other arm is pushed by both in turns. So whatever goes back on its own step takes smaller ones from then on, until it
+        // rests in the middle; what goes its way takes longer ones again.
+        if round > 6 && last.len() == n * size {
+            for (f, pace) in pace.iter_mut().enumerate() {
+                let (pq, pp, qq) = x[f * size..(f + 1) * size].iter().zip(&last[f * size..(f + 1) * size]).fold((0.0, 1e-18, 1e-18), |s, (p, q)| (s.0 + p * q, s.1 + p * p, s.2 + q * q));
+                let same = pq / (pp * qq).sqrt();
+                *pace = if same < -0.1 { (*pace * CALM).max(0.25) } else if same > 0.3 { (*pace * 1.25).min(1.0) } else { *pace };
+            }
+        }
+        let share: Vec<f64> = (0..n).map(|f| { let near = &pace[f.saturating_sub(2)..(f + 3).min(n)]; share[f] * near.iter().sum::<f64>() / near.len() as f64 }).collect();
+        last.clear();
+        last.extend_from_slice(x);
         let share: Vec<f64> = (0..n).map(|f| { let near = &share[f.saturating_sub(4)..(f + 5).min(n)]; near.iter().sum::<f64>() / near.len() as f64 }).collect();
         let mut big = 0.0f32;
+        // How many frames are not at rest yet.
+        let mut moving = 0usize;
         for (f, p) in c.frames.iter_mut().enumerate() {
             let x: Vec<f64> = x[f * size..(f + 1) * size].iter().map(|v| v * share[f]).collect();
             let v = |i: usize| Vec3::new(x[i] as f32, x[i + 1] as f32, x[i + 2] as f32);
             let w = &now[f * FINE].w;
             let by = v(0).clamp_length_max(0.3 * unit);
-            big = big.max(by.length() / unit);
+            let mut most = by.length() / unit;
             p.local[b.hips].t = parent(w, b.hips).inverse().transform_point3(w.at(b.hips) + by);
             for (j, joint) in b.joints.iter().enumerate() {
                 let u = v(3 + j * 3).clamp_length_max(STEP as f32);
-                big = big.max(u.length());
+                most = most.max(u.length());
                 p.local[joint.node].r = (Quat::from_scaled_axis(u) * p.local[joint.node].r).normalize();
             }
+            big = big.max(most);
+            moving += usize::from(most > 0.004);
         }
         for x in &carried { x.go(m, c, plan, unit, 0.5); }
         if let Some((bone, f)) = plan.why.filter(|x| x.1 < n) { notes_why.push(why(m, r, &b, fields, plan, &World::of(m, &c.frames[f]), &sides, (bone, f), round, &x[f * size..(f + 1) * size])); }
-        if big < 0.004 && round > 6 { break; }
+        if (big < 0.004 && round > 6) || (moving * 50 < n && round > 12) { break; }
     }
     for x in &carried { x.go(m, c, plan, unit, 1.0); }
     // Rounds that change nothing are left out, but the last one is always told.
@@ -1127,7 +1162,10 @@ fn why(m: &Model, r: &Rig, b: &Body1, fields: &Fields, plan: &Plan, w: &World, s
     format!("why {}, round {round}: {place}; turned in degrees: {}; pushed by: {}", m.nodes[bone].name, if turns.is_empty() { "nothing".into() } else { turns.join(", ") }, if push.is_empty() { "nothing".into() } else { push.join(", ") })
 }
 
-const ROUNDS: usize = 16;
+/// It ends by itself when nothing moves any more, after 25 to 40 of them.
+const ROUNDS: usize = 40;
+const SWING: f32 = 0.7;
+const CALM: f64 = 0.6;
 /// The most a joint turns in one round, in radians.
 const STEP: f64 = 0.6;
 const PROX: f64 = 6.0;
@@ -1339,7 +1377,7 @@ mod tests {
     use crate::{check, demo, make};
 
     fn person(name: &str) -> (Model, Rig) {
-        let path = std::env::temp_dir().join(format!("livebone-{name}.glb"));
+        let path = std::env::temp_dir().join(format!("untpose-{name}.glb"));
         demo::write("person", &path).unwrap();
         let m = Model::load(&path).unwrap();
         let r = Rig::detect(&m).unwrap();

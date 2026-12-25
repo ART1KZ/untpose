@@ -1,0 +1,16 @@
+# untpose
+
+> Character animation for AI agents: a few poses or a recorded person in, a whole motion on any rigged GLB or VRM out, checked on the skin. One program, no Blender, no Python, no graphics card.
+
+The manual is inside the program: `untpose guide`.
+
+## Docs
+- [README](https://github.com/ART1KZ/untpose/blob/master/README.md): what it does, commands, limits
+- [Setup for agents](https://github.com/ART1KZ/untpose/blob/master/docs/agent-setup.md): install and first motion, step by step
+- [Skill](https://github.com/ART1KZ/untpose/blob/master/skills/untpose/SKILL.md): how to work with it
+- [Manual](https://github.com/ART1KZ/untpose/blob/master/src/guide.rs): the text of `untpose guide`
+- [Design](https://github.com/ART1KZ/untpose/blob/master/docs/design.md): how it is built and why
+
+## Examples
+- [Keys](https://github.com/ART1KZ/untpose/tree/master/examples): punch, kick, cut, jump, wave, walk and more
+- [Recorded people](https://github.com/ART1KZ/untpose/blob/master/recordings/NOTICE.md): what is inside and on what terms

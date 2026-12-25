@@ -216,7 +216,7 @@ impl Rig {
             (true, 0..=2) => "biped", (_, 4) => "quadruped", (_, 2) => "biped", (_, 0) => "legless", _ => "other",
         };
         let hips = roles.get("hips").copied().or_else(|| legs.first().and_then(|l| m.nodes[l.bones[0]].parent))
-            .ok_or("no pelvis found: this model has no skeleton livebone understands; name the pelvis bone 'hips'. If it is a thing and not a body, put it on one: livebone carry body.glb thing.glb out.glb")?;
+            .ok_or("no pelvis found: this model has no skeleton untpose understands; name the pelvis bone 'hips'. If it is a thing and not a body, put it on one: untpose carry body.glb thing.glb out.glb")?;
         // Some files hold the body by a bone of its own right at the pelvis, with the pelvis, a part of the skin or a tail on it.
         // Whoever moves only the pelvis leaves those behind, so what moves the body is the highest bone there that carries any of it.
         let skinned = |i: usize| m.meshes.iter().any(|x| x.skin.iter().any(|v| v.iter().any(|(b, w)| *b as usize == i && *w > 0.1)));
@@ -504,7 +504,7 @@ mod tests {
 
     /// A small body of bare bones in the shape of a T, as recordings come: name, name of the one before, place.
     fn bare(bones: &[(&str, &str, [f32; 3])]) -> Model {
-        let mut m = Model::load(&{ let p = std::env::temp_dir().join(format!("livebone-bare-{}-{}.glb", std::process::id(), bones[0].0)); crate::demo::write("person", &p).unwrap(); p }).unwrap();
+        let mut m = Model::load(&{ let p = std::env::temp_dir().join(format!("untpose-bare-{}-{}.glb", std::process::id(), bones[0].0)); crate::demo::write("person", &p).unwrap(); p }).unwrap();
         m.meshes.clear();
         let one = m.nodes[0].clone();
         let place = |n: &str| bones.iter().find(|b| b.0 == n).map_or(Vec3::ZERO, |b| Vec3::from(b.2));
@@ -541,7 +541,7 @@ mod tests {
 
     #[test]
     fn a_dog_with_the_bones_of_a_person_is_a_dog() {
-        let p = std::env::temp_dir().join(format!("livebone-rig-{}.glb", std::process::id()));
+        let p = std::env::temp_dir().join(format!("untpose-rig-{}.glb", std::process::id()));
         crate::demo::write("dog", &p).unwrap();
         let mut m = Model::load(&p).unwrap();
         let _ = std::fs::remove_file(&p);
@@ -570,7 +570,7 @@ mod tests {
 
     #[test]
     fn a_scattered_skeleton_is_joined_and_told_back_as_it_was() {
-        let p = std::env::temp_dir().join(format!("livebone-join-{}.glb", std::process::id()));
+        let p = std::env::temp_dir().join(format!("untpose-join-{}.glb", std::process::id()));
         crate::demo::write("person", &p).unwrap();
         let mut m = Model::load(&p).unwrap();
         let _ = std::fs::remove_file(&p);

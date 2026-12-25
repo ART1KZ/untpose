@@ -1,4 +1,4 @@
-"""Another motion brain for `livebone move --brain 127.0.0.1:8791`. The program has its own; this one shows how to plug in a different model.
+"""Another motion brain for `untpose move --brain 127.0.0.1:8791`. The program has its own; this one shows how to plug in a different model.
 
 Runs NVIDIA Kimodo (code Apache-2.0, weights under the NVIDIA Open Model License) on the processor.
   python server.py --kimodo <repo> --weights <folder> [--port 8791]
@@ -81,7 +81,7 @@ try:
     HALF = bool(torch.cpu._is_avx512_bf16_supported())
 except AttributeError:
     HALF = False
-if "LIVEBONE_FULL" in os.environ:  # to compare
+if "UNTPOSE_FULL" in os.environ:  # to compare
     HALF = False
 
 # The joint that shows where the end of a chain points.
@@ -186,7 +186,7 @@ def main():
 
         def do_POST(self):
             t = time.time()
-            if self.path == "/sleep":  # a newer livebone brings a newer server
+            if self.path == "/sleep":  # a newer untpose brings a newer server
                 Handler.awake = False
                 self.send_response(200)
                 self.end_headers()

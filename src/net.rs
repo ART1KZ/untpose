@@ -262,6 +262,18 @@ fn checksum(d: &[u8]) -> u64 {
     d.par_chunks(1 << 20).map(part).collect::<Vec<_>>().into_iter().fold(d.len() as u64, |h, x| (h ^ x).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(31))
 }
 
+/// The sum a file of weights carries at its end, without reading the rest.
+pub fn sum_of(path: &std::path::Path) -> Option<u64> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut b = [0u8; 8];
+    f.read_exact(&mut b).ok()?;
+    if &b != MARK { return None; }
+    f.seek(SeekFrom::End(-8)).ok()?;
+    f.read_exact(&mut b).ok()?;
+    Some(u64::from_le_bytes(b))
+}
+
 impl Store {
     pub fn open(path: &std::path::Path) -> Result<Store, String> {
         let bad = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
@@ -363,7 +375,7 @@ mod tests {
 
     #[test]
     fn a_broken_file_is_refused() {
-        let p = std::env::temp_dir().join(format!("livebone-net-{}.bin", std::process::id()));
+        let p = std::env::temp_dir().join(format!("untpose-net-{}.bin", std::process::id()));
         Store::write(&p, vec![("a".into(), 3, 1, Part::Full(vec![1.0, 2.0, 3.0])), ("b.weight".into(), 2, 3, Part::Half(panels(&[1.0; 6], 2, 3)))]).unwrap();
         { let s = Store::open(&p).unwrap(); assert_eq!(s.plain("a").unwrap(), [1.0, 2.0, 3.0]); assert!(s.plain("b.weight").is_err() && s.linear("b", 2, 3).is_err() && s.row("a", 4).is_err()); }
         let q = p.with_extension("cut");
@@ -382,7 +394,7 @@ mod speed {
     #[test]
     #[ignore = "measures, proves nothing"]
     fn how_fast() {
-        let s = Store::open(std::path::Path::new(&std::env::var("LIVEBONE_MIND").unwrap())).unwrap();
+        let s = Store::open(std::path::Path::new(&std::env::var("UNTPOSE_MIND").unwrap())).unwrap();
         let l = s.linear_by("denoiser.root_model.seqTransEncoder.layers.0.self_attn.in_proj_weight", "denoiser.root_model.seqTransEncoder.layers.0.self_attn.in_proj_bias").unwrap();
         for rows in [24, 48, 84, 168] {
             let (x, mut y, mut p) = (vec![0.5f32; rows * l.inn], Vec::new(), Vec::new());

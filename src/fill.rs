@@ -134,14 +134,17 @@ fn through(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>, 
         let mut asked = false;
         let mut think = |poses: &[Solved], whole: bool, takes: usize| -> Result<Vec<Motion>, Box<dyn std::error::Error>> {
             // The weights are opened once; without them there is nothing to remember either.
-            let here = match &o.brain { Brain::Here => match crate::brain::here()? { Some(m) => Some(m), None => { why = "it is not installed: livebone brain get".to_owned(); return Err(why.clone().into()); } }, _ => None };
+            let known = if matches!(o.brain, Brain::Here) { crate::brain::sum() } else { None };
+            let here = if matches!(o.brain, Brain::Here) && known.is_none() { match crate::brain::here()? { Some(m) => Some(m), None => { why = "it is not installed: untpose brain get".to_owned(); return Err(why.clone().into()); } } } else { None };
             let mut job = json!({"frames": n, "roles": solve::roles(), "seed": o.seed, "takes": takes, "steps": o.steps, "follow": o.follow, "brain": 4, "keys":
                 poses.iter().zip(&at).map(|(p, f)| json!({"frame": f, "root": p.root.to_array(), "rotations": p.world.iter().map(|q| q.to_array()).collect::<Vec<_>>(),
                     "points": p.points, "turns": p.turns, "heading": p.heading, "whole": whole})).collect::<Vec<_>>()});
             if let Brain::At(b) = &o.brain { job["at"] = json!(b); }
-            if let Some(m) = here { job["weights"] = json!(m.sum); }
+            if let Some(s) = known.or(here.map(|m| m.sum)) { job["weights"] = json!(s); }
             remembered(&job.to_string(), || {
                 asked = true;
+                // Now they are needed, all of them, and whether they are whole is found out here.
+                let here = if known.is_some() { crate::brain::here()? } else { here };
                 match (&o.brain, here) {
                     (Brain::At(b), _) => {
                         let a = post(b, &job)?;
@@ -175,7 +178,7 @@ fn through(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>, 
     Ok((vec![splines(poses, &at, n)], "plain curves between the keys".to_owned()))
 }
 
-fn empty() -> Motion { Motion { fps: FPS, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0, root: Vec::new(), rotations: Vec::new(), contacts: Vec::new() } }
+fn empty() -> Motion { Motion { fps: FPS, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0, root: Vec::new(), rotations: Vec::new(), contacts: Vec::new(), near: Vec::new() } }
 
 /// The motion of somebody who has no idea what happens between two poses.
 fn splines(poses: &[Solved], at: &[usize], n: usize) -> Motion {
@@ -217,11 +220,11 @@ fn remembered(job: &str, ask: impl FnOnce() -> Result<Vec<Motion>, Box<dyn std::
     use std::hash::{Hash, Hasher};
     let mut h = std::hash::DefaultHasher::new();
     job.hash(&mut h);
-    let folder = std::env::temp_dir().join("livebone-brain");
+    let folder = std::env::temp_dir().join("untpose-brain");
     let file = folder.join(format!("{:016x}.json", h.finish()));
     if let Some(v) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<(String, Vec<Motion>)>(&b).ok()).filter(|v| v.0 == job && !v.1.is_empty() && v.1.iter().all(sane)) { return Ok(v.1); }
     let v = ask()?;
-    if !v.iter().all(sane) { return Err("the motion brain answered with something that is no motion; fetch its weights anew: livebone brain get --accept-license".into()); }
+    if !v.iter().all(sane) { return Err("the motion brain answered with something that is no motion; fetch its weights anew: untpose brain get --accept-license".into()); }
     // A cache is only a convenience: when the disk says no, the answer is still good.
     if std::fs::create_dir_all(&folder).is_ok() {
         let mut all: Vec<_> = std::fs::read_dir(&folder).into_iter().flatten().flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();

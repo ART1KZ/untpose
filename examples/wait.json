@@ -1,0 +1,12 @@
+{
+  "about": "She waits for a bus, cold: hugs herself, looks down the road, sighs. It goes round.",
+  "loop": 5.0,
+  "breath": [{"t": 3.2, "breath": "sigh"}],
+  "face": {"moods": [{"t": 0, "mood": "tired", "strength": 0.35}]},
+  "keys": [
+    {"t": 0, "hips": [0.03, 0.985, 0], "shoulders": [0.45, 0.4], "chest_lean": 6, "touch.l": "arm", "touch.r": "arm", "look": "ahead", "foot.l": {"at": [0.1, 0.03], "yaw": 8}, "foot.r": {"at": [-0.11, 0], "yaw": -12}},
+    {"t": 1.4, "hips": [-0.035, 0.98, 0], "shoulders": [0.6, 0.45], "chest_lean": 8, "touch.l": "arm", "touch.r": "arm", "look": [2.5, 1.4, 2.0], "foot.l": {"at": [0.1, 0.03], "yaw": 8}, "foot.r": {"at": [-0.11, 0], "yaw": -12}},
+    {"t": 2.9, "hips": [-0.03, 0.98, 0], "shoulders": [0.6, 0.45], "chest_lean": 7, "touch.l": "arm", "touch.r": "arm", "look": [2.5, 1.4, 2.0], "foot.l": {"at": [0.1, 0.03], "yaw": 8}, "foot.r": {"at": [-0.11, 0], "yaw": -12}},
+    {"t": 4.0, "hips": [0.02, 0.975, 0], "shoulders": [0.1, 0.45], "chest_lean": 11, "touch.l": "arm", "touch.r": "arm", "look": "down", "foot.l": {"at": [0.1, 0.03], "yaw": 8}, "foot.r": {"at": [-0.11, 0], "yaw": -12}}
+  ]
+}

@@ -25,6 +25,8 @@ pub struct Part {
     /// (mesh, vertex)
     pub verts: Vec<(u32, u32)>,
     tris: Vec<(u32, [u32; 3])>,
+    /// Places in `verts` of points that are next to each other.
+    bunches: Vec<Vec<u32>>,
 }
 
 pub struct Body { pub parts: Vec<Part>, pub joined: Vec<Vec<bool>>,
@@ -67,7 +69,7 @@ pub fn carried(m: &Model, r: &Rig) -> Vec<usize> {
     let mut size: std::collections::BTreeMap<usize, (Vec3, Vec3)> = Default::default();
     for x in m.meshes.iter().filter(|x| x.skin.is_empty() && !x.tris.is_empty() && !m.is_bone[x.node] && !held.contains(&x.node) && !r.roles.values().any(|i| *i == x.node)) {
         let name = &m.nodes[x.node].name;
-        if m.nodes[x.node].parent.is_none() || name.starts_with("livebone") || name.starts_with(crate::prop::AWAY) { continue; }
+        if m.nodes[x.node].parent.is_none() || name.starts_with("untpose") || name.starts_with(crate::prop::AWAY) { continue; }
         let b = size.entry(whole_thing(m, r, x.node)).or_insert((Vec3::MAX, Vec3::MIN));
         for p in &x.pos { let p = world[x.node].transform_point3(*p); *b = (b.0.min(p), b.1.max(p)); }
     }
@@ -89,7 +91,7 @@ impl Body {
         let mut add = |name: &str, kind: Kind, bones: Vec<usize>, owner: &mut Vec<Option<usize>>| {
             if bones.is_empty() { return; }
             for b in &bones { owner[*b] = Some(parts.len()); }
-            parts.push(Part { name: name.to_owned(), kind, bones, holder: None, carried: false, padding: 0.0, verts: Vec::new(), tris: Vec::new() });
+            parts.push(Part { name: name.to_owned(), kind, bones, holder: None, carried: false, padding: 0.0, verts: Vec::new(), tris: Vec::new(), bunches: Vec::new() });
         };
         let own = |list: &[&str]| -> Vec<usize> { m.order.iter().copied().filter(|i| r.roles.iter().any(|(k, v)| v == i && list.iter().any(|x| k == x || k.split('.').next() == Some(*x) && !x.contains('.') && !k.ends_with(".l") && !k.ends_with(".r")))).collect() };
         add("the body", Kind::Solid, own(&["hips", "spine", "chest", "upperchest", "neck", "clavicle.l", "clavicle.r"]), &mut owner);
@@ -134,7 +136,7 @@ impl Body {
         for (from, bones) in hung { let name = format!("what hangs from {}", m.nodes[from].name); add(&name, Kind::Cloth, bones, &mut owner); holders.push(from); }
         // A guitar on its strap or a bag is no flesh: a hand may hold on to it, and it has a name of its own.
         for i in carried(m, r) { if owner[i].is_some() { continue; } add(&m.nodes[i].name, Kind::Solid, m.below(i), &mut owner); if let Some(p) = owner[i] { things.push(p); } }
-        if let Some(p) = m.find("livebone-prop").filter(|p| m.meshes.iter().any(|x| x.node == *p)) { add("the held thing", Kind::Prop, vec![p], &mut owner); }
+        if let Some(p) = m.find("untpose-prop").filter(|p| m.meshes.iter().any(|x| x.node == *p)) { add("the held thing", Kind::Prop, vec![p], &mut owner); }
         for &i in &m.order { if owner[i].is_none() { owner[i] = m.nodes[i].parent.and_then(|p| owner[p]); } }
         let mut holders = holders.into_iter();
         for p in things { parts[p].carried = true; }
@@ -202,6 +204,11 @@ impl Body {
             far.sort_by(f32::total_cmp);
             if far.len() > 30 { p.padding = ((far[far.len() * 95 / 100] - 0.15) * 0.9).clamp(0.0, 0.06) * unit; }
         } }
+        for p in &mut body.parts {
+            let mut at: std::collections::BTreeMap<(i32, i32, i32), Vec<u32>> = Default::default();
+            for (i, v) in p.verts.iter().enumerate() { let c = (rest[v.0 as usize][v.1 as usize] / (0.03 * r.height / 1.65)).floor().as_ivec3(); at.entry((c.x, c.y, c.z)).or_default().push(i as u32); }
+            p.bunches = at.into_values().collect();
+        }
         let solids: Vec<Option<Solid>> = body.parts.iter().map(|p| (p.kind == Kind::Solid).then(|| Solid::of(p, &rest))).collect();
         body.inside_at_rest = (0..count).map(|a| (0..count).map(|b| match &solids[b] {
             Some(near) if a != b => body.parts[a].verts.par_iter().map(|v| near.holds(rest[v.0 as usize][v.1 as usize])).collect(),
@@ -276,17 +283,32 @@ impl Body {
         let soft = if part.kind == Kind::Solid { 0.17 * unit } else { 0.0 };
         let touched = part.kind == Kind::Hair && self.parts[b].name.ends_with("hand");
         let skull = (0..self.parts.len()).find(|p| self.parts[*p].name.contains("head")).and_then(|p| solids[p].as_ref());
-        let deep: Vec<(f32, Vec3, usize)> = part.verts.iter().enumerate().filter(|(i, _)| !rest.get(*i).copied().unwrap_or(false))  .filter_map(|(i, v)| {
-            let p = s[v.0 as usize][v.1 as usize];
-            if !solid.near(p) || hinge.is_some_and(|h| h.distance(p) < soft) || !solid.holds(p) { return None; }
-            if fold.iter().any(|t| t.nearer(p, 0.03 * unit) || t.holds(p)) { return None; }
-            // Fingers may go into the hair of a head they touch.
-            if touched && skull.is_some_and(|h| h.nearer(p, 0.045 * unit)) { return None; }
-            Some((solid.depth(p), p, i))
-        }).collect();
+        let mut best: Option<(f32, Vec3, usize)> = None;
+        let mut count = 0;
+        for bunch in &part.bunches {
+            let (lo, hi) = bunch.iter().map(|i| { let v = part.verts[*i as usize]; s[v.0 as usize][v.1 as usize] }).fold((Vec3::MAX, Vec3::MIN), |x, v| (x.0.min(v), x.1.max(v)));
+            if lo.cmpgt(solid.max).any() || hi.cmplt(solid.min).any() { continue; }
+            // Where no surface comes near a bunch of points, all of them are on the same side of it, and one answer is enough.
+            let (mid, far) = ((lo + hi) * 0.5, (hi - lo).length() * 0.5);
+            let side = if bunch.len() < 3 || solid.nearer(mid, far * 1.05 + 1e-4 * unit) { None } else { match solid.wraps(mid) { x if x < 0.25 => Some(false), x if x > 0.75 => Some(true), _ => None } };
+            if side == Some(false) { continue; }
+            for i in bunch {
+                let i = *i as usize;
+                if rest.get(i).copied().unwrap_or(false) { continue; }
+                let v = part.verts[i];
+                let p = s[v.0 as usize][v.1 as usize];
+                if !solid.near(p) || hinge.is_some_and(|h| h.distance(p) < soft) || side.is_none() && !solid.holds(p) { continue; }
+                if fold.iter().any(|t| t.nearer(p, 0.03 * unit) || t.holds(p)) { continue; }
+                if touched && skull.is_some_and(|h| h.nearer(p, 0.045 * unit)) { continue; }
+                count += 1;
+                // Only the deepest one has to be known exactly.
+                if best.is_some_and(|b| solid.nearer(p, b.0)) { continue; }
+                let d = solid.depth(p);
+                if best.is_none_or(|b| d > b.0 || d == b.0 && i > b.2) { best = Some((d, p, i)); }
+            }
+        }
         // One stray point is noise of the mesh, three are a hole somebody sees.
-        if deep.len() < 3 { return None; }
-        deep.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))
+        best.filter(|_| count >= 3)
     }
 
     /// A folded knee presses calf into thigh deeper than an arm presses into the side.
@@ -298,7 +320,7 @@ impl Body {
         self.parts.iter().enumerate().map(|(i, p)| {
             let node = p.bones[0];
             let end = match p.kind {
-                Kind::Prop if m.nodes[node].name != "livebone-prop" => {
+                Kind::Prop if m.nodes[node].name != "untpose-prop" => {
                     let hand = m.nodes[node].parent.map_or(w.at(node), |h| w.at(h));
                     let rest = self.shape(m, &m.rest());
                     p.verts.iter().map(|v| rest[v.0 as usize][v.1 as usize]).max_by(|a, b| a.distance(hand).total_cmp(&b.distance(hand)))?
@@ -709,10 +731,12 @@ impl Solid {
     pub fn near(&self, p: Vec3) -> bool { p.cmpge(self.min).all() && p.cmple(self.max).all() }
 
     /// How many times the surface wraps around the point. Holes at wrists and necks only blur the answer.
-    pub fn holds(&self, p: Vec3) -> bool {
-        if !self.near(p) { return false; }
+    pub fn holds(&self, p: Vec3) -> bool { self.near(p) && self.wraps(p) > 0.5 }
+
+    /// One deep inside of a closed surface, zero outside.
+    fn wraps(&self, p: Vec3) -> f32 {
         let mut sum = 0.0f32;
-        let Some(top) = self.tree.len().checked_sub(1) else { return false };
+        let Some(top) = self.tree.len().checked_sub(1) else { return 0.0 };
         let mut todo = [(0u8, 0u32); 64];
         let mut n = 0;
         for i in 0..self.tree[top].len() { todo[n] = (top as u8, i as u32); n += 1; }
@@ -726,7 +750,7 @@ impl Solid {
             if l > 0 { for k in self.below(l, i) { if n < 64 { todo[n] = (l as u8 - 1, k as u32); n += 1; } } continue; }
             sum += 2.0 * seen(&self.leaves[i], p);
         }
-        sum.abs() > std::f32::consts::TAU // Half of a full sphere.
+        sum.abs() / (2.0 * std::f32::consts::TAU)
     }
 
     pub fn depth(&self, p: Vec3) -> f32 { self.nearest(p).0 }
@@ -787,7 +811,7 @@ mod tests {
         let v = |i: usize| Vec3::new((i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2 & 1) as f32);
         let q = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
         let tris: Vec<(u32, [u32; 3])> = q.iter().flat_map(|f| [(0, [f[0], f[1], f[2]]), (0, [f[0], f[2], f[3]])]).collect();
-        let p = Part { name: String::new(), kind: Kind::Solid, bones: vec![0], holder: None, carried: false, padding: 0.0, verts: Vec::new(), tris };
+        let p = Part { name: String::new(), kind: Kind::Solid, bones: vec![0], holder: None, carried: false, padding: 0.0, bunches: Vec::new(), verts: Vec::new(), tris };
         Solid::of(&p, &[(0..8).map(v).collect()])
     }
     #[test]
@@ -800,7 +824,7 @@ mod tests {
     fn an_open_end_does_not_confuse_it() {
         let mut c = cube();
         c.tris.truncate(10);
-        let c = { let s: Vec<Vec3> = c.tris.iter().flatten().copied().collect(); let p = Part { name: String::new(), kind: Kind::Solid, bones: vec![0], holder: None, carried: false, padding: 0.0, verts: Vec::new(), tris: (0..s.len() as u32 / 3).map(|i| (0, [i * 3, i * 3 + 1, i * 3 + 2])).collect() }; Solid::of(&p, &[s]) };
+        let c = { let s: Vec<Vec3> = c.tris.iter().flatten().copied().collect(); let p = Part { name: String::new(), kind: Kind::Solid, bones: vec![0], holder: None, carried: false, padding: 0.0, bunches: Vec::new(), verts: Vec::new(), tris: (0..s.len() as u32 / 3).map(|i| (0, [i * 3, i * 3 + 1, i * 3 + 2])).collect() }; Solid::of(&p, &[s]) };
         assert!(c.holds(Vec3::splat(0.5)));
         assert!(!c.holds(Vec3::new(3.0, 0.5, 0.5)));
     }

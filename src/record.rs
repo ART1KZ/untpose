@@ -26,6 +26,9 @@ pub struct Recording {
 
 fn yes() -> bool { true }
 
+/// How much of the way from the chest to the head the neck takes: so much it does in recordings that measured it.
+const NECK: f32 = 0.4;
+
 pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
     let path = Path::new(&w.file);
     let bvh = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bvh"));
@@ -70,8 +73,15 @@ pub fn of(m: &Model, r: &Rig, c: &Clip, from: f32, to: f32, fps: f32) -> Motion 
         fps, hip_height: r.hip_height,
         rest: roles.iter().map(|x| (turn * (rest.at(x.1) - rest.at(hips))).to_array()).collect(),
         root: worlds.iter().map(|w| { let p = turn * w.at(hips); [p.x, w.at(hips).y - ground, p.z] }).collect(),
-        rotations: worlds.iter().map(|w| roles.iter().map(|x| (turn * w.rot(x.1) * rest.rot(x.1).inverse() * turn.inverse()).normalize().to_array()).collect()).collect(),
+        rotations: worlds.iter().map(|w| {
+            let of = |i: usize| (turn * w.rot(i) * rest.rot(i).inverse() * turn.inverse()).normalize();
+            // A neck bends along with the head it carries. Recordings are of little help there: some skeletons have two necks, some have one
+            // that nobody measured, and then a bowed head slides back over the shoulders.
+            let neck = r.get("upperchest").or(r.get("chest")).zip(r.get("head")).map(|(c, h)| of(c).slerp(of(h), NECK).normalize());
+            roles.iter().map(|x| neck.filter(|_| x.0 == "neck").unwrap_or_else(|| of(x.1)).to_array()).collect()
+        }).collect(),
         contacts: standing(r, &worlds, ground, fps),
+        near: crate::near::seen(m, r, &worlds),
         roles: roles.into_iter().map(|x| x.0).collect(),
     }
 }
@@ -127,6 +137,7 @@ fn mirror(mo: &mut Motion) {
     mo.rest = from.iter().map(|i| { let p = mo.rest[*i]; [-p[0], p[1], p[2]] }).collect();
     for p in &mut mo.root { p[0] = -p[0]; }
     for c in &mut mo.contacts { c.swap(0, 1); }
+    crate::near::mirror(&mut mo.near);
     for f in &mut mo.rotations { *f = from.iter().map(|i| flip(f[*i])).collect(); }
 }
 
@@ -217,7 +228,7 @@ mod tests {
     }
 
     fn person(name: &str) -> (Model, Rig) {
-        let path = std::env::temp_dir().join(format!("livebone-record-{name}.glb"));
+        let path = std::env::temp_dir().join(format!("untpose-record-{name}.glb"));
         crate::demo::write("person", &path).unwrap();
         let m = Model::load(&path).unwrap();
         let r = Rig::detect(&m).unwrap();

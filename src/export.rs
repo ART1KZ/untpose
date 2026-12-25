@@ -5,7 +5,7 @@ use std::path::Path;
 
 pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box<dyn std::error::Error>> {
     let (mut doc, mut bin) = crate::model::gathered(src)?;
-    let written: Vec<String> = clips.iter().map(|c| format!("livebone:{}", c.name)).collect();
+    let written: Vec<String> = clips.iter().map(|c| format!("untpose:{}", c.name)).collect();
     drop_old(&mut doc, &mut bin, &written);
     let known = doc["nodes"].as_array().map_or(0, Vec::len);
     // A thing that was put away keeps its place in the list, without a name that means something and without a shape.
@@ -53,8 +53,8 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
                 track(&mut doc, &mut bin, mesh.node, "weights", clip.frames.iter().flat_map(|p| p.shapes[k].clone()).collect(), "SCALAR");
             }
         }
-        for v in doc["bufferViews"].as_array_mut().expect("array").iter_mut().skip(first) { v["name"] = json!(format!("livebone:{}", clip.name)); }
-        let mut extras = json!({"livebone": clip.origin.by, "bothHands": clip.origin.both_hands});
+        for v in doc["bufferViews"].as_array_mut().expect("array").iter_mut().skip(first) { v["name"] = json!(format!("untpose:{}", clip.name)); }
+        let mut extras = json!({"untpose": clip.origin.by, "bothHands": clip.origin.both_hands});
         if !clip.origin.room.is_empty() { extras["room"] = json!(clip.origin.room); }
         if !ch.is_empty() { anims.push(json!({"name": clip.name, "channels": ch, "samplers": sa, "extras": extras})); }
     }

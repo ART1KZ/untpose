@@ -39,7 +39,7 @@ impl Fields {
             mesh.tris.hash(&mut h);
         }
         for p in b.parts.iter().filter(|p| p.kind != Kind::Prop) { (&p.name, &p.bones, p.kind as u8).hash(&mut h); for i in &p.bones { bits(&mut h, &rest[*i].to_cols_array()); } }
-        let file = std::env::temp_dir().join("livebone-fields").join(format!("{:016x}.bin", h.finish()));
+        let file = std::env::temp_dir().join("untpose-fields").join(format!("{:016x}.bin", h.finish()));
         if let Some(f) = std::fs::read(&file).ok().and_then(|d| Fields::unpack(&d, &rest, b.parts.len(), m.nodes.len())) {
             // Used today is kept longest.
             if let Ok(f) = std::fs::File::options().write(true).open(&file) { let _ = f.set_modified(std::time::SystemTime::now()); }

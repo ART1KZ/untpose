@@ -123,7 +123,7 @@ pub fn find(m: &Model, r: &Rig, keys: &mut [Key]) -> Result<(), String> {
     let zero = keys.first().map_or(0.0, |k| k.t);
     for k in keys { for (s, touch, grip, spot) in [('l', &k.touch_l, &k.grip_l, &mut k.spot_l), ('r', &k.touch_r, &k.grip_r, &mut k.spot_r)] {
         let Some((name, along, side, across)) = touch.as_deref().and_then(on_thing) else { continue };
-        let things = || match things(m, r) { t if t.is_empty() => "nothing; `livebone carry` puts a thing on it".to_owned(), t => t.into_iter().map(|t| t.name).collect::<Vec<_>>().join(", ") };
+        let things = || match things(m, r) { t if t.is_empty() => "nothing; `untpose carry` puts a thing on it".to_owned(), t => t.into_iter().map(|t| t.name).collect::<Vec<_>>().join(", ") };
         let node = m.nodes.iter().position(|n| n.name == name).ok_or_else(|| format!("no thing '{name}' to touch; this model carries: {}{}", things(), if m.room.is_empty() { "; what stands around it is told in \"room\"".to_owned() } else { format!("; in the room: {}", m.room.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ")) }))?;
         let moment = k.t - zero;
         let block = m.room.iter().find(|b| b.node == node).map(|b| b.at(moment));

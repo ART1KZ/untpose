@@ -150,7 +150,7 @@ mod tests {
     #[test]
     fn no_broken_file_ends_the_program() {
         let dir = std::env::temp_dir();
-        let (good, bad) = (dir.join(format!("livebone-sound-{}.glb", std::process::id())), dir.join(format!("livebone-unsound-{}.glb", std::process::id())));
+        let (good, bad) = (dir.join(format!("untpose-sound-{}.glb", std::process::id())), dir.join(format!("untpose-unsound-{}.glb", std::process::id())));
         crate::demo::write("person", &good).unwrap();
         let clip = { let m = model::Model::load(&good).unwrap(); crate::model::Clip::new("still", 30.0, (0..12).map(|f| { let mut p = m.rest(); p.local[2].r *= glam::Quat::from_rotation_x(f as f32 * 0.02); p }).collect()) };
         let m = model::Model::load(&good).unwrap();

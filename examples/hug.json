@@ -1,0 +1,9 @@
+{
+  "face": {"moods": [{"t": 0, "mood": "tired", "strength": 0.4}]},
+  "breath": [{"t": 1.4, "breath": "sigh"}],
+  "keys": [
+    {"t": 0, "hips": [0, 0.985, 0], "touch.l": "rest", "touch.r": "rest"},
+    {"t": 0.8, "hips": [0.02, 0.98, 0], "shoulders": [0.5, 0.4], "chest_lean": 6, "touch.l": "arm", "touch.r": "arm"},
+    {"t": 2.4, "hips": [0, 0.98, 0], "shoulders": [0.6, 0.4], "chest_lean": 8, "touch.l": "arm", "touch.r": "arm", "look": [1.2, 1.3, 1.4]}
+  ]
+}

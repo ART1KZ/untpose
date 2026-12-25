@@ -1,0 +1,6 @@
+{
+  "name": "untpose",
+  "owner": { "name": "ART1KZ", "url": "https://github.com/ART1KZ" },
+  "description": "Character animation for coding agents",
+  "plugins": [{ "name": "untpose", "source": "./", "description": "Animate any rigged character (GLB, VRM) from your agent" }]
+}

@@ -1,0 +1,9 @@
+{
+  "room": [{"name": "Bench", "size": [1.4, 0.45, 0.42], "at": [0, -0.42]}],
+  "keys": [
+    {"t": 0, "hips": [0, 0.99, 0], "foot.l": {"at": [0.1, 0.05]}, "foot.r": {"at": [-0.1, 0.05]}, "touch.l": "rest", "touch.r": "rest", "look": "ahead"},
+    {"t": 0.6, "hips": [0, 0.8, -0.1], "hips_lean": 30, "chest_lean": 38, "foot.l": {"at": [0.1, 0.05]}, "foot.r": {"at": [-0.1, 0.05]}},
+    {"t": 1.2, "hips": [0, 0.55, -0.4], "hips_lean": 5, "chest_lean": 10, "foot.l": {"at": [0.1, 0.05]}, "foot.r": {"at": [-0.1, 0.05]}, "touch.l": "thigh", "touch.r": "Bench:0.2:over"},
+    {"t": 2.4, "hips": [0, 0.55, -0.4], "chest_lean": 4, "foot.l": {"at": [0.1, 0.05]}, "foot.r": {"at": [-0.1, 0.05]}, "touch.l": "thigh", "touch.r": "Bench:0.2:over", "look": [0.8, 1.2, 1.5]}
+  ]
+}

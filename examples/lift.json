@@ -1,0 +1,13 @@
+{
+  "about": "Picks a box up from the ground with both hands and holds it in front of the belly.",
+  "room": [{"name": "Box", "size": [0.36, 0.26, 0.28], "at": [0, 0.34], "path": [{"t": 1.35}, {"t": 1.95, "at": [0, 0.42], "up": 0.5}, {"t": 2.5, "at": [0, 0.32], "up": 0.88}], "keep": true}],
+  "breath": [{"t": 1.2, "breath": "hold"}, {"t": 2.5, "breath": "sigh", "strength": 0.6}],
+  "face": {"moods": [{"t": 0, "mood": "calm"}, {"t": 1.35, "mood": "effort", "strength": 0.5}, {"t": 2.4, "mood": "smile", "strength": 0.4}]},
+  "keys": [
+    {"t": 0, "hips": [0, 0.99, -0.05], "foot.l": {"at": [0.17, 0.05], "yaw": 14}, "foot.r": {"at": [-0.17, 0.05], "yaw": -14}, "touch.l": "rest", "touch.r": "rest", "look": "Box"},
+    {"t": 1.2, "hips": [0, 0.42, -0.16], "hips_lean": 30, "chest_lean": 48, "foot.l": {"at": [0.17, 0.05], "yaw": 14}, "foot.r": {"at": [-0.17, 0.05], "yaw": -14}, "touch.l": "Box:0.5:left", "touch.r": "Box:0.5:right", "look": "Box"},
+    {"t": 1.45, "hips": [0, 0.42, -0.16], "hips_lean": 30, "chest_lean": 48, "foot.l": {"at": [0.17, 0.05], "yaw": 14}, "foot.r": {"at": [-0.17, 0.05], "yaw": -14}, "touch.l": "Box:0.5:left", "touch.r": "Box:0.5:right", "look": "Box"},
+    {"t": 2.55, "hips": [0, 0.98, -0.06], "chest_lean": -2, "foot.l": {"at": [0.17, 0.05], "yaw": 14}, "foot.r": {"at": [-0.17, 0.05], "yaw": -14}, "touch.l": "Box:0.5:left", "touch.r": "Box:0.5:right", "look": "Box"},
+    {"t": 3.4, "hips": [0.02, 0.985, -0.06], "chest_lean": -4, "foot.l": {"at": [0.17, 0.05], "yaw": 14}, "foot.r": {"at": [-0.17, 0.05], "yaw": -14}, "touch.l": "Box:0.5:left", "touch.r": "Box:0.5:right", "look": "ahead"}
+  ]
+}

@@ -1,0 +1,18 @@
+name: It breaks on my character
+description: Bones not understood, parts through each other, limbs that flip
+labels: [character]
+body:
+  - type: textarea
+    attributes: { label: What happens, description: "And what should happen. A picture says most: `untpose move ... --show out.jpg`" }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: Output of `untpose rig model.glb`, render: text }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: The command and its report, render: text }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Where the model can be had, description: "A link and its licence. Please do not upload models that are not yours." }
+  - type: input
+    attributes: { label: Version and system, placeholder: "untpose 0.1.0, Windows 11" }
+    validations: { required: true }

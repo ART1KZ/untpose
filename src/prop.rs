@@ -24,8 +24,8 @@ fn rad() -> f32 { 1.6 }
 fn grip() -> f32 { 26.0 }
 fn right() -> char { 'r' }
 
-const THING: &str = "livebone-prop";
-const SECOND: &str = "livebone-second.";
+const THING: &str = "untpose-prop";
+const SECOND: &str = "untpose-second.";
 /// A thing of an earlier motion that is not held any more.
 pub const AWAY: &str = "put-away";
 

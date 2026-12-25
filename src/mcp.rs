@@ -107,7 +107,7 @@ impl Job {
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(std::sync::PoisonError::into_inner) }
 
 /// The name under which a command is told whose child it is.
-const ORPHAN: &str = "LIVEBONE_PARENT";
+const ORPHAN: &str = "UNTPOSE_PARENT";
 
 /// A command whose server was killed ends too, instead of working on for nobody.
 pub fn mind_the_parent() {
@@ -200,7 +200,7 @@ struct Temp(PathBuf);
 impl Temp {
     fn new() -> Temp {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let p = std::env::temp_dir().join(format!("livebone-call-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let p = std::env::temp_dir().join(format!("untpose-call-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let _ = std::fs::create_dir_all(&p);
         Temp(p)
     }
@@ -216,7 +216,7 @@ fn answer(root: &Path, job: &Job, q: &Value) -> Option<Value> {
         None => return Some(fail(-32600, "not a request".into())),
         Some("initialize") => {
             let asked = q["params"]["protocolVersion"].as_str().unwrap_or("");
-            json!({"protocolVersion": VERSIONS.iter().find(|v| **v == asked).unwrap_or(&VERSIONS[0]), "capabilities": {"tools": {}}, "serverInfo": {"name": "livebone", "version": env!("CARGO_PKG_VERSION")}})
+            json!({"protocolVersion": VERSIONS.iter().find(|v| **v == asked).unwrap_or(&VERSIONS[0]), "capabilities": {"tools": {}}, "serverInfo": {"name": "untpose", "version": env!("CARGO_PKG_VERSION")}})
         }
         Some("ping") => json!({}),
         Some("tools/list") => json!({"tools": tools()}),

@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn one_finger_bends_and_the_others_stay() {
-        let path = std::env::temp_dir().join("livebone-fingers.glb");
+        let path = std::env::temp_dir().join("untpose-fingers.glb");
         crate::demo::write("person", &path).unwrap();
         let m = Model::load(&path).unwrap();
         let r = Rig::detect(&m).unwrap();
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn a_hand_drawn_half_closed_makes_the_same_shapes() {
-        let path = std::env::temp_dir().join("livebone-curled.glb");
+        let path = std::env::temp_dir().join("untpose-curled.glb");
         crate::demo::write("person", &path).unwrap();
         let m = Model::load(&path).unwrap();
         let r = Rig::detect(&m).unwrap();
@@ -341,7 +341,7 @@ mod tests {
 
     #[test]
     fn the_thumb_goes_around_the_handle_and_not_into_the_palm() {
-        let path = std::env::temp_dir().join("livebone-thumb.glb");
+        let path = std::env::temp_dir().join("untpose-thumb.glb");
         crate::demo::write("person", &path).unwrap();
         // MODEL=body.glb asks the same of any other body.
         let m = Model::load(&std::env::var("MODEL").map_or(path, Into::into)).unwrap();

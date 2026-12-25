@@ -226,7 +226,7 @@ mod tests {
 
     #[test]
     fn breath_moves_the_shoulders_and_not_the_head() {
-        let path = std::env::temp_dir().join("livebone-breath.glb");
+        let path = std::env::temp_dir().join("untpose-breath.glb");
         crate::demo::write("person", &path).unwrap();
         let m = Model::load(&path).unwrap();
         let r = Rig::detect(&m).unwrap();

@@ -269,21 +269,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
-name = "livebone"
-version = "0.0.1"
-dependencies = [
- "glam",
- "gltf",
- "image",
- "matrixmultiply",
- "memmap2",
- "rayon",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
 name = "matrixmultiply"
 version = "0.3.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -503,6 +488,22 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "untpose"
+version = "0.1.0"
+dependencies = [
+ "gif",
+ "glam",
+ "gltf",
+ "image",
+ "matrixmultiply",
+ "memmap2",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sha2",
+]
 
 [[package]]
 name = "urlencoding"

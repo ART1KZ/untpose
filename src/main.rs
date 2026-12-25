@@ -33,6 +33,7 @@ mod memory;
 mod mind;
 mod model;
 mod motion;
+mod near;
 mod net;
 mod places;
 mod prop;
@@ -199,7 +200,7 @@ fn run() -> Res<()> {
     if let Some(w) = a.maybe("off") { off.add(w.split(','))?; }
     let trace = Trace { on: a.maybe("trace").is_some(), at: std::sync::Mutex::new(t) };
     let model = Path::new(file(0));
-    let mut m = model::Model::load(model).map_err(|e| format!("{}: {e}", file(0)))?;
+    let mut m = model::Model::open(model, matches!(cmd, "look" | "sheet" | "film") || a.maybe("show").is_some()).map_err(|e| format!("{}: {e}", file(0)))?;
     m.join(&rig::unjoined(&m));
     let r = match rig::Rig::detect(&m) { Ok(r) => r, Err(_) if cmd == "look" => rig::Rig::none(&m), Err(e) => return Err(e.into()) };
     // --from and --to cut every clip before anything else happens to it, in seconds.
@@ -251,7 +252,7 @@ fn run() -> Res<()> {
             let done = carry::carry(model, thing, Path::new(file(2)), &m, &r, &carry::Wish { on, at: three("at")?, along: three("along")?, face: three("face")?, flip: a.on("flip"), long: a.text("long").map(|_| a.num("long", 1.0)), name: name.clone() })?;
             say!("{}: {name}, {:.2} m long, hangs on {}{}", file(2), done.long, m.nodes[on].name, if done.moved > 0.004 { format!("; it was moved {:.0} cm away so that it does not go into the body", done.moved * 100.0) } else { ", exactly where you said: nothing of the body is in the way there while it stands still".into() });
             if done.deep > 0.0 { say!("  it is still {:.0} cm inside: say another --at", done.deep * 100.0); }
-            say!("  in the keys, for either hand: \"touch.l\": \"{name}:0.7:under\" closes around it, \"touch.r\": \"{name}:0.3:front\" lies on it; look at it with `livebone look {}`", file(2));
+            say!("  in the keys, for either hand: \"touch.l\": \"{name}:0.7:under\" closes around it, \"touch.r\": \"{name}:0.3:front\" lies on it; look at it with `untpose look {}`", file(2));
         }
         "apply" => {
             let (mo, out) = (file(1), file(2));
@@ -272,7 +273,7 @@ fn run() -> Res<()> {
             places::find(&m, &r, &mut keys)?;
             let solved = fill::solve_keys(&keys);
             let mo = motion::Motion { fps: 1.0, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0,
-                root: solved.iter().map(|s| s.root.to_array()).collect(), rotations: solved.iter().map(|s| s.world.iter().map(|q| q.to_array()).collect()).collect(), contacts: Vec::new() };
+                root: solved.iter().map(|s| s.root.to_array()).collect(), rotations: solved.iter().map(|s| s.world.iter().map(|q| q.to_array()).collect()).collect(), contacts: Vec::new(), near: Vec::new() };
             let start = (!m.room.is_empty()).then(|| keys[0].hips.map_or([0.0; 2], |h| [h[0], h[2]]));
             let mut clip = motion::apply_from(&m, &r, &mo, "keys", start)?;
             for (p, k) in clip.frames.iter_mut().zip(&keys) { for b in &m.room { p.local[b.node] = b.local_at(k.t - keys[0].t); } }
@@ -292,16 +293,16 @@ fn run() -> Res<()> {
             notes.extend(whole::unasked(&m, &r, &timed, &marks, &clip, thing.as_ref().filter(|p| p.second.is_some()).map(|p| if p.hand == 'r' { 'l' } else { 'r' })));
             for n in notes { say!("  {n}"); }
             // Hair and cloth settle in every pose for itself.
-            for p in &mut clip.frames {
+            clip.frames.par_iter_mut().for_each(|p| {
                 let mut still = model::Clip::new("", 30.0, vec![p.clone(); 12]);
                 cloth::dress(&m, &r, &mut still, false, &body, &fields, off);
                 if let Some(q) = still.frames.pop() { *p = q; }
-            }
+            });
             export::save(model, Path::new(out), &m, std::slice::from_ref(&clip))?;
             say!("{out}: {} poses, {} ms", keys.len(), t.elapsed().as_millis());
             // A pose has no speed, but a hand in the chest is wrong in a pose too.
-            for (i, p) in clip.frames.iter().enumerate() {
-                let found = check::run(&m, &r, &clip.with(vec![p.clone()]), &body);
+            let all: Vec<_> = clip.frames.par_iter().map(|p| check::run(&m, &r, &clip.with(vec![p.clone()]), &body)).collect();
+            for (i, found) in all.into_iter().enumerate() {
                 if !found.is_empty() { say!("pose {i}"); report(&found, 1.0); }
             }
             if let Some(p) = a.text("show") {
@@ -470,19 +471,22 @@ fn run() -> Res<()> {
             if picked.len() > 1800 { return Err("a film may have 1800 frames: cut it with --from and --to".into()); }
             let s = camera(c, 400, 480)?;
             let mut film = Vec::new();
-            let mut enc = image::codecs::gif::GifEncoder::new_with_speed(&mut film, 20);
-            enc.set_repeat(image::codecs::gif::Repeat::Infinite)?;
+            let mut enc = gif::Encoder::new(&mut film, s.w as u16, s.h as u16, &[])?;
+            enc.set_repeat(gif::Repeat::Infinite)?;
             // This format counts in hundredths of a second: frames of 30 and 40 ms take turns, so that the whole runs at its real speed.
             let tick = |i: usize| (100.0 * (i * step) as f64 / c.fps as f64).round() as u32;
-            let mut shown = 0usize;
-            for part in picked.chunks(64) {
-                let shots: Vec<_> = part.par_iter().map(|p| view(&m, &r, p, s)).collect();
-                for s in shots {
-                    let img = image::RgbImage::from_raw(s.w as u32, s.h as u32, s.rgb).ok_or("frame size")?;
-                    let delay = image::Delay::from_numer_denom_ms((tick(shown + 1) - tick(shown)) * 10, 1);
-                    shown += 1;
-                    enc.encode_frame(image::Frame::from_parts(image::DynamicImage::ImageRgb8(img).to_rgba8(), 0, 0, delay))?;
-                }
+            for (n, part) in picked.chunks(64).enumerate() {
+                // Choosing 256 colours takes longer than drawing, and no frame needs another one for it.
+                let made: Vec<gif::Frame> = part.par_iter().enumerate().map(|(i, p)| {
+                    let v = view(&m, &r, p, s);
+                    let mut px: Vec<u8> = v.rgb.chunks_exact(3).flat_map(|x| [x[0], x[1], x[2], 255]).collect();
+                    let mut f = gif::Frame::from_rgba_speed(v.w as u16, v.h as u16, &mut px, 20);
+                    f.delay = (tick(n * 64 + i + 1) - tick(n * 64 + i)) as u16;
+                    f.dispose = gif::DisposalMethod::Background;
+                    f.make_lzw_pre_encoded();
+                    f
+                }).collect();
+                for f in &made { enc.write_lzw_pre_encoded_frame(f)?; }
             }
             drop(enc);
             files::put(Path::new(out), &film)?;

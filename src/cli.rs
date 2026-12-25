@@ -77,7 +77,7 @@ pub const COMMANDS: &[Command] = &[
         OFF,
         SEED]] },
     Command { name: "apply", files: &["model.glb", "motion.json", "out.glb"], about: "put a motion file on this model", opts: &[] },
-    Command { name: "demo", files: &["person|dog|spider", "out.glb"], about: "a simple rigged body to try things on", opts: &[] },
+    Command { name: "demo", files: &["man|person|dog|spider", "out.glb"], about: "a simple rigged body to try things on", opts: &[] },
     Command { name: "brain", files: &["[get]"], about: "the motion brain: is it there, and `get` fetches it", opts: &[&[
         opt("accept-license", Flag, "you have read the agreement of NVIDIA about the weights"),
         opt("from", Text("folder"), "take the weights from here instead of downloading them")]] },
@@ -97,7 +97,7 @@ impl Call {
 }
 
 pub fn help() -> String {
-    let mut s = String::from("livebone <command>        `livebone <command> --help` tells its options\n");
+    let mut s = String::from("untpose <command>        `untpose <command> --help` tells its options\n");
     for c in COMMANDS { s += &format!("  {:<46} {}\n", format!("{} {}", c.name, files(c)), c.about); }
     s.trim_end().to_owned()
 }
@@ -105,7 +105,7 @@ pub fn help() -> String {
 fn files(c: &Command) -> String { c.files.iter().map(|f| if f.starts_with('[') { (*f).to_owned() } else { format!("<{f}>") }).collect::<Vec<_>>().join(" ") }
 
 pub fn about(c: &Command) -> String {
-    let mut s = format!("livebone {} {}\n  {}\n", c.name, files(c), c.about);
+    let mut s = format!("untpose {} {}\n  {}\n", c.name, files(c), c.about);
     for o in c.opts.iter().flat_map(|o| o.iter()) {
         s += &format!("  {:<24} {}\n", match o.kind { Flag => format!("--{}", o.name), Number(..) => format!("--{} <number>", o.name), Text(t) => format!("--{} <{t}>", o.name) }, o.about);
     }
@@ -133,7 +133,7 @@ pub fn read(line: &[String]) -> Result<Call, Result<String, String>> {
     if matches!(name.as_str(), "--help" | "-h" | "help") {
         return Err(match line.get(1) { Some(c) => COMMANDS.iter().find(|x| x.name == c).map(about).ok_or_else(|| format!("no command '{c}'\n{}", help())), None => Ok(help()) });
     }
-    if matches!(name.as_str(), "--version" | "-V") { return Err(Ok(format!("livebone {}", env!("CARGO_PKG_VERSION")))); }
+    if matches!(name.as_str(), "--version" | "-V") { return Err(Ok(format!("untpose {}", env!("CARGO_PKG_VERSION")))); }
     let Some(cmd) = COMMANDS.iter().find(|c| c.name == name) else {
         return Err(Err(match near(name, COMMANDS.iter().map(|c| c.name)) { Some(n) => format!("no command '{name}', did you mean '{n}'?"), None => format!("no command '{name}'\n{}", help()) }));
     };

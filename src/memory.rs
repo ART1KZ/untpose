@@ -5,8 +5,8 @@ pub struct Capped;
 static USED: AtomicIsize = AtomicIsize::new(0);
 static MOST: AtomicIsize = AtomicIsize::new(3 << 30);
 
-/// `LIVEBONE_MEMORY_MB` raises or lowers the ceiling, 3072 by default.
-pub fn read_limit() { if let Some(m) = std::env::var("LIVEBONE_MEMORY_MB").ok().and_then(|x| x.parse::<usize>().ok()) { MOST.store((m.clamp(64, 1 << 20) as isize) << 20, Relaxed); } }
+/// `UNTPOSE_MEMORY_MB` raises or lowers the ceiling, 3072 by default.
+pub fn read_limit() { if let Some(m) = std::env::var("UNTPOSE_MEMORY_MB").ok().and_then(|x| x.parse::<usize>().ok()) { MOST.store((m.clamp(64, 1 << 20) as isize) << 20, Relaxed); } }
 
 /// Twenty threads that write one number wait for each other. So every thread counts for itself and tells the sum only when it is
 /// worth telling: the ceiling is then a few megabytes less exact.

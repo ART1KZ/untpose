@@ -276,7 +276,7 @@ impl Mind {
         let y = self.out.apply(&h);
         let (each, roles) = (4 + BODY, solve::roles());
         let from: Vec<usize> = roles.iter().map(|r| joint(r)).collect();
-        let mut mo = Motion { fps: 30.0, roles, rest: solve::rest(), hip_height: 1.0, root: Vec::new(), rotations: Vec::new(), contacts: Vec::new() };
+        let mut mo = Motion { fps: 30.0, roles, rest: solve::rest(), hip_height: 1.0, root: Vec::new(), rotations: Vec::new(), contacts: Vec::new(), near: Vec::new() };
         for f in 0..frames {
             let v = |i: usize| self.frame.real(i, if i < ROOT { way[f * ROOT + i] } else { y[f * each + 4 + i - ROOT] });
             mo.root.push([v(0), v(1), v(2)]);
@@ -372,11 +372,11 @@ mod tests {
         assert_eq!(calm(10)[9].0, 9);
     }
 
-    /// Against the original, number by number: `LIVEBONE_TRUTH` is a folder made with it, `LIVEBONE_MIND` the packed weights.
+    /// Against the original, number by number: `UNTPOSE_TRUTH` is a folder made with it, `UNTPOSE_MIND` the packed weights.
     #[test]
     #[ignore = "needs the weights and a recorded run of the original"]
     fn thinks_like_the_original() {
-        let (truth, mind) = (std::path::PathBuf::from(std::env::var("LIVEBONE_TRUTH").unwrap()), std::env::var("LIVEBONE_MIND").unwrap());
+        let (truth, mind) = (std::path::PathBuf::from(std::env::var("UNTPOSE_TRUTH").unwrap()), std::env::var("UNTPOSE_MIND").unwrap());
         let read = |n: &str| -> serde_json::Value { serde_json::from_slice(&std::fs::read(truth.join(n)).unwrap()).unwrap() };
         let (job, answer) = (read("job.json"), read("answer.json"));
         let of = |v: &serde_json::Value| -> Vec<f32> { v.as_array().unwrap().iter().map(|x| x.as_f64().unwrap() as f32).collect() };
@@ -422,6 +422,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "packs the weights named by LIVEBONE_RAW into LIVEBONE_MIND"]
-    fn pack_weights() { pack(Path::new(&std::env::var("LIVEBONE_RAW").unwrap()), Path::new(&std::env::var("LIVEBONE_MIND").unwrap())).unwrap(); }
+    #[ignore = "packs the weights named by UNTPOSE_RAW into UNTPOSE_MIND"]
+    fn pack_weights() { pack(Path::new(&std::env::var("UNTPOSE_RAW").unwrap()), Path::new(&std::env::var("UNTPOSE_MIND").unwrap())).unwrap(); }
 }

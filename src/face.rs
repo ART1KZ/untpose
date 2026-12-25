@@ -376,7 +376,7 @@ mod tests {
     }
     /// A person whose first mesh has these shapes.
     fn faced(names: &[&str]) -> Model {
-        let path = std::env::temp_dir().join(format!("livebone-face-{}-{}.glb", std::process::id(), names.len()));
+        let path = std::env::temp_dir().join(format!("untpose-face-{}-{}.glb", std::process::id(), names.len()));
         crate::demo::write("person", &path).unwrap();
         let mut m = Model::load(&path).unwrap();
         for x in &mut m.meshes { x.shapes.clear(); }

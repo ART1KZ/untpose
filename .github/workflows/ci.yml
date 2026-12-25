@@ -1,0 +1,28 @@
+name: ci
+on:
+  push: { branches: [master] }
+  pull_request:
+permissions: { contents: read }
+concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  test:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, windows-latest, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --profile fast
+      # The way of somebody who has just installed it.
+      - name: a first motion
+        shell: bash
+        run: |
+          cargo build --profile fast
+          export PATH="$PWD/target/fast:$PATH"
+          untpose demo man hero.vrm
+          untpose example laughing > my.json
+          untpose move hero.vrm my.json out.glb --show out.jpg
+          untpose check out.glb
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with: { name: "motion-${{ matrix.os }}", path: out.jpg, if-no-files-found: ignore }

@@ -2,5 +2,5 @@
   "recording": {"file": "people:hurt"},
   "face": {"moods": [{"t": 0, "mood": "pain", "strength": 1}]},
   "breath": [{"t": 0, "breath": "out", "strength": 1}, {"t": 0.6, "breath": "hold", "strength": 1}, {"t": 1.2, "breath": "gasp", "strength": 1}],
-  "keys": [{"t": 0.5, "touch.l": "belly"}, {"t": 1.6, "touch.l": "belly"}, {"t": 2.8, "touch.l": "belly"}]
+  "keys": []
 }

@@ -97,7 +97,7 @@ mod tests {
 
     #[test]
     fn nothing_is_written_over_what_is_read() {
-        let d = std::env::temp_dir().join(format!("livebone-files-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("untpose-files-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let (model, keys) = (d.join("m.glb"), d.join("k.json"));
         std::fs::write(&model, b"x").unwrap();

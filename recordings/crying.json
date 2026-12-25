@@ -2,5 +2,5 @@
   "recording": {"file": "people:crying"},
   "face": {"moods": [{"t": 0, "mood": "sad", "strength": 1}]},
   "breath": [{"t": 0, "breath": "deep", "strength": 0.7}, {"t": 1.2, "breath": "sob", "strength": 0.6}, {"t": 4.6, "breath": "sigh", "strength": 1}],
-  "keys": [{"t": 1.4, "touch.l": "belly"}, {"t": 3.6, "touch.l": "belly"}, {"t": 6.4, "touch.l": "belly"}]
+  "keys": []
 }

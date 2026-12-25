@@ -1,0 +1,15 @@
+name: The motion looks wrong
+description: It runs, but no person moves like that
+labels: [motion]
+body:
+  - type: textarea
+    attributes: { label: What looks wrong, description: "Which second, which part of the body, and what a person would do instead" }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: The keys, render: json }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: The command and its report, render: text }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: Picture or film }

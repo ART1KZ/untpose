@@ -51,9 +51,9 @@ fn shoulder(r: &Rig, w: &World, s: &str) -> Vec<Range> {
 struct Bend { back: f32, forward: f32, aside: f32, twist: f32 }
 
 /// Measured on fourteen recorded people in seventy takes. A trunk stays in 999 moments of a thousand within 26 degrees back, 21 to a side
-/// and 24 of twist, and goes 80 forward; a head goes 41 down, and back by as much as the trunk leans to look ahead.
+/// and 24 of twist, and goes 80 forward; a head goes 41 down, further when somebody weeps, and back by as much as the trunk leans to look ahead.
 const TRUNK: Bend = Bend { back: 25.0, forward: 80.0, aside: 32.0, twist: 45.0 };
-const NECK: Bend = Bend { back: 55.0, forward: 43.0, aside: 34.0, twist: 75.0 };
+const NECK: Bend = Bend { back: 55.0, forward: 55.0, aside: 34.0, twist: 75.0 };
 
 impl Bend {
     fn ranges(self, w: &World, r: &Rig, name: &str, base: usize, bone: usize) -> Vec<Range> {
@@ -98,7 +98,7 @@ mod tests {
     /// People fold forward to pick something up and hardly arch backwards, and no single joint does it alone.
     #[test]
     fn a_back_folds_forward_and_not_backwards() {
-        let path = std::env::temp_dir().join("livebone-back.glb");
+        let path = std::env::temp_dir().join("untpose-back.glb");
         crate::demo::write("person", &path).unwrap();
         let m = Model::load(&path).unwrap();
         let r = Rig::detect(&m).unwrap();

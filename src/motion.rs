@@ -16,6 +16,8 @@ pub struct Motion {
     pub rotations: Vec<Vec<[f32; 4]>>,
     /// Whether the left and the right foot stand, by frame. May be empty.
     #[serde(default)] pub contacts: Vec<[bool; 2]>,
+    /// What the hands of a recorded person are near to, by frame. Empty for a motion that was made up.
+    #[serde(skip)] pub near: Vec<Vec<crate::near::Near>>,
 }
 
 /// People hardly move their pelvis faster than this, in turns per second; what an invented motion has above it is noise.
@@ -82,7 +84,7 @@ pub fn even(x: &[f64], cut: f32) -> Vec<f64> {
 /// Which joint shows the direction of a bone.
 fn child(role: &str) -> Option<String> {
     let (r, side) = role.split_once('.').unwrap_or((role, ""));
-    let c = match r { "clavicle" => "arm", "arm" => "forearm", "forearm" => "hand", "thigh" => "shin", "shin" => "foot", "foot" => "toe", "neck" => "head", _ => {
+    let c = match r { "clavicle" => "arm", "arm" => "forearm", "forearm" => "hand", "thigh" => "shin", "shin" => "foot", "foot" => "toe", _ => {
         // A finger points to its next joint.
         let (name, k) = r.split_at_checked(r.len().checked_sub(1)?)?;
         let next = k.parse::<u32>().ok().filter(|k| *k < 3)? + 1;

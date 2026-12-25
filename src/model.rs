@@ -246,11 +246,13 @@ fn own_vertices(mut m: Mesh) -> Mesh {
 }
 
 impl Model {
-    pub fn load(path: &Path) -> Res<Self> { Self::of(open(path)?, path) }
+    pub fn load(path: &Path) -> Res<Self> { Self::open(path, true) }
+    /// Without `pictures` it can do everything but be drawn.
+    pub fn open(path: &Path, pictures: bool) -> Res<Self> { Self::of(open(path)?, path, pictures) }
     /// A file that is part of the program.
-    pub fn inside(raw: &[u8]) -> Res<Self> { let path = Path::new(""); Self::of(opened(raw.to_vec(), path)?, path) }
+    pub fn inside(raw: &[u8]) -> Res<Self> { let path = Path::new(""); Self::of(opened(raw.to_vec(), path)?, path, false) }
 
-    fn of((mut json, buffers): (serde_json::Value, Vec<Vec<u8>>), path: &Path) -> Res<Self> {
+    fn of((mut json, buffers): (serde_json::Value, Vec<Vec<u8>>), path: &Path, pictures: bool) -> Res<Self> {
         // Textures that exist only in a newer format have no plain source; the reader insists on one.
         let images = json["images"].as_array().map_or(0, Vec::len);
         for t in json["textures"].as_array_mut().into_iter().flatten().filter(|t| t["source"].is_null()) {
@@ -283,7 +285,10 @@ impl Model {
         // A file with nothing but a clip has no skin that would tell which nodes are bones: then all of them are.
         if doc.skins().len() == 0 && doc.meshes().len() == 0 { is_bone.fill(true); }
         // A missing or unknown picture must not stop anyone from animating.
-        let textures: Vec<Texture> = (0..doc.images().len()).into_par_iter().map(|i| picture(path, &doc, i, &buffers).unwrap_or(Texture { w: 1, h: 1, px: vec![[170, 170, 170, 255]] })).collect();
+        // Only a picture with holes says something about the shape of a body; the others matter to those who draw.
+        let holes: Vec<usize> = doc.materials().filter(|m| m.alpha_mode() != gltf::material::AlphaMode::Opaque).filter_map(|m| Some(m.pbr_metallic_roughness().base_color_texture()?.texture().source().index())).collect();
+        let grey = || Texture { w: 1, h: 1, px: vec![[170, 170, 170, 255]] };
+        let textures: Vec<Texture> = (0..doc.images().len()).into_par_iter().map(|i| if pictures || holes.contains(&i) { picture(path, &doc, i, &buffers).unwrap_or_else(|_| grey()) } else { grey() }).collect();
         let mut meshes = Vec::new();
         // Which mesh and which node of the file every piece comes from.
         let mut pieces: Vec<(usize, usize)> = Vec::new();
@@ -466,7 +471,7 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
     if frames.iter().any(|p: &Pose| p.local.iter().any(|t| !(t.t.is_finite() && t.r.is_finite() && t.s.is_finite()))) { return Err(format!("the clip '{name}' has values that are not numbers").into()); }
     let mut c = Clip::new(name, fps, frames);
     if let Some(v) = a.extras().as_ref().and_then(|e| serde_json::from_str::<serde_json::Value>(e.get()).ok()) {
-        c.origin = Origin { by: v["livebone"].as_str().unwrap_or("").to_owned(), both_hands: v["bothHands"] == true, room: serde_json::from_value(v["room"].clone()).unwrap_or_default() };
+        c.origin = Origin { by: v["untpose"].as_str().unwrap_or("").to_owned(), both_hands: v["bothHands"] == true, room: serde_json::from_value(v["room"].clone()).unwrap_or_default() };
     }
     Ok(c)
 }

@@ -154,7 +154,7 @@ mod tests {
     #[test]
     fn a_standing_body_is_in_balance_and_any_length_is_safe() {
         // The demo dog has no soles, so nothing is claimed about it; short clips must not crash.
-        let path = std::env::temp_dir().join("livebone-balance-test.glb");
+        let path = std::env::temp_dir().join("untpose-balance-test.glb");
         demo::write("dog", &path).unwrap();
         let m = Model::load(&path).unwrap();
         let r = Rig::detect(&m).unwrap();

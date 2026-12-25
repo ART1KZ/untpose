@@ -1,17 +1,17 @@
 //! Everything an agent has to know before its first motion, and motions to start from.
 
 pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
-  livebone demo person hero.glb              no character at hand? here is one
-  livebone look hero.glb look.png            see the model
-  livebone example punch > my.json           start from a motion that works: punch, kick, cut, jump, wave, laugh, startle, tired, bow, walk
-  livebone example laughing > my.json        a feeling: take a person who was recorded, no pose anybody thinks up is half as alive. There are:
+  untpose demo man hero.vrm                 no character at hand? here is one with a face; person, dog and spider are plain figures
+  untpose look hero.glb look.png            see the model
+  untpose example punch > my.json           start from a motion that works: punch, kick, cut, jump, wave, laugh, startle, tired, bow, walk
+  untpose example laughing > my.json        a feeling: take a person who was recorded, no pose anybody thinks up is half as alive. There are:
                                              laughing cheering greeting relieved stretching thinking explaining presenting shrugging refusing
                                              embarrassed surprised worried afraid cowering hurt crying grieving angry
-  livebone move hero.glb my.json out.glb --show out.jpg
+  untpose move hero.glb my.json out.glb --show out.jpg
                                              three takes, the best one saved, one picture that shows it all
   Read the report, look at the picture, change the keys, run again. Keys seen before need no new thinking.
-  First whether the keys are right: --draft takes a few seconds. livebone rig hero.glb tells which moods this face can show.
-  Unsure about a pose? livebone pose hero.glb my.json p.glb --show p.jpg draws every key by itself, key number n at second n.
+  First whether the keys are right: --draft takes a few seconds. untpose rig hero.glb tells which moods this face can show.
+  Unsure about a pose? untpose pose hero.glb my.json p.glb --show p.jpg draws every key by itself, key number n at second n.
 
 KEYS   {"keys": [...], "prop": {...}, "face": {...}, "breath": [...], "style": "anime"}
   Space: metres of an average person whose pelvis stands at 1.0. +x to the left of the body, +y up, +z forward.
@@ -30,7 +30,7 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "breath": [...], "style": "
                          themselves all the time; a hand that stops in the air in front of the belly looks like a puppet.
                          "~cheek" slides there from the place of the key before without leaving the skin: forehead, then "~ear", wipes sweat.
                          "rest" lets the arm hang from the shoulder, as low as it is long. The trunk does not help a hand: lean yourself when it has far to go.
-                         Or a thing the body carries, a guitar or a bag: "Name:0.7:under". `livebone rig` tells the names. The number is
+                         Or a thing the body carries, a guitar or a bag: "Name:0.7:under". `untpose rig` tells the names. The number is
                          how far along its longest way, from the thick end; from the right or the bottom if both ends are alike.
                          On "front" the hand lies flat, "back", "over" and "under" close around it: say its radius, "grip:2.2" in cm.
                          "Name:0.7:front:0.5" is half way to its upper edge, -0.5 to the lower one.
@@ -58,7 +58,7 @@ ROOM   "room": [{"name":"Bench", "size":[1.2,0.45,0.4], "at":[0,-0.25], "yaw":0,
 RECORDING "recording": {"file":"guitar.bvh", "from":2.0, "to":6.0, "clip":"name", "mirror":false}   a person who was recorded moves the body: BVH, GLB or
        VRM in the folder of the keys, or "people:laughing" from inside the program. "head":false leaves the head to the keys (a violinist holds the violin with the chin). The keys then say only what is different, above all what the hands touch; even no keys at all are fine
 PROP   {"kind":"blade"|"stick", "length":70, "radius":1.6, "handle":26, "hand":"r", "second":13}   centimetres; second = other hand down the handle
-       {"bone":"Staff", "hand":"l"} is something the model holds already; `livebone rig` names it. "blade" in a key says where it points.
+       {"bone":"Staff", "hand":"l"} is something the model holds already; `untpose rig` names it. "blade" in a key says where it points.
 BREATH "breath": [{"t":0,"breath":"calm|deep|fast|pant|gasp|hold|out|sigh|sob|laugh","strength":1}]   without it she breathes quietly, and out with every accent.
        A strong breath also opens the lips: "deep" and then "sigh" is a visible "phew"
 FACE   {"moods":[{"t":0,"mood":"smile|laugh|smirk|serious|angry|tired|sad|surprised","strength":1}],
@@ -94,17 +94,17 @@ WHAT MAKES IT GOOD
 THE PICTURE   frames in reading order, a red time is a key; the keys from the front; the worst places from two sides, numbered as in the report
 THE REPORT    "flaws in each take, less is better", then every flaw with its second, its size and what to change. Under 5 is clean to the eye.
               A clean report does not mean a good motion: look at it, best as a film.
-NEXT          --seed 2 another idea   --takes 6 more to choose from   --take 2 the same one again, with another face or style   --style anime sharp and then calm   livebone move --help   all options
+NEXT          --seed 2 another idea   --takes 6 more to choose from   --take 2 the same one again, with another face or style   --style anime sharp and then calm   untpose move --help   all options
 
 LOOK CLOSER
-  livebone check out.glb --show bad.png                 every flaw a viewer would see, close up from two sides
-  livebone sheet out.glb face.jpg --at head --yaw 0     the face from the front; --yaw 90 is the left side, without --yaw it is half way between
-  livebone move ... --why hand.l@0.8                    a hand or a foot is not where you asked: what turns it and what pushes it away, round by round
-  livebone sheet out.glb s.jpg --at hand.r --span 0.15 --from 0.5 --to 0.9
-  livebone sheet out.glb burst.jpg --from 0.5 --to 1.0 --count 15      almost every frame of a burst: what happens between two pictures
-  livebone film out.glb out.gif --yaw 60
+  untpose check out.glb --show bad.png                 every flaw a viewer would see, close up from two sides
+  untpose sheet out.glb face.jpg --at head --yaw 0     the face from the front; --yaw 90 is the left side, without --yaw it is half way between
+  untpose move ... --why hand.l@0.8                    a hand or a foot is not where you asked: what turns it and what pushes it away, round by round
+  untpose sheet out.glb s.jpg --at hand.r --span 0.15 --from 0.5 --to 0.9
+  untpose sheet out.glb burst.jpg --from 0.5 --to 1.0 --count 15      almost every frame of a burst: what happens between two pictures
+  untpose film out.glb out.gif --yaw 60
 A CLIP YOU ALREADY HAVE
-  livebone fix clip.glb clean.glb                       feet, hair, cloth, nothing through anything; loops stay loops"#;
+  untpose fix clip.glb clean.glb                       feet, hair, cloth, nothing through anything; loops stay loops"#;
 
 pub const EXAMPLES: [(&str, &str); 10] = [
     ("punch", include_str!("../examples/punch.json")),

@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn a_thing_from_another_file_hangs_on_the_body_and_changes_nothing_about_it() {
-        let file = |n: &str| std::env::temp_dir().join(format!("livebone-carry-{n}.glb"));
+        let file = |n: &str| std::env::temp_dir().join(format!("untpose-carry-{n}.glb"));
         crate::demo::write("person", &file("person")).unwrap();
         paddle(&file("paddle"));
         let m = Model::load(&file("person")).unwrap();

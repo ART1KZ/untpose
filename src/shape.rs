@@ -225,7 +225,7 @@ mod tests {
     use super::MAIN;
     /// The demo person with its bones called by numbers only.
     fn nameless(kind: &str) -> (Model, Model) {
-        let path = std::env::temp_dir().join(format!("livebone-nameless-{kind}.glb"));
+        let path = std::env::temp_dir().join(format!("untpose-nameless-{kind}.glb"));
         demo::write(kind, &path).unwrap();
         let m = Model::load(&path).unwrap();
         let mut plain = Model::load(&path).unwrap();
