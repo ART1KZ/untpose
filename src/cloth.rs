@@ -266,6 +266,30 @@ impl Skin {
     }
 }
 
+/// A spot of real hair that a bone of a strand carries, in the space of the bone, and how deep in which part it is drawn.
+struct Probe { at: Vec3, rest: Vec<(usize, f32)> }
+
+/// A strand is a sheet, not a line: its edges have to stay out of the body too. A few spots far from each other tell enough.
+fn probes(ch: &[Chain], skin: &[Skin], fields: &Fields, rest_w: &World, unit: f32) -> Vec<Vec<Vec<Probe>>> {
+    let placed = fields.place(rest_w);
+    ch.par_iter().enumerate().map(|(i, h)| if h.ring { Vec::new() } else { (0..h.bones.len()).map(|k| {
+        let turn = rest_w.rot(h.bones[k]);
+        let tip = turn.inverse() * (h.rest[k + 1] - h.rest[k]);
+        let spots: Vec<Vec3> = skin.iter().flat_map(|s| s.chain.iter().filter(|x| x.0 == i && x.1 == k && x.2 > 0.35).map(|x| x.3)).collect();
+        let mut keep = vec![tip, tip * 0.5];
+        while keep.len() < 12 {
+            let far = |x: &Vec3| keep.iter().map(|y| y.distance(*x)).fold(f32::MAX, f32::min);
+            match spots.iter().max_by(|a, b| far(a).total_cmp(&far(b))) { Some(x) if far(x) > 0.012 * unit => keep.push(*x), _ => break }
+        }
+        keep.into_iter().map(|at| {
+            let x = h.rest[k] + turn * at;
+            let (mut rest, mut skip) = (Vec::new(), fields.shells);
+            while let Some(d) = placed.deep(x, skip) { skip |= bit(d.part); rest.push((d.part, d.depth + 0.001 * unit)); }
+            Probe { at, rest }
+        }).collect()
+    }).collect() }).collect()
+}
+
 struct Bar { p: Vec3, q: Vec3, ra: f32, rb: f32, turn: Quat, arm: bool }
 
 /// With `looped` the cloth first plays the whole clip once, so its end flows into its start.
@@ -314,9 +338,12 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
     const SUB: usize = 8;
     let dt = 1.0 / (c.fps * SUB as f32);
     let steady = (240.0 / (c.fps * SUB as f32)).max(0.1);
-    let drop = Vec3::NEG_Y * 9.8 * r.metre * dt * dt;
+    let weight = 9.8 * r.metre * dt * dt;
+    // A fringe keeps the shape it was drawn with, hair down to the waist only hangs.
+    let hold: Vec<f32> = ch.iter().map(|h| { let l: f32 = h.rest.windows(2).map(|x| x[0].distance(x[1])).sum(); if h.ring { 1.0 } else { (0.17 * unit / l.max(1e-4)).powi(2).clamp(0.05, 1.0) } }).collect();
     let gap: Vec<Vec<f32>> = ch.iter().map(|h| h.next.map_or(Vec::new(), |o| h.rest[1..].iter().zip(&ch[o].rest[1..]).map(|(a, b)| a.distance(*b)).collect())).collect();
     let (skin, others) = samples(m, r, b, fields, &ch, &rest_w);
+    let probes = probes(&ch, &skin, fields, &rest_w, unit);
     let still = (c.fps * 0.5) as usize;
     let seq: Vec<usize> = std::iter::repeat_n(0, still).chain(0..if looped { c.frames.len() } else { 0 }).chain(0..c.frames.len()).collect();
     let warm = seq.len() - c.frames.len();
@@ -371,14 +398,41 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
                         let l = aim.length().max(1e-5);
                         let x = now[g][k];
                         let keep = if hair { 0.95f32 } else { 0.91 }.powf(steady);
+                        // The drawn shape already hangs under its weight; only what has turned since then pulls it down.
+                        let drop = (Vec3::NEG_Y - q * rest_w.rot(b).inverse() * Vec3::NEG_Y) * weight;
                         let mut y = x + (x - old[g][k]) * keep + drop;
                         let pull = if hair { 0.14 - 0.05 * k.min(1) as f32 } else { 0.17 - 0.07 * k.min(1) as f32 };
-                        y = y.lerp(p + aim, 1.0 - (1.0 - pull).powf(steady));
+                        y = y.lerp(p + aim, 1.0 - (1.0 - pull * hold[*i]).powf(steady));
                         if h.ring { for _ in 0..4 {
                             y = push(y, &mo.bars, &own[*i][k], true, k == 0);
                             y = p + (y - p).normalize_or(aim / l) * l;
                         } }
-                        old[g][k] = x;
+                        let mut before = x;
+                        if hair {
+                            y = p + (y - p).normalize_or(aim / l) * l;
+                            // From the root to the tip: every bone turns out of the body around its own beginning, and the next one
+                            // starts from where it came to lie. So a strand drapes over a shoulder instead of standing off it.
+                            let free = y;
+                            let gap = -0.002 * unit;
+                            let mut best = (f32::MAX, y);
+                            for _ in 0..8 {
+                                let turn = Quat::from_rotation_arc(aim / l, (y - p) / l) * q;
+                                let deepest = probes[*i][k].iter().filter_map(|probe| {
+                                    let at = p + turn * probe.at;
+                                    let d = mo.placed.worst(at, fields.shells, |part| probe.rest.iter().find(|x| x.0 == part).map_or(gap, |x| x.1))?;
+                                    Some((d.depth, at, d.out))
+                                }).max_by(|a, b| a.0.total_cmp(&b.0));
+                                let Some((depth, at, out)) = deepest else { best = (0.0, y); break };
+                                if depth < best.0 { best = (depth, y); }
+                                let arm = at - p;
+                                // Right at the root there is no lever: such a spot cannot be freed by turning.
+                                let by = arm.cross(out * (depth - gap * 0.5)) / (arm.length_squared() + (0.02 * unit).powi(2));
+                                y = p + Quat::from_scaled_axis(by.clamp_length_max(0.4)) * (y - p);
+                            }
+                            y = p + (best.1 - p).normalize_or(aim / l) * l;
+                            before += (y - free) * 0.95;
+                        }
+                        old[g][k] = before;
                         now[g][k] = y;
                         q = Quat::from_rotation_arc(aim / l, (y - p) / l) * q;
                     }
@@ -397,9 +451,11 @@ pub fn follow(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: 
                         now[b_i][k] = b - e + out;
                     }
                 } } }
-                touch(g, worn, if ch[g[0]].ring { 3 } else { 6 }, mo, &ch, &local, &tip, 0.0015 * unit, 0.03 * unit, &mut now, &mut old);
                 // The leg under a skirt has the last word over the hand on it.
-                if ch[g[0]].ring { open(g, worn, mo, &ch, &local, &tip, &mut now, &mut old); }
+                if ch[g[0]].ring {
+                    touch(g, worn, 3, mo, &ch, &local, &tip, 0.0015 * unit, 0.03 * unit, &mut now, &mut old);
+                    open(g, worn, mo, &ch, &local, &tip, &mut now, &mut old);
+                }
             }
             if n < warm { continue; }
             let mo = &moments[n * SUB + SUB - 1];
