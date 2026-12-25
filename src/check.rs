@@ -86,6 +86,23 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
     let (f, d) = balance::lasting(&balance::outside(m, r, c), c.fps);
     if d > r.hip_height * balance::LIMIT { add(&mut out, "would fall over", "the body".into(), f, d * cm, "cm outside the feet", "lean less, move the pelvis against the lean, or let a foot step", r.get("hips").map_or(Vec3::ZERO, |h| w[f].at(h))); }
 
+    // A heavy body moves in one sweep. Up and down again within a few frames is a shake, however small: an eye sees two
+    // centimetres of it at once.
+    for role in ["hips", "head"] {
+        let Some(b) = r.get(role) else { continue };
+        let at: Vec<Vec3> = w.iter().map(|w| w.at(b)).collect();
+        let k = ((c.fps / 30.0).round() as usize).max(1);
+        // What is left of a frame when the way between its neighbours is taken away.
+        let off: Vec<Vec3> = (0..n).map(|f| if f < k || f + k >= n { Vec3::ZERO } else { at[f] - (at[f - k] + at[f + k]) * 0.5 }).collect();
+        let least = 0.007 * r.height / 1.65;
+        let turns: Vec<bool> = (0..n).map(|f| f >= k && off[f].length() > least && off[f - k].length() > least && off[f].normalize().dot(off[f - k].normalize()) < -0.5).collect();
+        let many = turns.iter().filter(|x| **x).count();
+        if many < 2 * k { continue; }
+        let (f, d) = (0..n).filter(|f| turns[*f]).map(|f| (f, off[f].length() * 2.0)).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
+        add(&mut out, "shakes", if role == "hips" { "the body" } else { "the head" }.into(), f, d * cm, "cm to and fro", "run fix; if it stays, give the landing more time or take another --seed", at[f]);
+        if let Some(p) = out.last_mut() { p.frames = many; }
+    }
+
     // Hair and cloth swing, they do not twitch: there and back again within a tenth of a second is a glitch.
     let mut twitch: Vec<(f32, usize, usize, usize)> = r.loose.par_iter().filter(|b| m.nodes[**b].parent.is_some_and(|p| r.loose.contains(&p))).filter_map(|&b| {
         let mut top = m.nodes[b].parent?;

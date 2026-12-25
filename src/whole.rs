@@ -433,6 +433,8 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let head = r.get("head").map(|h| (h, rest.rot(h).inverse() * r.forward));
     // Whatever the pelvis has to do for the legs, the back makes up for it: the chest stays in the room as the source has it.
     let chest = r.get("upperchest").or(r.get("chest")).map(|c| (c, source.iter().map(|p| World::of(m, p).rot(c)).collect::<Vec<Quat>>()));
+    // The toes of a foot that stands lie on the ground however high the heel is; a stiff foot would stand on its very tip.
+    let toes: Vec<Option<(usize, Vec3)>> = b.soles.iter().map(|s| r.get(["toe.l", "toe.r"][s.side]).filter(|t| b.joints.iter().any(|j| j.node == *t)).map(|t| (t, rest.rot(t).inverse() * Vec3::Y))).collect();
     let (mut sides, mut weight, mut notes) = (Sides::new(), Vec::new(), Vec::new());
     for round in 0..ROUNDS {
         let fine = (n - 1) * FINE + 1;
@@ -506,6 +508,10 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     let (sole, (ball, heel)) = (&b.soles[k], height[k]);
                     let foot = sole.limb[2];
                     pin(&mut sum, foot, sole.ball, Vec3::new(s.spot.x, ball, s.spot.z), 40.0);
+                    if let Some((toe, up)) = toes[k] {
+                        let v = w.rot(toe) * up;
+                        for a in AXES { let mut row = st.row(); st.turn(&mut row, toe, v, a, 1); sum.add(&row, (Vec3::Y - v).clamp_length_max(1.0).dot(a), 2.5, 0.0); }
+                    }
                     let x = sole.heel_at(w);
                     if x.y - heel < 0.05 * unit { let mut row = st.row(); st.point(&mut row, foot, x, Vec3::Y); sum.add(&row, heel - x.y, 12.0 / unit, 0.0); }
                 }
