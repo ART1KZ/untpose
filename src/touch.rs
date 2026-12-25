@@ -528,7 +528,10 @@ impl Balls {
 }
 
 /// A closed or nearly closed surface that can say whether a point is inside it.
-pub struct Solid { tris: Vec<[Vec3; 3]>, min: Vec3, max: Vec3, tree: Vec<Vec<Group>> }
+pub struct Solid { tris: Vec<[Vec3; 3]>, min: Vec3, max: Vec3, tree: Vec<Vec<Group>>, leaves: Vec<Leaf> }
+
+/// Eight triangles, coordinate by coordinate: x, y and z of the first corners, of the second, of the third.
+type Leaf = [[f32; LEAF]; 9];
 
 /// Middle, radius, area seen as one arrow, and the triangles.
 type Group = (Vec3, f32, Vec3, std::ops::Range<usize>);
@@ -565,7 +568,9 @@ impl Solid {
             if done { break; }
             size *= FAN;
         }
-        Solid { tris, min, max, tree }
+        // Where fewer are left, a triangle without size fills the place.
+        let leaves = tris.chunks(LEAF).map(|t| std::array::from_fn(|k| std::array::from_fn(|i| t.get(i).map_or(t[0][0], |t| t[k / 3])[k % 3]))).collect();
+        Solid { tris, min, max, tree, leaves }
     }
 
     /// The bunches one level below bunch `i` of level `l`.
@@ -639,21 +644,45 @@ impl Solid {
         while n > 0 {
             n -= 1;
             let (l, i) = (todo[n].0 as usize, todo[n].1 as usize);
-            let (c, rad, area, r) = &self.tree[l][i];
+            let (c, rad, area, _) = &self.tree[l][i];
             let d = *c - p;
             let l2 = d.length_squared();
             if l2 > rad * rad * 4.0 { sum += area.dot(d) / (l2 * l2.sqrt()); continue; }
             if l > 0 { for k in self.below(l, i) { if n < 64 { todo[n] = (l as u8 - 1, k as u32); n += 1; } } continue; }
-            for t in &self.tris[r.clone()] {
-                let [a, b, c] = t.map(|v| v - p);
-                let (x, y, z) = (a.length(), b.length(), c.length());
-                sum += 2.0 * a.dot(b.cross(c)).atan2(x * y * z + a.dot(b) * z + b.dot(c) * x + c.dot(a) * y);
-            }
+            sum += 2.0 * seen(&self.leaves[i], p);
         }
         sum.abs() > std::f32::consts::TAU // Half of a full sphere.
     }
 
     pub fn depth(&self, p: Vec3) -> f32 { self.nearest(p).0 }
+}
+
+/// Half of the sky that eight triangles cover together, seen from `p`: the same few steps for all of them, side by side.
+fn seen(t: &Leaf, p: Vec3) -> f32 {
+    let mut out = [0.0f32; LEAF];
+    for i in 0..LEAF {
+        let (ax, ay, az) = (t[0][i] - p.x, t[1][i] - p.y, t[2][i] - p.z);
+        let (bx, by, bz) = (t[3][i] - p.x, t[4][i] - p.y, t[5][i] - p.z);
+        let (cx, cy, cz) = (t[6][i] - p.x, t[7][i] - p.y, t[8][i] - p.z);
+        let (a, b, c) = ((ax * ax + ay * ay + az * az).sqrt(), (bx * bx + by * by + bz * bz).sqrt(), (cx * cx + cy * cy + cz * cz).sqrt());
+        let up = ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+        let on = a * b * c + (ax * bx + ay * by + az * bz) * c + (bx * cx + by * cy + bz * cz) * a + (cx * ax + cy * ay + cz * az) * b;
+        out[i] = angle(up, on);
+    }
+    out.iter().sum()
+}
+
+/// `atan2` to six digits without a branch (Abramowitz and Stegun, 4.4.49).
+#[inline(always)]
+fn angle(y: f32, x: f32) -> f32 {
+    let (u, v) = (x.abs(), y.abs());
+    let (low, high) = (if u < v { u } else { v }, if u < v { v } else { u });
+    let a = low / (high + f32::MIN_POSITIVE);
+    let s = a * a;
+    let r = a * (1.0 + s * (-0.333_331_45 + s * (0.199_935_5 + s * (-0.142_089 + s * (0.106_562_64 + s * (-0.075_289_64 + s * (0.042_909_613 + s * (-0.016_165_737 + s * 0.002_866_225_7))))))));
+    let r = if u < v { std::f32::consts::FRAC_PI_2 - r } else { r };
+    let r = if x < 0.0 { std::f32::consts::PI - r } else { r };
+    if y < 0.0 { -r } else { r }
 }
 
 pub fn closest(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
@@ -699,6 +728,11 @@ mod tests {
         let c = { let s: Vec<Vec3> = c.tris.iter().flatten().copied().collect(); let p = Part { name: String::new(), kind: Kind::Solid, bones: vec![0], holder: None, carried: false, verts: Vec::new(), tris: (0..s.len() as u32 / 3).map(|i| (0, [i * 3, i * 3 + 1, i * 3 + 2])).collect() }; Solid::of(&p, &[s]) };
         assert!(c.holds(Vec3::splat(0.5)));
         assert!(!c.holds(Vec3::new(3.0, 0.5, 0.5)));
+    }
+    #[test]
+    fn an_angle_is_as_good_as_the_exact_one() {
+        for i in 0..4000 { let a = (i as f32 - 1999.5) / 2000.0 * std::f32::consts::PI; for l in [1e-9f32, 1.0, 300.0] { let (y, x) = (a.sin() * l, a.cos() * l); assert!((angle(y, x) - y.atan2(x)).abs() < 2e-6, "{a}"); } }
+        assert_eq!(angle(0.0, 0.0), 0.0);
     }
     #[test]
     fn crossing_lines_change_sides() {
