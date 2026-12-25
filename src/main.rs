@@ -123,7 +123,7 @@ fn run() -> Res<()> {
     if cmd == "demo" { demo::write(file, Path::new(rest.first().ok_or("demo needs <out.glb>")?))?; return Ok(()); }
     let t = Instant::now();
     let mut m = model::Model::load(Path::new(file))?;
-    let r = rig::Rig::detect(&m)?;
+    let r = match rig::Rig::detect(&m) { Ok(r) => r, Err(_) if cmd == "look" => rig::Rig::none(&m), Err(e) => return Err(e.into()) };
     let opt = |n: &str| rest.iter().position(|a| a == n).and_then(|i| rest.get(i + 1));
     let num = |n: &str, d: f32| opt(n).and_then(|x| x.parse().ok()).unwrap_or(d);
     let at = match opt("--at") { Some(n) => Some(r.get(n).or_else(|| m.find(n)).ok_or_else(|| format!("no bone or role '{n}'"))?), None => None };
@@ -135,10 +135,11 @@ fn run() -> Res<()> {
         c.frames = c.frames[a..b].to_vec();
     }
     let shot = |w: usize, h: usize| Shot { yaw: num("--yaw", 60.0), pitch: num("--pitch", 5.0), at, span: num("--span", if at.is_some() { 0.3 } else { 1.25 }), w, h };
+    if let Some(x) = rest.first().filter(|x| x.starts_with("--") && *x != "--json" && !matches!(cmd.as_str(), "look" | "check" | "rig")) { return Err(format!("expected a file name before {x}").into()); }
     match cmd.as_str() {
         "look" => {
-            let shots: Vec<_> = [0.0, 45.0, 90.0, 180.0].iter().map(|&y| view(&m, &r, &m.rest(), Shot { yaw: y, pitch: 5.0, at: None, span: 1.25, w: 480, h: 560 })).collect();
-            let out = rest.first().map(String::as_str).unwrap_or("look.png");
+            let shots: Vec<_> = [0.0, 45.0, 90.0, 180.0].iter().map(|&y| view(&m, &r, &m.rest(), Shot { yaw: y, ..shot(480, 560) })).collect();
+            let out = rest.first().map(String::as_str).filter(|x| !x.starts_with("--")).unwrap_or("look.png");
             render::save(&render::sheet(&shots, 4), Path::new(out))?;
             say!("{out}: front, 45, left side, back; {} clips; {} ms", m.clips.len(), t.elapsed().as_millis());
         }
@@ -201,7 +202,7 @@ fn run() -> Res<()> {
                 if far > 0.01 { say!("  the second hand misses the handle by up to {:.0} cm: bring the hands closer", far * 100.0); }
             }
             if thing.is_some() { arms::clear(&m, &r, &mut clip, &caps, &['l', 'r']); }
-            for n in face::act(&m, &r, &mut clip, &mood.unwrap_or_default())? { say!("  {n}"); }
+            for n in { let mut f = mood.unwrap_or_default(); f.shift(-keys[0].t); face::act(&m, &r, &mut clip, &f)? } { say!("  {n}"); }
             let chains = cloth::follow(&m, &r, &mut clip, false);
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
             say!("{out}: {:.2} s, {} frames; {note}; {chains} chains of hair and cloth; {} ms in all", clip.frames.len() as f32 / clip.fps, clip.frames.len(), t.elapsed().as_millis());
@@ -211,6 +212,7 @@ fn run() -> Res<()> {
             let out = rest.first().ok_or("walk needs <out.glb>")?;
             let o = gait::Walk { gait: opt("--gait").cloned().unwrap_or_else(|| "walk".into()), speed: num("--speed", 1.0), time: num("--time", 3.0), seed: num("--seed", 1.0) as u64 };
             let mut clip = gait::walk(&m, &r, &o)?;
+            feet::plant(&m, &r, &mut clip, &[], &[], false);
             let chains = cloth::follow(&m, &r, &mut clip, false);
             export::save(Path::new(file), Path::new(out), &m, std::slice::from_ref(&clip))?;
             say!("{out}: {} on {} legs, {} followers, {} ms", o.gait, r.legs.len(), chains, t.elapsed().as_millis());

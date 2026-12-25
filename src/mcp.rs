@@ -18,6 +18,7 @@ fn tools() -> Value {
             "face": {"type": "object", "description": "moods [{t, mood, strength}], gaze [{t, to:[left,up] degrees}], say [{t, text}], anime 0..1"},
             "seed": {"type": "integer", "description": "another number gives another variant"}, "follow": {"type": "number", "description": "1 loose .. 6 strict, default 4"}, "yaw": {"type": "number"}}), &["model", "out", "keys"]),
         tool("walk", "Walking for a rig with any number of legs.", json!({"model": file("model"), "out": file("GLB to write"), "gait": {"enum": ["walk", "trot", "gallop"]}, "speed": {"type": "number"}, "time": {"type": "number"}, "seed": {"type": "integer"}}), &["model", "out"]),
+        tool("fix", "Clean an existing clip, such as a recording: feet, elbows, snaps, hair and cloth. Loops stay loops.", json!({"model": file("GLB with clips"), "out": file("GLB to write"), "clip": {"type": "string"}, "hands": {"type": "string", "description": "hand shape for the whole clip, such as fist"}}), &["model", "out"]),
         tool("check", "Numbers for what the eye misses: sliding feet, jumping joints, body and cloth passing through.", json!({"model": file("GLB with clips"), "clip": {"type": "string"}}), &["model"]),
         tool("sheet", "Frames of a clip side by side. Use at with a role such as hand.r or head to look closely.", json!({"model": file("GLB with clips"), "clip": {"type": "string"}, "yaw": {"type": "number"}, "pitch": {"type": "number"}, "at": {"type": "string"}, "span": {"type": "number"}, "count": {"type": "integer"}, "from": {"type": "number"}, "to": {"type": "number"}}), &["model"]),
     ])
@@ -29,7 +30,7 @@ fn inside(root: &Path, p: &str) -> Result<PathBuf, String> {
     if q.is_absolute() || q.components().any(|c| matches!(c, Component::ParentDir | Component::Prefix(_) | Component::RootDir)) { return Err(format!("'{p}' must be a path inside the served folder")); }
     let full = root.join(q);
     // A link must not lead outside either.
-    let near = full.ancestors().find(|a| a.exists()).ok_or("no such folder")?;
+    let near = full.ancestors().find(|a| a.symlink_metadata().is_ok()).ok_or("no such folder")?;
     let real = near.canonicalize().map_err(|e| e.to_string())?;
     if real.starts_with(root) { Ok(full) } else { Err(format!("'{p}' leads outside the served folder")) }
 }
@@ -77,6 +78,15 @@ fn call(root: &Path, name: &str, a: &Value) -> Result<Vec<Value>, String> {
             let t = run(args)?;
             picture(vec!["sheet".into(), s(&out), s(&tmp), "--yaw".into(), "80".into()], t)
         }
+        "fix" => {
+            let (m, out) = (path("model")?, path("out")?);
+            let mut args = vec!["fix".into(), s(&m), s(&out)];
+            args.extend(flags(&["clip", "hands"]));
+            let t = run(args)?;
+            let mut view = vec!["sheet".into(), s(&out), s(&tmp)];
+            view.extend(flags(&["clip"]));
+            picture(view, t)
+        }
         "check" => { let mut args = vec!["check".into(), s(&path("model")?)]; args.extend(flags(&["clip"])); Ok(vec![json!({"type": "text", "text": run(args)?})]) }
         "sheet" => {
             let m = path("model")?;
@@ -88,25 +98,50 @@ fn call(root: &Path, name: &str, a: &Value) -> Result<Vec<Value>, String> {
     }
 }
 
+const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+
+fn answer(root: &Path, q: &Value) -> Option<Value> {
+    let id = q.get("id").filter(|i| !i.is_null())?; // Notifications need no answer.
+    let fail = |code: i32, m: String| json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": m}});
+    let result = match q["method"].as_str() {
+        None => return Some(fail(-32600, "not a request".into())),
+        Some("initialize") => {
+            let asked = q["params"]["protocolVersion"].as_str().unwrap_or("");
+            json!({"protocolVersion": VERSIONS.iter().find(|v| **v == asked).unwrap_or(&VERSIONS[0]), "capabilities": {"tools": {}}, "serverInfo": {"name": "livebone", "version": env!("CARGO_PKG_VERSION")}})
+        }
+        Some("ping") => json!({}),
+        Some("tools/list") => json!({"tools": tools()}),
+        Some("tools/call") => match call(root, q["params"]["name"].as_str().unwrap_or(""), &q["params"]["arguments"]) {
+            Ok(c) => json!({"content": c}),
+            Err(e) => json!({"content": [{"type": "text", "text": e}], "isError": true}),
+        },
+        Some(m) => return Some(fail(-32601, format!("no method '{m}'"))),
+    };
+    Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
 pub fn serve(root: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let root = Path::new(root).canonicalize()?;
-    let mut out = std::io::stdout().lock();
-    for line in std::io::stdin().lock().lines() {
-        let Ok(q) = serde_json::from_str::<Value>(&line?) else { continue };
-        let Some(id) = q.get("id").filter(|i| !i.is_null()) else { continue }; // Notifications need no answer.
-        let result = match q["method"].as_str().unwrap_or("") {
-            "initialize" => json!({"protocolVersion": q["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"), "capabilities": {"tools": {}}, "serverInfo": {"name": "livebone", "version": env!("CARGO_PKG_VERSION")}}),
-            "ping" => json!({}),
-            "tools/list" => json!({"tools": tools()}),
-            "tools/call" => match call(&root, q["params"]["name"].as_str().unwrap_or(""), &q["params"]["arguments"]) {
-                Ok(c) => json!({"content": c}),
-                Err(e) => json!({"content": [{"type": "text", "text": e}], "isError": true}),
-            },
-            m => { writeln!(out, "{}", json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("no method '{m}'")}}))?; out.flush()?; continue }
-        };
-        writeln!(out, "{}", json!({"jsonrpc": "2.0", "id": id, "result": result}))?;
-        out.flush()?;
+    let root = std::sync::Arc::new(Path::new(root).canonicalize()?);
+    let say = |v: &Value| { let mut o = std::io::stdout().lock(); let _ = writeln!(o, "{v}"); let _ = o.flush(); };
+    let mut input = std::io::stdin().lock();
+    let mut line = Vec::new();
+    let (send, work) = std::sync::mpsc::channel::<Value>();
+    // Long jobs run one after another beside the reader, so a ping is answered at once.
+    let folder = root.clone();
+    let worker = std::thread::spawn(move || for q in work { if let Some(a) = answer(&folder, &q) { say(&a); } });
+    loop {
+        line.clear();
+        if input.read_until(b'\n', &mut line)? == 0 { break; }
+        if line.iter().all(u8::is_ascii_whitespace) { continue; }
+        match serde_json::from_slice::<Value>(&line) {
+            Err(e) => say(&json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("not JSON: {e}")}})),
+            Ok(q) if !q.is_object() => say(&json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "send one request per line"}})),
+            Ok(q) if q["method"] == "tools/call" => { let _ = send.send(q); }
+            Ok(q) => if let Some(a) = answer(&root, &q) { say(&a); }
+        }
     }
+    drop(send);
+    let _ = worker.join();
     Ok(())
 }
 

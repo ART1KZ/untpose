@@ -122,11 +122,21 @@ def main():
     model = load(a.kimodo, a.weights)
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 10  # A client that stops talking must not block the others.
+
         def do_POST(self):
             t = time.time()
             try:
-                body, code = fill(model, json.loads(self.rfile.read(int(self.headers["Content-Length"])))), 200
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size < 50_000_000:
+                    raise ValueError("the request needs a body")
+                job = json.loads(self.rfile.read(size))
+                if not 2 <= int(job["frames"]) <= 300:
+                    raise ValueError("the model makes 2 to 300 frames (10 s) at a time")
+                body, code = fill(model, job), 200
                 body["seconds"] = round(time.time() - t, 1)
+            except TimeoutError:
+                return
             except Exception as e:  # the caller gets the reason instead of a dropped connection
                 body, code = {"error": f"{type(e).__name__}: {e}"}, 500
             data = json.dumps(body).encode()

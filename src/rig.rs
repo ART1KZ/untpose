@@ -28,6 +28,18 @@ pub struct Rig {
 impl Rig {
     pub fn get(&self, role: &str) -> Option<usize> { self.roles.get(role).copied() }
 
+    /// Enough to look at a model that has no skeleton.
+    pub fn none(m: &Model) -> Rig {
+        let w = m.world(&m.rest());
+        let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
+        for (k, mesh) in m.meshes.iter().enumerate() { for p in m.deform(mesh, k, &m.rest(), &w) { min = min.min(p); max = max.max(p); } }
+        if min.x > max.x { (min, max) = (Vec3::ZERO, Vec3::ONE); }
+        let root = m.order.first().copied().unwrap_or(0);
+        let at = w.first().map_or(Vec3::ZERO, |_| w[root].w_axis.truncate());
+        let size = (max - min).max_element().max(1e-3);
+        Rig { kind: "no skeleton", roles: BTreeMap::from([("hips".to_owned(), root)]), legs: Vec::new(), forward: Vec3::Z, floor: min.y, hip_height: size * 0.5, height: (max.y - min.y).max(1e-3), center: (min + max) * 0.5 - at, size, loose: Vec::new() }
+    }
+
     pub fn detect(m: &Model) -> Result<Rig, String> {
         let world = m.world(&m.rest());
         let at = |i: usize| world[i].w_axis.truncate();
@@ -82,7 +94,7 @@ impl Rig {
             (true, 0..=2) => "biped", (_, 4) => "quadruped", (_, 2) => "biped", (_, 0) => "legless", _ => "other",
         };
         let hips = roles.get("hips").copied().or_else(|| legs.first().and_then(|l| m.nodes[l.bones[0]].parent))
-            .ok_or("no pelvis found: name it 'hips' or pass a role map")?;
+            .ok_or("no pelvis found: this model has no skeleton livebone understands; name the pelvis bone 'hips'")?;
         roles.insert("hips".into(), hips);
         let forward = facing(m, &roles, &at);
         let used: std::collections::BTreeSet<usize> = roles.values().copied().chain(legs.iter().flat_map(|l| l.bones.iter().copied())).collect();

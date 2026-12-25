@@ -49,7 +49,7 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
     let long = legs.iter().map(|l| w.at(l.bones[0]).y - l.home.y).sum::<f32>() / n as f32;
     // Bigger animals step slower: the pendulum rule.
     let beat = 0.42 * (9.8 / long).sqrt() * match o.gait.as_str() { "walk" => 0.62, "trot" => 0.92, _ => 1.12 } * (0.75 + 0.25 * o.speed);
-    let stride = long * match o.gait.as_str() { "walk" => 0.95, "trot" => 1.35, _ => 2.6 } * o.speed;
+    let stride = long * match o.gait.as_str() { "walk" => if n == 2 { 1.05 } else { 0.95 }, "trot" => 1.35, _ => 2.6 } * o.speed;
     let fps = 30.0;
     let frames = (o.time * fps) as usize + 1;
     let hips = r.roles["hips"];
@@ -63,7 +63,7 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
         let mut p = rest.clone();
         let two = (c * 2.0 * TAU).sin();
         let one = (c * TAU).sin();
-        let lift = long * if bound > 0.0 { 0.1 * (c * TAU + 0.6).sin() } else { 0.018 * two } + long * 0.012 * noise(t, 0.0) - long * 0.035;
+        let lift = long * if bound > 0.0 { 0.1 * (c * TAU + 0.6).sin() } else { 0.018 * two } + long * 0.012 * noise(t, 0.0) - long * if n == 2 { 0.045 } else { 0.035 };
         let sway = long * if bound > 0.0 { 0.0 } else { 0.022 } * one;
         let parent = m.nodes[hips].parent.map_or(glam::Mat4::IDENTITY, |k| w.m[k]);
         p.local[hips].t = parent.inverse().transform_point3(w.at(hips) + fwd * go + Vec3::Y * lift + left * sway);
@@ -86,6 +86,21 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
             let b = World::of(m, &p);
             crate::limb::set_rot(m, &mut p, &b, head, look * w.rot(head));
         }
+        // Arms hang and swing against the legs.
+        for (s, side) in [("l", 1.0f32), ("r", -1.0)] {
+            let (Some(a), Some(e), Some(h)) = (r.get(&format!("arm.{s}")), r.get(&format!("forearm.{s}")), r.get(&format!("hand.{s}"))) else { continue };
+            let swing = 0.42 * o.speed.min(1.6) * side * (c * TAU + 0.35).sin() + 0.02 * noise(t, side * 4.0);
+            let along = (w.at(e) - w.at(a)).normalize_or(Vec3::NEG_Y);
+            let bone = |down: Vec3, b: usize| Quat::from_rotation_arc((w.at(if b == a { e } else { h }) - w.at(b)).normalize_or(along), down) * w.rot(b);
+            let down = (Vec3::NEG_Y + left * side * 0.16 + fwd * swing).normalize();
+            let fore = (down + fwd * (0.28 + swing.max(0.0) * 0.5)).normalize();
+            let x = World::of(m, &p);
+            crate::limb::set_rot(m, &mut p, &x, a, turn * bone(down, a));
+            let x = World::of(m, &p);
+            crate::limb::set_rot(m, &mut p, &x, e, turn * bone(fore, e));
+            let x = World::of(m, &p);
+            crate::limb::set_rot(m, &mut p, &x, h, turn * bone(fore, e) * w.rot(e).inverse() * w.rot(h));
+        }
         for (i, l) in legs.iter().enumerate() {
             let u = (c + l.phase + 0.008 * noise(t, i as f32 * 2.0)).rem_euclid(1.0);
             let travel = stride * stand;
@@ -99,7 +114,7 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
                 base + fwd * travel * (e - 0.5) + Vec3::Y * long * up * match o.gait.as_str() { "walk" => 0.14, "trot" => 0.24, _ => 0.36 }
             };
             let curl = if u < stand { (u / stand - 0.75).max(0.0) * 1.6 } else { let s = (u - stand) / (1.0 - stand); (s * std::f32::consts::PI).sin() * 0.9 };
-            chain(m, &mut p, l, goal, Quat::from_axis_angle(left, curl) * w.rot(l.tip_bone), &w);
+            chain(m, &mut p, l, goal, Quat::from_axis_angle(left, curl) * w.rot(l.tip_bone), &w, fwd);
         }
         out.push(p);
     }
@@ -107,12 +122,19 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
 }
 
 /// Reaches with a limb of any number of bones and keeps every joint bent the way it is at rest.
-fn chain(m: &Model, p: &mut Pose, l: &Leg, goal: Vec3, end: Quat, rest: &World) {
+fn chain(m: &Model, p: &mut Pose, l: &Leg, goal: Vec3, end: Quat, rest: &World, fwd: Vec3) {
     let w = World::of(m, p);
     let k = l.bones.len();
     let ankle = goal - end * (rest.rot(l.tip_bone).inverse() * (rest.m[l.tip_bone].transform_point3(l.tip) - rest.at(l.tip_bone)));
     let root = w.at(l.bones[0]);
-    let was: Vec<Vec3> = l.bones.iter().map(|b| rest.at(*b)).collect();
+    let mut was: Vec<Vec3> = l.bones.iter().map(|b| rest.at(*b)).collect();
+    // A leg that is straight at rest gets a hint of a bend, otherwise it may fold either way.
+    let whole = (was[k - 1] - was[0]).normalize_or(Vec3::NEG_Y);
+    let long = was[k - 1].distance(was[0]);
+    if was[1..k - 1].iter().all(|q| { let d = *q - was[0]; (d - whole * d.dot(whole)).length() < long * 0.03 }) && k > 2 {
+        for q in &mut was[1..k - 1] { *q += fwd * long * 0.06; }
+    }
+    let was = was;
     // Start from the rest shape turned and stretched towards the goal, then settle the lengths.
     let (a0, a1) = ((was[k - 1] - was[0]).normalize_or(Vec3::NEG_Y), (ankle - root).normalize_or(Vec3::NEG_Y));
     let aim = Quat::from_rotation_arc(a0, a1);

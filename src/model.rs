@@ -104,7 +104,14 @@ type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 impl Model {
     pub fn load(path: &Path) -> Res<Self> {
-        let (json, buffers) = open(path)?;
+        let (mut json, buffers) = open(path)?;
+        // Textures that exist only in a newer format have no plain source; the reader insists on one.
+        let images = json["images"].as_array().map_or(0, Vec::len);
+        for t in json["textures"].as_array_mut().into_iter().flatten().filter(|t| t["source"].is_null()) {
+            let other = t["extensions"].as_object().and_then(|e| e.values().find_map(|x| x["source"].as_u64())).unwrap_or(0);
+            t["source"] = serde_json::json!(other);
+        }
+        if images == 0 { for m in json["materials"].as_array_mut().into_iter().flatten() { if let Some(p) = m["pbrMetallicRoughness"].as_object_mut() { p.remove("baseColorTexture"); } } if let Some(o) = json.as_object_mut() { o.remove("textures"); } }
         let doc = gltf::Document::from_json_without_validation(gltf::json::Root::from_slice(&serde_json::to_vec(&json)?)?);
         let mut nodes: Vec<Node> = doc.nodes().map(|n| {
             let (t, r, s) = n.transform().decomposed();

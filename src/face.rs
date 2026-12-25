@@ -33,6 +33,15 @@ pub struct Face {
 }
 fn one() -> f32 { 1.0 }
 
+impl Face {
+    /// Keys may start at any time; the clip starts at zero.
+    pub fn shift(&mut self, by: f32) {
+        for x in &mut self.moods { x.t += by; }
+        for x in &mut self.gaze { x.t += by; }
+        for x in &mut self.say { x.t += by; }
+    }
+}
+
 const MOODS: [(&str, &[&str]); 8] = [
     ("smile", &["smile", "joy", "happy", "fun"]), ("laugh", &["laugh"]), ("smirk", &["smirk"]), ("serious", &["serious"]),
     ("angry", &["angry", "anger"]), ("tired", &["tired", "sleepy", "relaxed"]), ("sad", &["sad", "sorrow"]), ("surprised", &["surprise"]),

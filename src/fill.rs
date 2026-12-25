@@ -36,6 +36,7 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Motion, Stri
     let mut note = "in-between by splines only (no motion brain)".to_owned();
     let mut mo = Motion { fps: FPS, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0, root: Vec::new(), rotations: Vec::new(), contacts: Vec::new() };
     if let Some(addr) = &o.brain {
+        if n > 300 { return Err(format!("{:.1} s is too long for the motion brain: at most 10 s at a time", n as f32 / FPS).into()); }
         let job = json!({"frames": n, "roles": mo.roles, "seed": o.seed, "steps": o.steps, "follow": o.follow, "keys":
             poses.iter().zip(&at).map(|(p, f)| json!({"frame": f, "root": p.root.to_array(), "rotations": p.world.iter().map(|q| q.to_array()).collect::<Vec<_>>(),
                 "free": mo.roles.iter().zip(p.free).filter(|x| x.1).map(|x| x.0).collect::<Vec<_>>()})).collect::<Vec<_>>()});

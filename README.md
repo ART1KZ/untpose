@@ -10,7 +10,7 @@ Character animation for AI agents. An agent gives a few key poses in plain numbe
 |---|---|
 | `move` | full motion through key poses: body, hands, a held weapon, face, hair and cloth, plus a check report |
 | `pose` | the key poses alone, solved for the whole body from a few hints |
-| `walk` | walk, trot or gallop for a rig with any number of legs |
+| `walk` | walk, trot or gallop for a rig with any number of legs; people look better with `move` |
 | `face` | moods, gaze, blinking and lips that follow a text |
 | `fix` | cleans a clip you already have, such as a recording: feet, elbows, snaps, hair and cloth |
 | `check` | sliding feet, jumping joints, arms through the body, skin through cloth |
@@ -19,7 +19,7 @@ Character animation for AI agents. An agent gives a few key poses in plain numbe
 | `apply` | a motion file put on another model |
 | `mcp <folder>` | the same tools for an agent over MCP, limited to one folder |
 
-Works with GLB and VRM. Bones are recognised by common names (Unity, Mixamo, Blender, VRM and others) and, for legs, by shape. The result is written back into the same GLB: nothing else in the file changes. FBX has to be converted first.
+Works with GLB and VRM. Bones are recognised by common names (Unity, Mixamo, Blender, VRM and others) and, for legs, by shape. The result is a GLB with everything the source had; a clip of the same name is replaced, the others stay. FBX and compressed files (Draco, meshopt) have to be converted first.
 
 ## Try it
 
