@@ -44,7 +44,14 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
             let a = f;
             while f + 1 < n && at[f + 1].y <= near { f += 1; }
             if (f - a) as f32 >= c.fps * 0.1 {
-                let way: f32 = (a..f).map(|k| { let bone = points[0].0; let p = points[0].1; let d = w[k + 1].m[bone].transform_point3(p) - w[k].m[bone].transform_point3(p); Vec3::new(d.x, 0.0, d.z).length() * load(&name, k) }).filter(|d| d * c.fps > r.hip_height * 0.12).sum();
+                // A foot that turns on its ball or rolls over its toes has a spot that stays; one that slides has none.
+                let way: f32 = (a..f).map(|k| {
+                    let still = points.iter().filter_map(|(bone, p)| {
+                        let (x, y) = (w[k].m[*bone].transform_point3(*p), w[k + 1].m[*bone].transform_point3(*p));
+                        (x.y <= near).then(|| Vec3::new(y.x - x.x, 0.0, y.z - x.z).length())
+                    }).fold(f32::MAX, f32::min);
+                    if still == f32::MAX { 0.0 } else { still * load(&name, k) }
+                }).filter(|d| d * c.fps > r.hip_height * 0.12).sum();
                 if way > worst.0 { worst = (way, f); }
             }
             f += 1;

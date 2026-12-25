@@ -648,6 +648,8 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
     let aim = |yaw: f32, lean: f32| { let (y, l) = (yaw.to_radians(), lean.to_radians()); turn * Vec3::new(y.sin() * l.cos(), -l.sin(), y.cos() * l.cos()) };
     let soles = feet::soles(m, r);
     let mut p = Plan { apart, ..Default::default() };
+    // Where each foot stood last: a foot that stays on its spot turns on its ball, not around its middle.
+    let mut stood: [Option<([f32; 2], Vec3)>; 2] = [None; 2];
     for (key, &frame) in keys.iter().zip(marks) {
         for (role, to, weight, name) in [("hips", key.hips, 20.0, "hips"), ("head", key.head, 15.0, "head"), ("hand.l", key.hand_l, 30.0, "hand.l"), ("hand.r", key.hand_r, 30.0, "hand.r"),
             ("forearm.l", key.elbow_l, 8.0, "elbow.l"), ("forearm.r", key.elbow_r, 8.0, "elbow.r"), ("shin.l", key.knee_l, 8.0, "knee.l"), ("shin.r", key.knee_r, 8.0, "knee.r")] {
@@ -675,7 +677,10 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
             let long = Vec3::new(ball.x - heel.x, 0.0, ball.z - heel.z).length();
             let way = turn * Quat::from_rotation_y(f.yaw.to_radians()) * Vec3::Z;
             let mid = place([f.at[0], 0.0, f.at[1]]) + Vec3::Y * f.up * k;
-            let at = mid + way * long * 0.5;
+            let mut at = mid + way * long * 0.5;
+            if f.up < 0.02 {
+                match stood[i] { Some((spot, ball)) if !apart && (spot[0] - f.at[0]).hypot(spot[1] - f.at[1]) < 0.02 => at = ball, _ => stood[i] = Some((f.at, at)) }
+            } else { stood[i] = None; }
             let raise = f.heel.to_radians();
             let bone = s.limb[2];
             let name = if i == 0 { "foot.l" } else { "foot.r" };
