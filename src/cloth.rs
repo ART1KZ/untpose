@@ -1,5 +1,5 @@
 //! Hair, skirts, tails and straps: every chain of bones nobody animates follows the body and stays out of it.
-use crate::{field::{Fields, Placed}, limb::World, model::{Clip, Model}, rig::Rig, touch::{Body, Kind}};
+use crate::{field::{Fields, Placed}, limb::World, model::{Clip, Model}, rig::Rig, touch::{self, Body, Kind}};
 use glam::{Mat4, Quat, Vec3};
 use rayon::prelude::*;
 
@@ -48,7 +48,7 @@ fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
     let mut out: Vec<Chain> = Vec::new();
     for &i in &m.order {
         let Some(p) = m.nodes[i].parent else { continue };
-        if !loose(i) || loose(p) || m.nodes[i].name.to_lowercase().contains("twist") || m.nodes[i].name.to_lowercase().contains("bust") { continue; }
+        if !loose(i) || loose(p) || touch::fleshy(&m.nodes[i].name) { continue; }
         let mut bones = vec![i];
         while let Some(&k) = m.order.iter().find(|k| m.nodes[**k].parent == Some(bones[bones.len() - 1]) && loose(**k)) { bones.push(k); }
         if !bones.iter().any(|b| used[*b]) || bones.len() < 2 { continue; }
@@ -100,27 +100,48 @@ fn samples(m: &Model, r: &Rig, b: &Body, fields: &Fields, ch: &[Chain], rest_w: 
     let mut out = Vec::new();
     let mut others: Vec<usize> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for (k, mesh) in m.meshes.iter().enumerate() { for (i, s) in mesh.skin.iter().enumerate() {
-        let x = shape[k][i];
-        let sum: f32 = s.iter().map(|x| x.1).sum();
-        let free: f32 = s.iter().filter(|x| place.contains_key(&(x.0 as usize))).map(|x| x.1).sum();
-        if sum <= 0.0 || free / sum < 0.12 { continue; }
-        let main = s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |x| x.0);
+    // A spot of the surface is a mix of the corners of its triangle, each with its own bones.
+    let mut spot = |k: usize, corners: &[(usize, f32)]| {
+        let mesh = &m.meshes[k];
+        let mut mix: Vec<(usize, f32, Vec3)> = Vec::new();
+        let x: Vec3 = corners.iter().map(|(i, b)| shape[k][*i] * *b).sum();
+        for (i, b) in corners {
+            let s = &mesh.skin[*i];
+            let sum: f32 = s.iter().map(|x| x.1).sum::<f32>().max(1e-6);
+            for (bone, w) in s.iter().filter(|x| x.1 > 0.0) {
+                let (bone, w) = (*bone as usize, w / sum * b);
+                match mix.iter_mut().find(|x| x.0 == bone) { Some(x) => { x.1 += w; x.2 += shape[k][*i] * w; } None => mix.push((bone, w, shape[k][*i] * w)) }
+            }
+        }
+        if mix.iter().filter(|x| place.contains_key(&x.0)).map(|x| x.1).sum::<f32>() < 0.12 { return; }
+        let main = mix.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |x| x.0);
         let c = (x / cell).floor().as_ivec3();
-        if !seen.insert((main, c.x, c.y, c.z)) { continue; }
+        if !seen.insert((main, c.x, c.y, c.z)) { return; }
         let mut p = Skin { chain: Vec::new(), other: Vec::new(), skip: own, near: Vec::new() };
         // Roots sit inside the head for good. What only lies on the skin may lie as deep as at rest, but no deeper.
         while let Some(d) = placed.deep(x, p.skip) { p.skip |= 1 << d.part; if d.depth < 0.008 * r.height / 1.65 { p.near.push((d.part, d.depth)); } }
         for (q, _) in &p.near { p.skip &= !(1 << q); }
-        for (bone, w) in s.iter().filter(|x| x.1 > 0.0) {
-            let (bone, w) = (*bone as usize, w / sum);
+        for (bone, w, sum) in mix {
+            let at = sum / w;
             match place.get(&bone) {
-                Some((c, k)) => p.chain.push((*c, *k, w, rest_w.rot(bone).inverse() * (x - rest_w.at(bone)))),
-                None => { let o = others.iter().position(|y| *y == bone).unwrap_or_else(|| { others.push(bone); others.len() - 1 }); p.other.push((o, w, rest_w.m[bone].inverse().transform_point3(x))); }
+                Some((c, k)) => p.chain.push((*c, *k, w, rest_w.rot(bone).inverse() * (at - rest_w.at(bone)))),
+                None => { let o = others.iter().position(|y| *y == bone).unwrap_or_else(|| { others.push(bone); others.len() - 1 }); p.other.push((o, w, rest_w.m[bone].inverse().transform_point3(at))); }
             }
         }
         out.push(p);
-    } }
+    };
+    for (k, mesh) in m.meshes.iter().enumerate() {
+        if mesh.skin.is_empty() { continue; }
+        for i in 0..mesh.skin.len() { spot(k, &[(i, 1.0)]); }
+        // Large triangles are pierced in the middle, where no corner is.
+        for t in &mesh.tris {
+            let t = t.map(|i| i as usize);
+            let long = [(0, 1), (1, 2), (2, 0)].iter().map(|(a, b)| shape[k][t[*a]].distance(shape[k][t[*b]])).fold(0.0, f32::max);
+            let n = ((long / (cell * 1.4)).ceil() as usize).min(12);
+            if n < 2 || !t.iter().any(|i| mesh.skin[*i].iter().any(|x| x.1 > 0.0 && place.contains_key(&(x.0 as usize)))) { continue; }
+            for a in 0..=n { for b in 0..=n - a { let c = n - a - b; if a == n || b == n || c == n { continue; } spot(k, &[(t[0], a as f32 / n as f32), (t[1], b as f32 / n as f32), (t[2], c as f32 / n as f32)]); } }
+        }
+    }
     (out, others)
 }
 

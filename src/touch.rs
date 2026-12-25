@@ -24,6 +24,9 @@ pub struct Body { pub parts: Vec<Part>, pub joined: Vec<Vec<bool>>, inside_at_re
 #[derive(Clone, Debug)]
 pub struct Hit { pub a: usize, pub b: usize, pub frame: usize, pub depth: f32, pub frames: usize, seen: Vec<usize>, pub at: Vec3, pub how: &'static str, pub bone: usize }
 
+/// Names riggers give to soft parts of a body.
+pub fn fleshy(name: &str) -> bool { let n = name.to_lowercase(); ["bust", "breast", "boob", "butt", "glute", "belly", "muscle", "cheek", "twist"].iter().any(|x| n.contains(x)) }
+
 fn main_bone(s: &[(u32, f32); 4]) -> usize { s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |x| x.0 as usize) }
 
 impl Body {
@@ -61,6 +64,8 @@ impl Body {
             let (mut root, mut p) = (i, m.nodes[i].parent);
             while let Some(k) = p { if owner[k].is_some() || !r.loose.contains(&k) { break; } root = k; p = m.nodes[k].parent; }
             let from = m.nodes[root].parent;
+            // Flesh that moves by its own small bones is still the body.
+            if fleshy(&m.nodes[i].name) || fleshy(&m.nodes[root].name) { continue; }
             let chain = root != i || m.nodes.iter().any(|x| x.parent == Some(i));
             if !chain { continue; } // Single helper bones, such as twists, belong to the limb they sit on.
             if from.is_some() && from == head { hair.push(i); } else { hung.entry(from.unwrap_or(0)).or_default().push(i); }
