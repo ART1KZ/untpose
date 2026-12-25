@@ -68,7 +68,8 @@ fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
         (out[i].away, out[i].up) = (back * away, back * Vec3::Y);
         // Legs and the pelvis are inside the ring: below its top and closer to its middle than its hem.
         let wide = group.iter().map(|k| { let d = out[*k].rest[out[*k].rest.len() - 1] - mid; d.x.hypot(d.z) }).fold(0.0, f32::max);
-        out[i].inside = b.parts.iter().enumerate().filter(|(_, p)| p.kind == Kind::Solid && { let x = w.at(p.bones[0]) - mid; x.x.hypot(x.z) < wide } && !p.bones.contains(&hold) && (p.bones.iter().any(|b| w.at(*b).y < mid.y + r.height * 0.02) || leg(p) && lowest(p) < mid.y)).fold(0, |s, (k, _)| s | bit(k));
+        // A guitar or a bag hangs over the skirt: it presses the cloth in and never lifts it.
+        out[i].inside = b.parts.iter().enumerate().filter(|(_, p)| p.kind == Kind::Solid && !p.carried && { let x = w.at(p.bones[0]) - mid; x.x.hypot(x.z) < wide } && !p.bones.contains(&hold) && (p.bones.iter().any(|b| w.at(*b).y < mid.y + r.height * 0.02) || leg(p) && lowest(p) < mid.y)).fold(0, |s, (k, _)| s | bit(k));
         out[i].trunk = b.parts.iter().enumerate().filter(|(_, p)| p.bones.contains(&hold)).fold(0, |s, (k, _)| s | bit(k));
         out[i].around = round;
         out[i].ring = true;
@@ -839,5 +840,27 @@ mod tests {
             let (deep, twitches) = lifted(angle);
             assert!(deep < 1.0 && !twitches, "thigh at {angle}: {deep:.1} cm through the skirt, twitches: {twitches}");
         }
+    }
+
+    #[test]
+    fn a_thing_that_hangs_over_the_skirt_does_not_lift_it() {
+        let path = std::env::temp_dir().join("livebone-skirt-thing.glb");
+        demo::write("person", &path).unwrap();
+        let hem = |thing: bool| {
+            let mut m = Model::load(&path).unwrap();
+            let r = Rig::detect(&m).unwrap();
+            // A board across the front of the skirt, some of it inside the cloth.
+            if thing { demo::hang(&mut m, &r, &[(-0.35, 0.12), (0.35, 0.12)], 60.0, Vec3::new(0.0, -0.05, 0.17)); }
+            let mut c = Clip::new("still", 30.0, vec![m.rest(); 20]);
+            let body = Body::of(&m, &r);
+            dress(&m, &r, &mut c, false, &body, &Fields::of(&m, &r, &body));
+            let w = World::of(&m, &c.frames[10]);
+            let ends: Vec<f32> = chains(&m, &r, &body).iter().filter(|c| c.ring).map(|c| w.at(*c.bones.last().unwrap()).y).collect();
+            assert!(ends.len() > 3);
+            ends
+        };
+        let (with, without) = (hem(true), hem(false));
+        let most = with.iter().zip(&without).map(|(a, b)| a - b).fold(0.0, f32::max);
+        assert!(most < 0.02, "the hem goes up by {:.1} cm", most * 100.0);
     }
 }

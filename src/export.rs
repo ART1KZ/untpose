@@ -4,17 +4,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box<dyn std::error::Error>> {
-    let (mut doc, parts) = crate::model::open(src)?;
-    // All data goes into one buffer inside the file, wherever it was before.
-    let mut bin: Vec<u8> = Vec::new();
-    let mut start = Vec::new();
-    for p in &parts { while !bin.len().is_multiple_of(8) { bin.push(0); } start.push(bin.len()); bin.extend_from_slice(p); }
-    for v in doc["bufferViews"].as_array_mut().into_iter().flatten() {
-        let k = v["buffer"].as_u64().unwrap_or(0) as usize;
-        v["byteOffset"] = json!(v["byteOffset"].as_u64().unwrap_or(0) as usize + start.get(k).copied().unwrap_or(0));
-        v["buffer"] = json!(0);
-    }
-    doc["buffers"] = json!([{"byteLength": bin.len()}]);
+    let (mut doc, mut bin) = crate::model::gathered(src, false)?;
     let written: Vec<String> = clips.iter().map(|c| format!("livebone:{}", c.name)).collect();
     drop_old(&mut doc, &mut bin, &written);
     let known = doc["nodes"].as_array().map_or(0, Vec::len);
@@ -72,14 +62,7 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
         match list.iter().position(same) { Some(i) => list[i] = new, None => list.push(new) }
     }
     if list.is_empty() { doc.as_object_mut().expect("object").remove("animations"); }
-    doc["buffers"][0]["byteLength"] = json!(bin.len());
-    let text = serde_json::to_vec(&doc)?;
-    let out = gltf::binary::Glb {
-        header: gltf::binary::Header { magic: *b"glTF", version: 2, length: 0 },
-        json: text.into(), bin: Some(bin.into()),
-    };
-    std::fs::write(dst, out.to_vec()?)?;
-    Ok(())
+    crate::model::write(dst, doc, bin)
 }
 
 /// Animated nodes may not carry a matrix, so it is written as move, turn and scale.

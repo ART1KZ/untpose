@@ -12,7 +12,7 @@ impl Range {
     pub fn over(&self, w: &World) -> f32 { let (v, home) = self.now(w); (v.angle_between(home) - self.most).max(0.0) }
 }
 
-/// Wrists, neck, waist and ankles turn only so far, whatever the source or a wish says.
+/// Wrists, neck, waist, ankles and shoulders turn only so far, whatever the source or a wish says.
 pub fn ranges(m: &Model, r: &Rig) -> Vec<Range> {
     let w = World::of(m, &m.rest());
     [("hand.l", "forearm.l", 62.0f32, "the left wrist"), ("hand.r", "forearm.r", 62.0, "the right wrist"), ("head", "chest", 68.0, "the neck"), ("chest", "hips", 62.0, "the waist"), ("foot.l", "shin.l", 48.0, "the left ankle"), ("foot.r", "shin.r", 48.0, "the right ankle")].iter().filter_map(|(a, z, most, name)| {
@@ -20,5 +20,24 @@ pub fn ranges(m: &Model, r: &Rig) -> Vec<Range> {
         // A hand is watched along its length, the trunk and the feet by where they face.
         let dir = if a.starts_with("hand") { (w.at(bone) - w.at(base)).normalize_or(Vec3::Y) } else { r.forward };
         Some(Range { name: (*name).to_owned(), bone, base, axis: w.rot(bone).inverse() * dir, from: w.rot(base).inverse() * dir, most: most.to_radians() })
-    }).collect()
+    }).chain(["l", "r"].into_iter().flat_map(|s| shoulder(r, &w, s))).collect()
+}
+
+/// The upper arm goes nearly everywhere in front and to the side, but not behind the back towards the other side, and not backwards
+/// when it is raised. In recorded people and in good motions of this program it never does. Both are cones around a direction
+/// told from the chest: outwards, up, forward.
+fn shoulder(r: &Rig, w: &World, s: &str) -> Vec<Range> {
+    let (Some(bone), Some(end), Some(base)) = (r.get(&format!("arm.{s}")), r.get(&format!("forearm.{s}")), r.get("upperchest").or(r.get("chest"))) else { return Vec::new() };
+    let left = Vec3::Y.cross(r.forward);
+    let (out, word) = if s == "l" { (left, "left") } else { (-left, "right") };
+    let dir = (w.at(end) - w.at(bone)).normalize_or(out);
+    let mut all: Vec<Range> = [((0.82, 0.0, 0.57), 104.5f32), ((0.0, -0.45, 0.89), 148.0)].into_iter().map(|((o, u, f), most)| {
+        let to = (out * o + Vec3::Y * u + r.forward * f).normalize();
+        Range { name: format!("the {word} shoulder"), bone, base, axis: w.rot(bone).inverse() * dir, from: w.rot(base).inverse() * to, most: most.to_radians() }
+    }).collect();
+    if let Some(c) = r.get(&format!("clavicle.{s}")) {
+        let dir = (w.at(bone) - w.at(c)).normalize_or(out);
+        all.push(Range { name: format!("the {word} collarbone"), bone: c, base, axis: w.rot(c).inverse() * dir, from: w.rot(base).inverse() * dir, most: 45f32.to_radians() });
+    }
+    all
 }

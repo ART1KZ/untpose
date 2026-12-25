@@ -157,3 +157,16 @@ fn capsule(q: &Bone, me: usize, parent: usize, pos: &mut Vec<Vec3>, skin: &mut V
         tri.extend([a, b, a + K as u32, b, b + K as u32, a + K as u32]);
     } }
 }
+
+/// Hangs a thing on the belly: rings of height and width, thick end first, tilted by degrees to the left.
+#[cfg(test)]
+pub fn hang(m: &mut crate::model::Model, r: &crate::rig::Rig, rings: &[(f32, f32)], tilt: f32, at: glam::Vec3) {
+    let hips = r.roles["hips"];
+    let node = m.nodes.len();
+    let w = crate::limb::World::of(m, &m.rest());
+    let rest = crate::model::Trs { t: w.m[hips].inverse().transform_point3(w.at(hips) + at), r: w.rot(hips).inverse() * glam::Quat::from_rotation_z(-tilt.to_radians()), s: glam::Vec3::ONE };
+    m.nodes.push(crate::model::Node { name: "Thing".into(), parent: Some(hips), rest });
+    m.order.push(node);
+    m.is_bone.push(false);
+    m.meshes.push(crate::prop::tube(rings, 0.2, [0.4, 0.1, 0.1], node, "Thing", &|_| 0.0));
+}

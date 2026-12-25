@@ -31,6 +31,14 @@ pub const COMMANDS: &[Command] = &[
     Command { name: "example", files: &["name"], about: "keys of a motion that works, to start from: punch, kick, cut, jump, wave, laugh, startle, bow, walk", opts: &[] },
     Command { name: "look", files: &["model.glb", "[out.png]"], about: "four views of the rest pose", opts: &[] },
     Command { name: "rig", files: &["model.glb"], about: "what every bone is for", opts: &[] },
+    Command { name: "carry", files: &["model.glb", "thing.glb", "out.glb"], about: "put a thing on a body: a guitar, a bag, a shield, a sword; then hands can touch it by its name", opts: &[&[
+        opt("on", Text("part"), "what carries it: hips, chest, head, hand.r or the name of a bone; hips by default"),
+        opt("at", Text("x,y,z"), "the middle of the thing, in the numbers of the keys; it moves out of the body by itself"),
+        opt("along", Text("x,y,z"), "where its long way points, from the thick end to the thin one"),
+        opt("face", Text("x,y,z"), "where its broad side looks; 0,0,1 is to the front"),
+        opt("flip", Flag, "turn it over, if it shows its back"),
+        opt("long", Number(0.01, 20.0), "how long it becomes, in metres; as in its file by default"),
+        opt("name", Text("Name"), "what it is called from now on; the name of its file by default")]] },
     Command { name: "move", files: &["model.glb", "keys.json", "out.glb"], about: "a full motion through a few keys", opts: &[&[
         opt("show", Text("out.jpg"), "frames of the motion and the worst places close up"),
         SEED,

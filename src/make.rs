@@ -151,11 +151,7 @@ pub fn hands(m: &Model, r: &Rig, c: &mut Clip, keys: &[Key]) -> Res<()> {
         for k in keys {
             if let Some(g) = if s == 'l' { &k.grip_l } else { &k.grip_r } { last = g.clone(); }
             let mut p = m.rest();
-            match last.strip_prefix("grip:") {
-                Some(cm) => h.grip(m, &mut p, r.metre * cm.parse::<f32>().ok().filter(|r| (0.1..=15.0).contains(r)).ok_or_else(|| format!("grip radius '{cm}' must be a number of cm from 0.1 to 15"))? / 100.0),
-                None if last == "as drawn" => {}
-                None => h.shape(m, &mut p, &last)?,
-            }
+            if last != "as drawn" { h.take(m, &mut p, &last, r.metre)?; }
             shapes.push(p);
         }
         let bones: Vec<usize> = r.roles.iter().filter(|(n, _)| n.ends_with(&format!(".{s}")) && ["thumb", "index", "middle", "ring", "little"].iter().any(|f| n.starts_with(f))).map(|x| *x.1).collect();

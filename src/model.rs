@@ -84,6 +84,54 @@ pub fn open(path: &Path) -> Res<(serde_json::Value, Vec<Vec<u8>>)> {
     Ok((json, buffers))
 }
 
+/// The JSON of a file and all its data in one piece, wherever it was before. `pictures` brings those beside the file inside too.
+pub fn gathered(path: &Path, pictures: bool) -> Res<(serde_json::Value, Vec<u8>)> {
+    use serde_json::json;
+    let (mut doc, parts) = open(path)?;
+    let mut bin: Vec<u8> = Vec::new();
+    let mut start = Vec::new();
+    for p in &parts { while !bin.len().is_multiple_of(8) { bin.push(0); } start.push(bin.len()); bin.extend_from_slice(p); }
+    for v in doc["bufferViews"].as_array_mut().into_iter().flatten() {
+        let k = v["buffer"].as_u64().unwrap_or(0) as usize;
+        v["byteOffset"] = json!(v["byteOffset"].as_u64().unwrap_or(0) as usize + start.get(k).copied().unwrap_or(0));
+        v["buffer"] = json!(0);
+    }
+    if pictures {
+        let mut fresh = Vec::new();
+        let first = doc["bufferViews"].as_array().map_or(0, Vec::len);
+        for i in doc["images"].as_array_mut().into_iter().flatten() {
+            let Some(u) = i["uri"].as_str().map(str::to_owned) else { continue };
+            let data = fetch(path, &u)?;
+            while !bin.len().is_multiple_of(8) { bin.push(0); }
+            fresh.push(json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": data.len()}));
+            let kind = if data.starts_with(b"\x89PNG") { "image/png" } else if data.starts_with(b"RIFF") { "image/webp" } else { "image/jpeg" };
+            bin.extend_from_slice(&data);
+            if let Some(o) = i.as_object_mut() { o.remove("uri"); o.insert("bufferView".into(), json!(first + fresh.len() - 1)); o.insert("mimeType".into(), json!(kind)); }
+        }
+        if !fresh.is_empty() { if !doc["bufferViews"].is_array() { doc["bufferViews"] = json!([]); } doc["bufferViews"].as_array_mut().expect("array").append(&mut fresh); }
+    }
+    doc["buffers"] = json!([{"byteLength": bin.len()}]);
+    Ok((doc, bin))
+}
+
+/// Asking a list for something that is not there leaves an empty word in its place, and other programs stumble over it.
+fn no_blanks(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::Object(o) => { o.retain(|k, v| k == "extras" || !v.is_null()); for (k, v) in o.iter_mut() { if k != "extras" { no_blanks(v); } } }
+        serde_json::Value::Array(a) => for v in a { no_blanks(v); },
+        _ => {}
+    }
+}
+
+pub fn write(dst: &Path, mut doc: serde_json::Value, bin: Vec<u8>) -> Res<()> {
+    no_blanks(&mut doc);
+    doc["buffers"][0]["byteLength"] = serde_json::json!(bin.len());
+    let text = serde_json::to_vec(&doc)?;
+    let out = gltf::binary::Glb { header: gltf::binary::Header { magic: *b"glTF", version: 2, length: 0 }, json: text.into(), bin: Some(bin.into()) };
+    std::fs::write(dst, out.to_vec()?)?;
+    Ok(())
+}
+
 /// Data beside the file or written into it. Nothing outside the folder of the file is ever read.
 fn fetch(path: &Path, uri: &str) -> Res<Vec<u8>> {
     if let Some(d) = uri.strip_prefix("data:") { return unbase64(d.split_once("base64,").ok_or("unknown data address")?.1); }
@@ -158,6 +206,8 @@ impl Model {
             t["source"] = serde_json::json!(other);
         }
         if images == 0 { for m in json["materials"].as_array_mut().into_iter().flatten() { if let Some(p) = m["pbrMetallicRoughness"].as_object_mut() { p.remove("baseColorTexture"); } } if let Some(o) = json.as_object_mut() { o.remove("textures"); } }
+        // Asking for a list that is not there leaves an empty word in its place.
+        if let Some(o) = json.as_object_mut() { o.retain(|_, v| !v.is_null()); }
         let doc = gltf::Document::from_json_without_validation(gltf::json::Root::from_slice(&serde_json::to_vec(&json)?)?);
         let mut nodes: Vec<Node> = doc.nodes().map(|n| {
             let (t, r, s) = n.transform().decomposed();
@@ -252,6 +302,9 @@ impl Model {
         for (i, up) in &self.apart { out.local[*i] = Trs::of(up.map_or(Mat4::IDENTITY, |u| w[u]).inverse() * w[*i]); }
         out
     }
+
+    /// The nodes below one, and itself.
+    pub fn below(&self, top: usize) -> Vec<usize> { self.order.iter().copied().filter(|i| { let mut k = Some(*i); while let Some(p) = k { if p == top { return true; } k = self.nodes[p].parent; } false }).collect() }
 
     pub fn find(&self, name: &str) -> Option<usize> { self.nodes.iter().position(|n| n.name == name) }
 

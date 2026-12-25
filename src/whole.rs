@@ -123,7 +123,7 @@ fn stiff(role: &str) -> Option<[f32; 3]> {
     let base = role.split('.').next().unwrap_or(role);
     // About the hinge, along the bone, sideways: what a joint does not like is expensive.
     Some(match base {
-        "hips" => [0.5; 3], "spine" | "chest" | "upperchest" => [0.45; 3], "neck" | "head" => [0.35; 3], "clavicle" => [0.9; 3],
+        "hips" => [0.5; 3], "spine" | "chest" | "upperchest" => [0.45; 3], "neck" | "head" => [0.35; 3], "clavicle" => [2.0, 1.6, 1.6],
         "arm" => [0.15; 3], "forearm" => [0.12, 0.3, 3.0], "hand" => [0.3; 3],
         "thigh" => [0.25; 3], "shin" => [0.2, 2.5, 3.0], "foot" => [0.35; 3], "toe" => [0.8; 3],
         _ => return None,
@@ -1026,18 +1026,6 @@ mod tests {
         assert!(at.iter().all(|x| x.distance(at[0]) < 0.03), "{:?}", at.iter().map(|x| x.distance(at[0])).fold(0.0, f32::max));
     }
 
-    /// Hangs a thing on the belly: rings of height and width, thick end first, tilted by degrees to the left.
-    fn carry(m: &mut Model, r: &Rig, rings: &[(f32, f32)], tilt: f32, at: Vec3) {
-        let hips = r.roles["hips"];
-        let node = m.nodes.len();
-        let w = World::of(m, &m.rest());
-        let rest = crate::model::Trs { t: w.m[hips].inverse().transform_point3(w.at(hips) + at), r: w.rot(hips).inverse() * Quat::from_rotation_z(-tilt.to_radians()), s: Vec3::ONE };
-        m.nodes.push(crate::model::Node { name: "Thing".into(), parent: Some(hips), rest });
-        m.order.push(node);
-        m.is_bone.push(false);
-        m.meshes.push(crate::prop::tube(rings, 0.2, [0.4, 0.1, 0.1], node, "Thing", &|_| 0.0));
-    }
-
     /// Plays keys on a thing and says how far each hand is from its place at worst, in centimetres, and how deep an arm is in it.
     fn hold(m: &Model, r: &Rig, keys: &str) -> (f32, f32, Vec<String>) {
         let mut k = make::Script::parse(keys.as_bytes()).unwrap().keys;
@@ -1069,7 +1057,7 @@ mod tests {
         for (n, rings, mid) in [("lute", lute, 0.12), ("bar", bar, 0.0), ("club", club, 0.05)] { for tilt in [62.0f32, 90.0, 40.0] { for side in [1.0f32, -1.0] { all.push((n, rings, tilt * side, -mid * side, side)); } } }
         let out: Vec<String> = all.par_iter().map(|(n, rings, tilt, x, side)| {
             let (mut m, r) = person(&format!("grid{n}{tilt}{}", std::process::id()));
-            carry(&mut m, &r, rings, *tilt, Vec3::new(*x, 0.08, 0.2));
+            demo::hang(&mut m, &r, rings, *tilt, Vec3::new(*x, 0.08, 0.2));
             let r = Rig::detect(&m).unwrap();
             let (h, l) = if *side > 0.0 { ("l", "r") } else { ("r", "l") };
             let swap = *n == "bar" && *side < 0.0;
@@ -1090,7 +1078,7 @@ mod tests {
         let bar: &[(f32, f32)] = &[(-0.4, 0.05), (0.4, 0.05)];
         for (name, rings, tilt, x, near, far, hold_, lie) in [("lute", lute, 62.0, -0.12, 0.6, 0.78, "l", "r"), ("lute of a left-handed player", lute, -62.0, 0.12, 0.6, 0.78, "r", "l"), ("bar", bar, 90.0, 0.0, 0.7, 0.85, "l", "r")] {
             let (mut m, r) = person(&format!("thing{tilt}{x}"));
-            carry(&mut m, &r, rings, tilt, Vec3::new(x, 0.08, 0.2));
+            demo::hang(&mut m, &r, rings, tilt, Vec3::new(x, 0.08, 0.2));
             let r = Rig::detect(&m).unwrap();
             let key = |t: f32, sway: f32, u: f32| format!(r#"{{"t":{t},"hips":[{sway},0.98,0],"touch.{hold_}":"Thing:{u}:under","touch.{lie}":"Thing:0.25:front","foot.l":{{"at":[0.13,0.04]}},"foot.r":{{"at":[-0.13,-0.02]}}}}"#);
             let (off, deep, bad) = hold(&m, &r, &format!("[{},{},{},{}]", key(0.0, 0.0, far), key(1.0, 0.03, near), key(2.0, -0.03, near), key(3.0, 0.02, far)));

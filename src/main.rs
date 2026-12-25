@@ -7,6 +7,7 @@ mod aside;
 mod balance;
 mod band;
 mod brain;
+mod carry;
 mod check;
 mod cli;
 mod cloth;
@@ -219,6 +220,16 @@ fn run() -> Res<()> {
             say!("  followers    {}", r.loose.iter().map(|i| m.nodes[*i].name.as_str()).collect::<Vec<_>>().join(" "));
             for c in &m.clips { say!("  clip         {} ({:.2} s, {} frames)", c.name, (c.frames.len() - 1) as f32 / c.fps, c.frames.len()); }
         }
+        "carry" => {
+            let three = |n: &str| -> Res<Option<glam::Vec3>> { let Some(t) = a.text(n) else { return Ok(None) }; let v: Vec<f32> = t.split(',').filter_map(|x| x.trim().parse().ok()).filter(|x: &f32| x.is_finite()).collect(); if v.len() == 3 { Ok(Some(glam::Vec3::from_slice(&v))) } else { Err(format!("--{n} needs three numbers like 0,1.1,0.2, not '{t}'").into()) } };
+            let thing = Path::new(file(1));
+            let name = a.text("name").cloned().unwrap_or_else(|| thing.file_stem().map_or("Thing".into(), |s| s.to_string_lossy().replace([':', '/', ' '], "_")));
+            let on = part(&m, &r, a.text("on").map_or("hips", String::as_str))?;
+            let done = carry::carry(model, thing, Path::new(file(2)), &m, &r, &carry::Wish { on, at: three("at")?, along: three("along")?, face: three("face")?, flip: a.on("flip"), long: a.text("long").map(|_| a.num("long", 1.0)), name: name.clone() })?;
+            say!("{}: {name}, {:.2} m long, hangs on {}; it moved {:.0} cm out of the body", file(2), done.long, m.nodes[on].name, done.moved * 100.0);
+            if done.deep > 0.0 { say!("  it is still {:.0} cm inside: say another --at", done.deep * 100.0); }
+            say!("  in the keys: \"touch.l\": \"{name}:0.5:front\", back, over or under; look at it with `livebone look {}`", file(2));
+        }
         "apply" => {
             let (mo, out) = (file(1), file(2));
             let motion: motion::Motion = serde_json::from_slice(&read(mo)?).map_err(|e| format!("{mo}: {e}"))?;
@@ -425,11 +436,15 @@ fn run() -> Res<()> {
             let s = camera(c, 400, 480)?;
             let mut enc = image::codecs::gif::GifEncoder::new_with_speed(std::fs::File::create(out)?, 20);
             enc.set_repeat(image::codecs::gif::Repeat::Infinite)?;
-            let delay = image::Delay::from_numer_denom_ms((1000.0 * step as f32 / c.fps) as u32, 1);
+            // This format counts in hundredths of a second: frames of 30 and 40 ms take turns, so that the whole runs at its real speed.
+            let tick = |i: usize| (100.0 * (i * step) as f64 / c.fps as f64).round() as u32;
+            let mut shown = 0usize;
             for part in picked.chunks(64) {
                 let shots: Vec<_> = part.par_iter().map(|p| view(&m, &r, p, s)).collect();
                 for s in shots {
                     let img = image::RgbImage::from_raw(s.w as u32, s.h as u32, s.rgb).ok_or("frame size")?;
+                    let delay = image::Delay::from_numer_denom_ms((tick(shown + 1) - tick(shown)) * 10, 1);
+                    shown += 1;
                     enc.encode_frame(image::Frame::from_parts(image::DynamicImage::ImageRgb8(img).to_rgba8(), 0, 0, delay))?;
                 }
             }

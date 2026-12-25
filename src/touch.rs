@@ -43,6 +43,30 @@ impl Part {
     pub fn triangles<'a>(&'a self, s: &'a [Vec<Vec3>]) -> impl Iterator<Item = [Vec3; 3]> + 'a { self.tris.iter().map(|(k, t)| t.map(|i| s[*k as usize][i as usize])) }
 }
 
+/// A guitar is one thing even if its strings are a node of their own: up to the last node that has nothing of the body below it.
+pub fn whole_thing(m: &Model, r: &Rig, node: usize) -> usize {
+    let mut top = node;
+    while let Some(p) = m.nodes[top].parent {
+        if m.nodes[p].parent.is_none() || m.below(p).iter().any(|i| m.is_bone[*i] || r.roles.values().any(|x| x == i)) { break; }
+        top = p;
+    }
+    top
+}
+
+/// The things a body carries that are no part of it. An eye or a button is too small to be one.
+pub fn carried(m: &Model, r: &Rig) -> Vec<usize> {
+    let world = m.world(&m.rest());
+    let held: Vec<usize> = r.things.iter().flat_map(|t| m.below(t.bone)).collect();
+    let mut size: std::collections::BTreeMap<usize, (Vec3, Vec3)> = Default::default();
+    for x in m.meshes.iter().filter(|x| x.skin.is_empty() && !x.tris.is_empty() && !m.is_bone[x.node] && !held.contains(&x.node) && !r.roles.values().any(|i| *i == x.node)) {
+        let name = &m.nodes[x.node].name;
+        if m.nodes[x.node].parent.is_none() || name.starts_with("livebone") || name.starts_with(crate::prop::AWAY) { continue; }
+        let b = size.entry(whole_thing(m, r, x.node)).or_insert((Vec3::MAX, Vec3::MIN));
+        for p in &x.pos { let p = world[x.node].transform_point3(*p); *b = (b.0.min(p), b.1.max(p)); }
+    }
+    size.into_iter().filter(|(_, b)| b.0.distance(b.1) > r.height * 0.07).map(|x| x.0).collect()
+}
+
 impl Body {
     pub fn of(m: &Model, r: &Rig) -> Body {
         let n = m.nodes.len();
@@ -95,8 +119,7 @@ impl Body {
         if let (Some(l), Some(r), Some(hips)) = (r.get("thigh.l"), r.get("thigh.r"), r.get("hips")) { if hung.contains_key(&l) && hung.contains_key(&r) { for side in [l, r] { let v = hung.remove(&side).unwrap_or_default(); hung.entry(hips).or_default().extend(v); } } }
         for (from, bones) in hung { let name = format!("what hangs from {}", m.nodes[from].name); add(&name, Kind::Cloth, bones, &mut owner); holders.push(from); }
         // A guitar on its strap or a bag is no flesh: a hand may hold on to it, and it has a name of its own.
-        let carried: std::collections::BTreeSet<usize> = m.meshes.iter().filter(|x| x.skin.is_empty() && !m.is_bone[x.node] && owner[x.node].is_none() && m.nodes[x.node].name != "livebone-prop" && !m.nodes[x.node].name.starts_with(crate::prop::AWAY)).map(|x| x.node).collect();
-        for i in carried { add(&m.nodes[i].name, Kind::Solid, vec![i], &mut owner); if let Some(p) = owner[i] { things.push(p); } }
+        for i in carried(m, r) { if owner[i].is_some() { continue; } add(&m.nodes[i].name, Kind::Solid, m.below(i), &mut owner); if let Some(p) = owner[i] { things.push(p); } }
         if let Some(p) = m.find("livebone-prop").filter(|p| m.meshes.iter().any(|x| x.node == *p)) { add("the held thing", Kind::Prop, vec![p], &mut owner); }
         for &i in &m.order { if owner[i].is_none() { owner[i] = m.nodes[i].parent.and_then(|p| owner[p]); } }
         let mut holders = holders.into_iter();

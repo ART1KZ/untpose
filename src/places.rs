@@ -35,27 +35,38 @@ pub const REST: &str = "rest";
 pub struct Found { node: usize, bone: usize, around: bool, spot: Vec3, out: Vec3, fingers: Vec3, /** The long way of the thing. */ axis: Vec3, /** The same for the sketch, from the pelvis of the plain body. */ plain: (Vec3, Vec3, Vec3) }
 
 /// `name:along:side`: a node with a mesh, 0..1 along its longest way from the thick end (from the right or the bottom if both are alike), and front, back, over or under.
-fn on_thing(name: &str) -> Option<(&str, f32, &str)> {
+/// A fourth number, -1 to 1, goes across: half way to the upper edge is 0.5; on top and below it goes to the front.
+fn on_thing(name: &str) -> Option<(&str, f32, &str, f32)> {
     let mut p = name.split(':');
     let (n, a, s) = (p.next()?, p.next()?.parse().ok()?, p.next()?);
-    (p.next().is_none() && (0.0..=1.0).contains(&a) && ["front", "back", "over", "under"].contains(&s)).then_some((n, a, s))
+    let across = match p.next() { None => 0.0, Some(x) => x.parse().ok()? };
+    (p.next().is_none() && (0.0..=1.0).contains(&a) && (-1.0..=1.0).contains(&across) && ["front", "back", "over", "under"].contains(&s)).then_some((n, a, s, across))
 }
 
 /// The longest way through a thing: where it begins, its direction and how long it is.
 fn longest(r: &Rig, tris: &[[Vec3; 3]]) -> (Vec3, Vec3, f32) {
+    let (a, axis, long, alike) = ends(tris);
+    // Where both ends are alike it begins on the right of the body, and at the bottom if it stands upright.
+    let side = axis.dot(Vec3::Y.cross(r.forward));
+    if !alike || if side.abs() > 0.3 { side > 0.0 } else { axis.y >= 0.0 } { (a, axis, long) } else { (a + axis * long, -axis, long) }
+}
+
+/// Every triangle of a thing, whatever number of nodes it is made of.
+fn shape_of(m: &Model, rest: &World, node: usize) -> Vec<[Vec3; 3]> {
+    let all = m.below(node);
+    m.meshes.iter().filter(|x| x.skin.is_empty() && all.contains(&x.node)).flat_map(|x| x.tris.iter().map(|t| t.map(|i| rest.m[x.node].transform_point3(x.pos[i as usize])))).collect()
+}
+
+/// The thick end, the way to the other one, how far that is and whether both are equally thick.
+pub fn ends(tris: &[[Vec3; 3]]) -> (Vec3, Vec3, f32, bool) {
     // By the two points that are furthest apart.
     let far = |from: Vec3| tris.iter().flatten().copied().max_by(|a, b| a.distance_squared(from).total_cmp(&b.distance_squared(from))).unwrap_or(from);
     let (a, b) = { let a = far(tris[0][0]); (a, far(a)) };
     let axis = (b - a).normalize_or(Vec3::X);
     let thick = |end: f32| tris.iter().flatten().filter(|p| ((**p - a).dot(axis) / a.distance(b) - end).abs() < 0.25).map(|p| { let d = *p - a; (d - axis * d.dot(axis)).length() }).fold(0.0, f32::max);
-    // It begins at the thick end. Where both are alike, on the right of the body, and at the bottom if it stands upright.
     let (p, q) = (thick(0.0), thick(1.0));
-    let first = if (p - q).abs() > 0.15 * p.max(q) { p > q } else {
-        let side = axis.dot(Vec3::Y.cross(r.forward));
-        if side.abs() > 0.3 { side > 0.0 } else { axis.y >= 0.0 }
-    };
-    let (a, axis) = if first { (a, axis) } else { (b, -axis) };
-    (a, axis, far(a).distance(a))
+    let (a, axis) = if p >= q { (a, axis) } else { (b, -axis) };
+    (a, axis, far(a).distance(a), (p - q).abs() <= 0.15 * p.max(q))
 }
 
 /// What the body carries, in words: from where to where it goes.
@@ -64,10 +75,8 @@ pub struct Thing { pub name: String, pub long: f32, pub from: &'static str, pub 
 pub fn things(m: &Model, r: &Rig) -> Vec<Thing> {
     let rest = World::of(m, &m.rest());
     let left = Vec3::Y.cross(r.forward);
-    let held: Vec<usize> = r.things.iter().map(|t| t.bone).collect();
-    let nodes: std::collections::BTreeSet<usize> = m.meshes.iter().filter(|x| x.skin.is_empty() && !x.tris.is_empty() && !m.is_bone[x.node] && !held.contains(&x.node) && m.nodes[x.node].parent.is_some() && !m.nodes[x.node].name.starts_with("livebone")).map(|x| x.node).collect();
-    nodes.into_iter().map(|node| {
-        let tris: Vec<[Vec3; 3]> = m.meshes.iter().filter(|x| x.node == node && x.skin.is_empty()).flat_map(|x| x.tris.iter().map(|t| t.map(|i| rest.m[node].transform_point3(x.pos[i as usize])))).collect();
+    crate::touch::carried(m, r).into_iter().map(|node| {
+        let tris = shape_of(m, &rest, node);
         let (_, axis, long) = longest(r, &tris);
         let ways = [(left, "right", "left"), (Vec3::Y, "bottom", "top"), (r.forward, "back", "front")];
         let w = ways.into_iter().max_by(|a, b| a.0.dot(axis).abs().total_cmp(&b.0.dot(axis).abs())).unwrap_or(ways[0]);
@@ -80,10 +89,10 @@ pub fn things(m: &Model, r: &Rig) -> Vec<Thing> {
 pub fn find(m: &Model, r: &Rig, keys: &mut [Key]) -> Result<(), String> {
     let rest = World::of(m, &m.rest());
     for k in keys { for (s, touch, spot) in [('l', &k.touch_l, &mut k.spot_l), ('r', &k.touch_r, &mut k.spot_r)] {
-        let Some((name, along, side)) = touch.as_deref().and_then(on_thing) else { continue };
-        let things = || m.meshes.iter().filter(|x| x.skin.is_empty()).map(|x| m.nodes[x.node].name.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", ");
+        let Some((name, along, side, across)) = touch.as_deref().and_then(on_thing) else { continue };
+        let things = || match things(m, r) { t if t.is_empty() => "nothing; `livebone carry` puts a thing on it".to_owned(), t => t.into_iter().map(|t| t.name).collect::<Vec<_>>().join(", ") };
         let node = m.nodes.iter().position(|n| n.name == name).ok_or_else(|| format!("no thing '{name}' to touch; this model carries: {}", things()))?;
-        let tris: Vec<[Vec3; 3]> = m.meshes.iter().filter(|x| x.node == node && x.skin.is_empty()).flat_map(|x| x.tris.iter().map(|t| t.map(|i| rest.m[node].transform_point3(x.pos[i as usize])))).collect();
+        let tris = shape_of(m, &rest, node);
         if tris.is_empty() { return Err(format!("'{name}' has no shape of its own; this model carries: {}", things())); }
         let (a, axis, long) = longest(r, &tris);
         // Across it the middle of what is there.
@@ -94,6 +103,9 @@ pub fn find(m: &Model, r: &Rig, keys: &mut [Key]) -> Result<(), String> {
         let way = match side { "front" => r.forward, "back" => -r.forward, "over" => Vec3::Y, _ => Vec3::NEG_Y };
         let out = (way - axis * way.dot(axis)).normalize_or(way);
         let k_ = r.hip_height;
+        let over = { let v = axis.cross(out); let up = if out.y.abs() < 0.7 { Vec3::Y } else { r.forward }; if v.dot(up) < 0.0 { -v } else { v } };
+        let edge = near.iter().map(|p| (*p - mid).dot(over) * across.signum()).fold(0.0, f32::max);
+        let mid = mid + over * edge * across;
         let spot_at = tris.iter().filter_map(|t| pierce(mid + out * 0.4 * k_, mid - out * 0.1 * k_, *t)).min_by(|x, y| x.distance_squared(mid + out * 0.4 * k_).total_cmp(&y.distance_squared(mid + out * 0.4 * k_))).unwrap_or(mid);
         // Fingers go across it: over the top they reach away from the body, below it too, in front they hang down, behind they stand up.
         let want = match side { "front" => Vec3::NEG_Y, "back" => Vec3::Y, _ => r.forward };
@@ -107,7 +119,7 @@ pub fn find(m: &Model, r: &Rig, keys: &mut [Key]) -> Result<(), String> {
     Ok(())
 }
 
-pub fn known(name: &str) -> Result<(), String> { if on_thing(name).is_some() || PLACES.iter().any(|p| p.0 == name) { Ok(()) } else { Err(format!("no place '{name}' to touch, there are: {}; or a thing on the body as name:0.8:front, back, over or under", PLACES.map(|p| p.0).join(", "))) } }
+pub fn known(name: &str) -> Result<(), String> { if on_thing(name).is_some() || PLACES.iter().any(|p| p.0 == name) { Ok(()) } else { Err(format!("no place '{name}' to touch, there are: {}; or a thing on the body as name:0.8:front, back, over or under, and name:0.8:front:0.5 half way to its upper edge", PLACES.map(|p| p.0).join(", "))) } }
 
 /// The place as the hand on side `s` (`l` or `r`) finds it: the joints it may belong to, best first, then where, out and fingers.
 fn seen(name: &str, s: char) -> Option<(Vec<String>, Vec3, Vec3, Vec3)> {

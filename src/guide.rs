@@ -27,6 +27,7 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "style": "anime"}
                          Or a thing the body carries, a guitar or a bag: "Name:0.7:under". `livebone rig` tells the names. The number is
                          how far along its longest way, from the thick end; from the right or the bottom if both ends are alike.
                          On "front" the hand lies flat, "back", "over" and "under" close around it: say how thick with grip:<cm>.
+                         "Name:0.7:front:0.5" is half way to its upper edge, -0.5 to the lower one.
                          Another number in the next key slides the hand along. Leave the elbows out, they find their own place
   shoulders [up,fwd]     -1 to 1: up in fear or cold, down in relief, forward to hide
   look [x,y,z]           the point the eyes are on; the head follows
@@ -35,7 +36,8 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "style": "anime"}
                          make a step. Let one foot stand while the other steps. In the air leave both out
   fingers.l/r palm.l/r   directions [x,y,z], for a hand that must show something
   elbow.l/r knee.l/r     a point on the side where it bends; only when the side matters.    head: the point of the head joint
-  grip.l grip.r          fist, flat, soft, relaxed, spread, claw, point, grip:<radius in cm>; stays until changed
+  grip.l grip.r          fist, flat, soft, relaxed, spread, claw, point, grip:<radius in cm>; stays until changed. Single fingers after
+                         it bend more or less, -1 to 1: "claw index+0.6 ring-0.3" plucks a string, "relaxed thumb+0.8" types
   blade                  direction of the held thing
 PROP   {"kind":"blade"|"stick", "length":70, "radius":1.6, "handle":26, "hand":"r", "second":13}   centimetres; second = other hand down the handle
        {"bone":"Staff", "hand":"l"} is something the model holds already; `livebone rig` names it. "blade" in a key says where it points.

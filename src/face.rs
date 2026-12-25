@@ -174,6 +174,8 @@ pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face) -> Result<Vec<String>, St
     let mut gaze = f.gaze.clone();
     gaze.sort_by(|a, b| a.t.total_cmp(&b.t));
     let mut from = [0.0f32; 2];
+    // Where they look in the first moment they have looked all along.
+    if let Some(g) = gaze.first().filter(|g| g.t < 0.15) { from = g.to; }
     for g in &gaze { if (g.to[0] - from[0]).hypot(g.to[1] - from[1]) > 14.0 { blinks.push(g.t - 0.02); } from = g.to; }
     // A new feeling may begin behind a blink, but not when it comes on the heels of the last one or opens the eyes wide.
     for (i, x) in f.moods.iter().enumerate().filter(|x| x.1.t > 0.2) {

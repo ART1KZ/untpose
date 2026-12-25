@@ -115,7 +115,9 @@ impl Rig {
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
         let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
         let mut low: Vec<f32> = (0..m.nodes.len()).map(|i| at(i).y).collect();
-        for (k, mesh) in m.meshes.iter().enumerate() {
+        // A body with skin is measured by its skin: a guitar on its strap or a flag on its back makes nobody taller.
+        let skinned = m.meshes.iter().any(|x| !x.skin.is_empty());
+        for (k, mesh) in m.meshes.iter().enumerate().filter(|x| !skinned || !x.1.skin.is_empty()) {
             let v = m.deform(mesh, k, &m.rest(), &world);
             for p in &v { lo = lo.min(p.y); hi = hi.max(p.y); min = min.min(*p); max = max.max(*p); }
             for (p, s) in v.iter().zip(&mesh.skin) {

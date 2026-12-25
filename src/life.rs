@@ -116,7 +116,7 @@ pub fn act(m: &Model, r: &Rig, c: &mut Clip, breath: &[Breath], shoulders: &[[f3
 }
 
 /// How loose a wrist is with every shape of the hand; what holds or shows something is firm.
-fn loose(grip: Option<&str>) -> f32 { match grip { None | Some("relaxed") => 1.0, Some("soft") => 0.7, Some("flat" | "spread" | "claw") => 0.55, Some("fist" | "point") => 0.35, _ => 0.0 } }
+fn loose(grip: Option<&str>) -> f32 { match grip.and_then(|g| g.split_whitespace().next()) { None | Some("relaxed") => 1.0, Some("soft") => 0.7, Some("flat" | "spread" | "claw") => 0.55, Some("fist" | "point") => 0.35, _ => 0.0 } }
 
 /// Hands of living people hang from the arm: they come a little later, swing on when the arm stops, sink under their own weight, and
 /// the fingers follow one after the other. Stiff hands look glued on. `busy` hands lie on something or hold it.

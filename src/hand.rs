@@ -71,6 +71,45 @@ impl Hand {
         self.write(m, p, t, std::array::from_fn(|k| Quat::from_rotation_arc(now[k], self.point(dirs[k]))));
     }
 
+    /// A whole wish: a shape or a grip, and after it single fingers that bend more or less: `claw index+0.6 ring-0.3`.
+    /// `metre` is how many units of the model make one.
+    pub fn take(&self, m: &Model, p: &mut Pose, wish: &str, metre: f32) -> Result<(), String> {
+        let mut words = wish.split_whitespace();
+        let first = words.next().unwrap_or_default();
+        match first.strip_prefix("grip:") {
+            Some(cm) => self.grip(m, p, metre * cm.parse::<f32>().ok().filter(|r| (0.1..=15.0).contains(r)).ok_or_else(|| format!("grip radius '{cm}' must be a number of cm from 0.1 to 15"))? / 100.0),
+            None => self.shape(m, p, first)?,
+        }
+        for w in words {
+            let cut = w.find(['+', '-']).ok_or_else(|| format!("'{w}' in a grip: a finger needs how far it bends, like index+0.6 or ring-0.3"))?;
+            let by = w[cut..].parse::<f32>().ok().filter(|x| x.abs() <= 1.0).ok_or_else(|| format!("'{w}' in a grip: a finger bends by -1 to 1"))?;
+            let bones = match FINGERS.iter().position(|f| *f == &w[..cut]) {
+                Some(i) => self.chains.get(i).copied(),
+                None if &w[..cut] == "thumb" => self.thumb,
+                None => return Err(format!("'{w}' in a grip: there are thumb, index, middle, ring and little")),
+            };
+            if let Some(b) = bones { self.bend(m, p, b, by, &w[..cut] == "thumb"); }
+        }
+        Ok(())
+    }
+
+    /// Bends one finger on from where it is.
+    fn bend(&self, m: &Model, p: &mut Pose, bones: [usize; 3], by: f32, thumb: bool) {
+        let w = World::of(m, p);
+        let along = (w.at(bones[2]) - w.at(bones[1])).normalize_or(self.along);
+        // Fingers close into the palm, the thumb closes towards them.
+        let axis = if thumb { along.cross(self.palm - self.side) } else { self.along.cross(self.palm) }.normalize_or(self.side);
+        let deg = if thumb { [18.0, 28.0, 38.0] } else { [38.0, 52.0, 34.0] };
+        let (mut sum, mut before) = (0.0, Quat::IDENTITY);
+        for (b, d) in bones.into_iter().zip(deg) {
+            sum += d * by;
+            let turn = Quat::from_axis_angle(axis, sum.to_radians());
+            let parent = m.nodes[b].parent.expect("a finger has a parent");
+            p.local[b].r = ((before * w.rot(parent)).inverse() * turn * w.rot(b)).normalize();
+            before = turn;
+        }
+    }
+
     pub fn shape(&self, m: &Model, p: &mut Pose, name: &str) -> Result<(), String> {
         match name {
             "fist" => { self.curl(m, p, [82.0, 96.0, 62.0], 0.0, 0.0); self.thumb(m, p, [[0.4, 0.6, 0.7], [0.45, 0.35, -0.85], [0.05, 0.0, -1.0]]); }
@@ -203,5 +242,30 @@ impl Hand {
             if now < best.1 { best = (v, now); }
         }
         turns(&best.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_finger_bends_and_the_others_stay() {
+        let path = std::env::temp_dir().join("livebone-fingers.glb");
+        crate::demo::write("person", &path).unwrap();
+        let m = Model::load(&path).unwrap();
+        let r = Rig::detect(&m).unwrap();
+        for s in ['l', 'r'] {
+            let h = Hand::of(&m, &r, s).unwrap();
+            let tips = |wish: &str| { let mut p = m.rest(); h.take(&m, &mut p, wish, r.metre).unwrap(); let w = World::of(&m, &p); h.chains.iter().chain(h.thumb.iter()).map(|c| w.at(c[2])).collect::<Vec<_>>() };
+            let (plain, more, less) = (tips("claw"), tips("claw index+0.6"), tips("claw index-0.4"));
+            // Into the palm with plus, away from it with minus, and nobody else notices.
+            assert!((more[0] - plain[0]).dot(h.palm - h.along) > 0.1 * h.size && (less[0] - plain[0]).dot(h.palm - h.along) < -0.03 * h.size, "{s}: {:?} {:?}", more[0] - plain[0], less[0] - plain[0]);
+            assert!((1..plain.len()).all(|i| more[i].distance(plain[i]) < 1e-5));
+            let thumb = tips("claw thumb+0.5");
+            assert!((thumb[4] - plain[4]).dot(h.palm - h.side) > 0.02 * h.size && thumb[0].distance(plain[0]) < 1e-5, "{s}: the thumb goes {:?}", thumb[4] - plain[4]);
+        }
+        let h = Hand::of(&m, &r, 'l').unwrap();
+        for bad in ["claw index", "claw toe+0.5", "claw index+3", "paw"] { assert!(h.take(&m, &mut m.rest(), bad, 1.0).is_err(), "{bad}"); }
     }
 }
