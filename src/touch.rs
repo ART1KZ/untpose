@@ -269,9 +269,14 @@ impl Body {
             if !meet(x, y) { continue; }
             for (i, x) in cloth.small.iter().enumerate().skip(i * 8).take(8) { for (j, y) in skin.small.iter().enumerate().skip(j * 8).take(8) {
                 if !meet(x, y) { continue; }
+                // Wider than any rounding.
+                let slack = 1e-5 * (y.0.abs().max_element() + x.1 + y.1);
                 for (i, t) in cloth.tris.iter().enumerate().skip(i * 8).take(8) {
-                    if but.is_some_and(|x| x.contains(&i)) { continue; }
+                    let flat = Flat::of(t, slack);
+                    if flat.n.dot(y.0 - t[0]).abs() > y.1 * flat.long + flat.slack || but.is_some_and(|x| x.contains(&i)) { continue; }
                     for (j, o) in skin.tris.iter().enumerate().skip(j * 8).take(8) {
+                        // Most neighbours lie on one side of each other: only the rest is worth a look at every edge.
+                        if flat.apart(t, o) || Flat::of(o, slack).apart(o, t) { continue; }
                         let edges = |x: &[Vec3; 3], y: &[Vec3; 3]| [(0, 1), (1, 2), (2, 0)].iter().find_map(|(j, k)| pierce(x[*j], x[*k], *y));
                         if let Some(at) = edges(o, t).or_else(|| edges(t, o)) { out.push(Cut { at, out: (o[1] - o[0]).cross(o[2] - o[0]).normalize_or_zero(), cloth: i, skin: j }); }
                     }
@@ -486,6 +491,25 @@ pub fn pierce(a: Vec3, b: Vec3, [p, q, r]: [Vec3; 3]) -> Option<Vec3> {
     let v = d.dot(x);
     let t = f.dot(x);
     (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&t)).then(|| a + d * t)
+}
+
+/// The plane of a triangle: its normal, how long that is, and what counts as beside the plane.
+struct Flat { n: Vec3, long: f32, slack: f32 }
+
+impl Flat {
+    fn of(t: &[Vec3; 3], slack: f32) -> Flat {
+        let (a, b) = (t[1] - t[0], t[2] - t[0]);
+        let n = a.cross(b);
+        let long = n.length();
+        // A sliver has no plane worth the name.
+        Flat { n, long, slack: if long > 1e-3 * (a.length_squared() + b.length_squared()) { slack * long } else { f32::INFINITY } }
+    }
+
+    /// Whether all of the other triangle is on one side.
+    fn apart(&self, t: &[Vec3; 3], o: &[Vec3; 3]) -> bool {
+        let [a, b, c] = o.map(|v| self.n.dot(v - t[0]));
+        a.min(b).min(c) > self.slack || a.max(b).max(c) < -self.slack
+    }
 }
 
 /// One place where skin goes through cloth: where, the way out of the skin, and the two triangles.
