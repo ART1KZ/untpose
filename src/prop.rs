@@ -1,5 +1,5 @@
 //! Things held in the hands: the handle sits in the palm and the second hand follows it.
-use crate::{hand::Hand, limb::{self, World}, model::{Clip, Mesh, Model, Node, Trs}, rig::Rig};
+use crate::{hand::{self, Hand}, limb::{self, World}, model::{Clip, Mesh, Model, Node, Trs}, rig::Rig};
 use glam::{Mat3, Quat, Vec2, Vec3};
 use serde::Deserialize;
 
@@ -35,7 +35,7 @@ pub fn attach(m: &mut Model, r: &Rig, p: &Prop) -> Result<usize, String> {
     let top = 0.055;
     let node = m.nodes.len();
     let dark = [0.02, 0.02, 0.03];
-    parts.push(tube(&[(-(handle - top), rad * 0.95), (top, rad)], 1.25, dark, node, "handle", &|_| 0.0));
+    parts.push(tube(&[(-(handle - top), rad * 0.95), (top, rad)], hand::OVAL, dark, node, "handle", &|_| 0.0));
     match p.kind.as_str() {
         "blade" => {
             parts.push(tube(&[(top, rad * 2.4), (top + 0.007, rad * 2.4)], 1.15, [0.25, 0.2, 0.08], node, "guard", &|_| 0.0));

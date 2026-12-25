@@ -5,7 +5,13 @@ use glam::{Quat, Vec3};
 const FINGERS: [&str; 4] = ["index", "middle", "ring", "little"];
 
 /// The hand in its rest pose: along the fingers, out of the palm, towards the index finger.
-pub struct Hand { pub bone: usize, pub along: Vec3, pub palm: Vec3, pub side: Vec3, pub knuckle: Vec3, pub size: f32, chains: Vec<[usize; 3]>, thumb: Option<[usize; 3]>, rest: World }
+pub struct Hand { pub bone: usize, pub along: Vec3, pub palm: Vec3, pub side: Vec3, pub knuckle: Vec3, pub size: f32, chains: Vec<[usize; 3]>, thumb: Option<[usize; 3]>, rest: World,
+    /// The real skin in the rest pose: which finger (the thumb is last, the palm is `PALM`), which joint, where.
+    skin: Vec<(usize, usize, Vec3)> }
+
+const PALM: usize = usize::MAX;
+/// Handles are a little wider along the edge of the blade than across it.
+pub const OVAL: f32 = 1.2;
 
 impl Hand {
     pub fn of(m: &Model, r: &Rig, s: char) -> Option<Hand> {
@@ -21,7 +27,15 @@ impl Hand {
         let side = (side - along * side.dot(along)).normalize();
         let palm = if s == 'l' { along.cross(side) } else { side.cross(along) };
         let size = rest.at(mid[0]).distance(rest.at(bone));
-        Some(Hand { bone, along, palm, side, knuckle: rest.at(mid[0]), size, chains, thumb: chain("thumb"), rest })
+        let thumb = chain("thumb");
+        let mut whose: std::collections::HashMap<usize, (usize, usize)> = [(bone, (PALM, 0))].into();
+        for (f, c) in chains.iter().chain(thumb.iter()).enumerate() { for (k, b) in c.iter().enumerate() { whose.insert(*b, (f, k)); } }
+        let pose = m.rest();
+        let skin = m.meshes.iter().enumerate().filter(|(_, x)| !x.skin.is_empty()).flat_map(|(k, mesh)| {
+            let at = m.deform(mesh, k, &pose, &rest.m);
+            mesh.skin.iter().zip(at).filter_map(|(s, x)| { let b = s.iter().max_by(|a, b| a.1.total_cmp(&b.1))?.0 as usize; let (f, k) = whose.get(&b)?; Some((*f, *k, x)) }).collect::<Vec<_>>()
+        }).collect();
+        Some(Hand { bone, along, palm, side, knuckle: rest.at(mid[0]), size, chains, thumb, rest, skin })
     }
 
     fn point(&self, v: [f32; 3]) -> Vec3 { (self.along * v[0] + self.palm * v[1] + self.side * v[2]).normalize() }
@@ -73,38 +87,109 @@ impl Hand {
     }
 
     /// Centre of a handle of this radius held in the palm, relative to the hand bone in its rest pose.
+    /// The handle lies on the skin of the palm, just behind the roots of the fingers.
     pub fn handle(&self, radius: f32) -> Vec3 {
-        self.knuckle - self.rest.at(self.bone) + self.palm * (radius + self.size * 0.14) - self.along * (radius * 0.35 + self.size * 0.02)
+        let root = self.knuckle - self.along * (radius * 0.45 + self.size * 0.04);
+        let wide = self.size * 0.6;
+        let palm: Vec<Vec3> = self.skin.iter().filter(|s| s.0 == PALM || s.0 < self.chains.len() && s.1 == 0).map(|s| s.2 - root).filter(|d| d.dot(self.side).abs() < wide).collect();
+        let press = 0.0015 * self.size / 0.08;
+        let mut up = radius * 0.4;
+        while up < radius + self.size * 0.6 && palm.iter().any(|d| self.into(*d - self.palm * up, radius) > press) { up += self.size * 0.006; }
+        root + self.palm * up - self.rest.at(self.bone)
     }
 
-    /// Closes every joint until the finger touches the handle.
+    /// How deep a point sits in the handle; `d` is counted from its middle.
+    fn into(&self, d: Vec3, radius: f32) -> f32 {
+        let (x, z) = (d.dot(self.along) / OVAL, d.dot(self.palm));
+        radius - x.hypot(z)
+    }
+
+    /// Closes every joint until the skin of the finger lies on the handle, then lays the thumb over it.
     pub fn grip(&self, m: &Model, p: &mut Pose, radius: f32) {
         let centre = self.rest.at(self.bone) + self.handle(radius);
         let axis = self.along.cross(self.palm).normalize();
-        let thick = self.size * 0.085;
-        let gap = |x: Vec3| { let d = x - centre; (d - self.side * d.dot(self.side)).length() - radius - thick };
-        for c in &self.chains {
-            let rest: [Vec3; 4] = [self.rest.at(c[0]), self.rest.at(c[1]), self.rest.at(c[2]), self.rest.at(c[2]) + (self.rest.at(c[2]) - self.rest.at(c[1])) * 0.9];
-            let mut angle = [0.0f32; 3];
-            let place = |a: &[f32; 3]| {
-                let mut x = [rest[0]; 4];
-                let mut sum = 0.0;
-                for k in 0..3 { sum += a[k]; x[k + 1] = x[k] + Quat::from_axis_angle(axis, sum) * (rest[k + 1] - rest[k]); }
-                x
+        let press = 0.001 * self.size / 0.08;
+        let mut closed: Vec<Vec3> = Vec::new();
+        for (f, c) in self.chains.iter().enumerate() {
+            let joints: [Vec3; 3] = c.map(|b| self.rest.at(b));
+            // Fingers on a handle lie side by side, not in a fan.
+            let d = (joints[1] - joints[0]).normalize();
+            let straight = Quat::from_rotation_arc(d, (d - self.side * d.dot(self.side) * 0.85).normalize());
+            let skin: Vec<(usize, Vec3)> = self.skin.iter().filter(|s| s.0 == f).map(|s| (s.1, s.2)).collect();
+            let place = |a: &[f32; 3], (k, x): &(usize, Vec3)| {
+                let turn = |k: usize| Quat::from_axis_angle(axis, a[..=k].iter().sum()) * straight;
+                let mut at = joints[0];
+                for i in 0..*k { at += turn(i) * (joints[i + 1] - joints[i]); }
+                at + turn(*k) * (*x - joints[*k])
             };
+            let mut angle = [0.0f32; 3];
             for k in 0..3 {
-                let top = [1.75f32, 1.9, 1.4][k];
+                let top = [1.65f32, 1.85, 1.25][k];
                 while angle[k] < top {
                     let mut next = angle;
-                    next[k] += 0.02;
-                    let x = place(&next);
-                    if (1..=6).any(|u| gap(x[k].lerp(x[k + 1], u as f32 / 6.0)) < 0.0) { break; }
+                    next[k] += 0.025;
+                    if skin.iter().filter(|s| s.0 >= k).any(|s| self.into(place(&next, s) - centre, radius) > press) { break; }
                     angle = next;
                 }
             }
-            let q = |s: f32| Quat::from_axis_angle(axis, s);
-            self.write(m, p, *c, [q(angle[0]), q(angle[0] + angle[1]), q(angle.iter().sum())]);
+            closed.extend(skin.iter().filter(|s| f < 2 && s.0 > 0).map(|s| place(&angle, s)));
+            self.write(m, p, *c, std::array::from_fn(|k| Quat::from_axis_angle(axis, angle[..=k].iter().sum()) * straight));
         }
-        self.thumb(m, p, [[0.45, 0.75, 0.55], [0.35, 0.8, -0.35], [-0.35, 0.8, -0.5]]);
+        if let Some(t) = self.thumb { self.write(m, p, t, self.lay_thumb(t, centre, radius, &closed)); }
+    }
+
+    /// The thumb goes around the other side of the handle and rests on it, on top of the first fingers if they are there.
+    fn lay_thumb(&self, t: [usize; 3], centre: Vec3, radius: f32, fingers: &[Vec3]) -> [Quat; 3] {
+        let joints: [Vec3; 3] = t.map(|b| self.rest.at(b));
+        let d = (joints[2] - joints[1]).normalize_or(self.along);
+        // A thumb closes towards the little finger and a little out of the palm.
+        let to = self.palm * 0.35 - self.side * 0.85;
+        let bend = d.cross(to - d * to.dot(d)).normalize_or(self.palm);
+        let skin: Vec<(usize, Vec3)> = self.skin.iter().filter(|s| s.0 == self.chains.len()).map(|s| (s.1, s.2)).collect();
+        let tip = joints[2] + d * joints[2].distance(joints[1]) * 0.75;
+        let turns = |v: &[f32; 5]| {
+            let a = Quat::from_axis_angle(self.along, v[0]) * Quat::from_axis_angle(self.palm, v[1]) * Quat::from_axis_angle(self.side, v[2]);
+            let b = a * Quat::from_axis_angle(bend, v[3]);
+            [a, b, b * Quat::from_axis_angle(bend, v[4])]
+        };
+        let place = |q: &[Quat; 3], k: usize, x: Vec3| {
+            let mut at = joints[0];
+            for i in 0..k { at += q[i] * (joints[i + 1] - joints[i]); }
+            at + q[k] * (x - joints[k])
+        };
+        // Where it wants to rest: on the far side of the handle, next to the index finger.
+        let goal = centre + self.palm * radius * 0.95 - self.along * radius * 0.35 * OVAL + self.side * self.size * 0.12;
+        let thin = self.size * 0.085;
+        let price = |v: &[f32; 5]| {
+            let q = turns(v);
+            let mut c = 0.0f32;
+            for (k, x) in &skin {
+                if *k == 0 { continue; }
+                let x = place(&q, *k, *x);
+                c += (self.into(x - centre, radius) - 0.001).max(0.0).powi(2) * 6000.0;
+                if *k == 2 { for y in fingers.iter().step_by(3) { c += (thin * 0.55 - x.distance(*y)).max(0.0).powi(2) * 900.0; } }
+            }
+            let end = place(&q, 2, tip);
+            c + end.distance_squared(goal + self.palm * thin) * 40.0 + (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * 0.006 + (v[3] - 0.35).powi(2) * 0.003 + (v[4] - 0.4).powi(2) * 0.003
+        };
+        let limit = [0.9f32, 0.8, 0.8, 0.0, 0.0];
+        let mut best = ([0.0, 0.0, 0.0, 0.3, 0.3], f32::MAX);
+        for start in [[0.0, 0.0, 0.0, 0.3, 0.3], [0.5, 0.0, 0.0, 0.3, 0.3], [-0.5, 0.0, 0.0, 0.3, 0.3], [0.0, 0.5, 0.3, 0.5, 0.5], [0.0, -0.5, -0.3, 0.5, 0.5]] {
+            let mut v: [f32; 5] = start;
+            let mut now = price(&v);
+            let mut step = 0.3f32;
+            while step > 0.01 {
+                let mut better = false;
+                for i in 0..5 { for s in [step, -step] {
+                    let mut w = v;
+                    w[i] = if i < 3 { (w[i] + s).clamp(-limit[i], limit[i]) } else { (w[i] + s).clamp(-0.1, 1.15) };
+                    let p = price(&w);
+                    if p < now { (v, now, better) = (w, p, true); }
+                } }
+                if !better { step *= 0.5; }
+            }
+            if now < best.1 { best = (v, now); }
+        }
+        turns(&best.0)
     }
 }
