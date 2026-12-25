@@ -128,7 +128,7 @@ pub fn tube(rings: &[(f32, f32)], flat: f32, color: [f32; 3], node: usize, name:
             tris.push(if flip { [a, c, b] } else { [a, b, c] });
         }
     }
-    Mesh { name: name.to_owned(), node, bind: Default::default(), uv: vec![Vec2::ZERO; pos.len()], pos, skin: Vec::new(), tris, color, cut: 0.0, texture: None, shapes: Vec::new() }
+    Mesh { name: name.to_owned(), node, bind: Default::default(), uv: vec![Vec2::ZERO; pos.len()], pos, skin: Vec::new(), tris, color, cut: 0.0, texture: None, shapes: Vec::new(), same: Default::default() }
 }
 
 /// Puts the other hand on the handle in every frame. When it cannot reach, the main hand comes to meet it.

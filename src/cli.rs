@@ -108,7 +108,7 @@ pub fn about(c: &Command) -> String {
 }
 
 /// The closest of the known words, for a typo.
-fn near<'a>(x: &str, all: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+pub fn near<'a>(x: &str, all: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     let far = |a: &str, b: &str| {
         let b: Vec<char> = b.chars().collect();
         let mut row: Vec<usize> = (0..=b.len()).collect();

@@ -10,11 +10,15 @@ pub struct Script { pub keys: Vec<Key>, pub thing: Option<prop::Prop>, pub mood:
     /// A person who was recorded moves the body; the keys only say what is different.
     pub recording: Option<crate::record::Recording> }
 
+/// What a script may hold beside its keys.
+pub const FIELDS: [&str; 7] = ["keys", "prop", "face", "style", "breath", "recording", "about"];
+
 impl Script {
     pub fn read(path: &str) -> Res<Script> { Script::parse(&std::fs::read(path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}; see `livebone guide`").into()) }
 
     pub fn parse(text: &[u8]) -> Res<Script> {
         let raw: serde_json::Value = serde_json::from_slice(text)?;
+        if let Some(x) = raw.as_object().into_iter().flatten().map(|x| x.0).find(|x| !FIELDS.contains(&x.as_str())) { return Err(format!("nobody knows '{x}' here{}; there are: {}", crate::cli::near(x, FIELDS.into_iter()).map_or(String::new(), |n| format!(", did you mean '{n}'?")), FIELDS.join(", ")).into()); }
         let breath = raw.get("breath").cloned();
         let recording: Option<crate::record::Recording> = raw.get("recording").cloned().map(serde_json::from_value).transpose().map_err(|e| format!("recording: {e}"))?;
         // Parsed piece by piece so that a typo is named instead of "did not match any variant".

@@ -10,10 +10,23 @@ pub struct Camera { pub yaw: f32, pub pitch: f32, pub center: Vec3, pub height: 
 
 pub struct Canvas { pub w: usize, pub h: usize, pub rgb: Vec<u8> }
 
-struct Tri { p: [Vec3; 3], uv: [Vec2; 3], light: f32, mesh: usize }
+struct Tri { p: [Vec3; 3], uv: [Vec2; 3], light: [f32; 3], mesh: usize }
+
+/// Every point of a picture is seen this many times across and down, so that edges are smooth.
+const FINE: usize = 2;
 
 /// Orthographic view. `yaw` 0 looks at the face of a model that faces +Z, 90 looks at its left side.
 pub fn draw(model: &Model, pose: &Pose, cam: Camera, w: usize, h: usize) -> Canvas {
+    let big = sharp(model, pose, cam, w * FINE, h * FINE);
+    let mut rgb = vec![0u8; w * h * 3];
+    rgb.par_chunks_mut(w * 3).enumerate().for_each(|(y, row)| for x in 0..w { for c in 0..3 {
+        let sum: u32 = (0..FINE).flat_map(|j| (0..FINE).map(move |i| (i, j))).map(|(i, j)| u32::from(big.rgb[((y * FINE + j) * w * FINE + x * FINE + i) * 3 + c])).sum();
+        row[x * 3 + c] = (sum / (FINE * FINE) as u32) as u8;
+    } });
+    Canvas { w, h, rgb }
+}
+
+fn sharp(model: &Model, pose: &Pose, cam: Camera, w: usize, h: usize) -> Canvas {
     let world = model.world(pose);
     let (sy, cy) = cam.yaw.to_radians().sin_cos();
     let (sp, cp) = cam.pitch.to_radians().sin_cos();
@@ -29,11 +42,18 @@ pub fn draw(model: &Model, pose: &Pose, cam: Camera, w: usize, h: usize) -> Canv
     let tris: Vec<Tri> = model.meshes.par_iter().enumerate().flat_map_iter(|(i, mesh)| {
         let v = model.deform(mesh, i, pose, &world);
         let s: Vec<Vec3> = v.iter().map(|p| to_screen(*p)).collect();
+        // A surface is round although it is made of flat pieces: every corner takes the middle of the pieces around it, unless there is a real edge.
+        let same = mesh.same();
+        let mut round = vec![Vec3::ZERO; v.len()];
+        for t in &mesh.tris { let [a, b, c] = t.map(|k| k as usize); let n = (v[b] - v[a]).cross(v[c] - v[a]); for k in [a, b, c] { round[same[k] as usize] += n; } }
         mesh.tris.iter().map(move |t| {
             let [a, b, c] = t.map(|k| k as usize);
-            let n = (v[b] - v[a]).cross(v[c] - v[a]).normalize_or_zero();
-            let n = if n.dot(back) < 0.0 { -n } else { n };
-            let light = 0.62 + 0.38 * n.dot(sun).max(0.0);
+            let flat = (v[b] - v[a]).cross(v[c] - v[a]).normalize_or_zero();
+            let to = if flat.dot(back) < 0.0 { -1.0 } else { 1.0 };
+            let light = [a, b, c].map(|k| {
+                let n = round[same[k] as usize].normalize_or(flat);
+                0.62 + 0.38 * (if n.dot(flat) > 0.35 { n } else { flat } * to).dot(sun).max(0.0)
+            });
             Tri { p: [s[a], s[b], s[c]], uv: [mesh.uv[a], mesh.uv[b], mesh.uv[c]], light, mesh: i }
         }).collect::<Vec<_>>()
     }).collect();
@@ -119,7 +139,8 @@ fn fill(model: &Model, t: &Tri, out: &mut [u8], z: &mut [f32], w: usize, y0: usi
                 None => mesh.color.map(|c| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8),
             };
             z[k] = depth;
-            for (o, c) in out[k * 3..k * 3 + 3].iter_mut().zip(base) { *o = (c as f32 * t.light) as u8; }
+            let light = t.light[0] * u + t.light[1] * v + t.light[2] * q;
+            for (o, c) in out[k * 3..k * 3 + 3].iter_mut().zip(base) { *o = (c as f32 * light) as u8; }
         }
     }
 }

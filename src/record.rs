@@ -172,7 +172,7 @@ pub fn from_bvh(text: &str) -> Res<Model> {
     if count.saturating_mul(nodes.len()) > 60_000_000 { return Err("this recording is too long to be read at once".into()); }
     let order: Vec<usize> = (0..nodes.len()).collect();
     let bones = vec![true; nodes.len()];
-    let mut m = Model { nodes, order, is_bone: bones, meshes: Vec::new(), apart: Vec::new(), textures: Vec::new(), clips: Vec::new() };
+    let mut m = Model { nodes, order, is_bone: bones, meshes: Vec::new(), apart: Vec::new(), textures: Vec::new(), clips: Vec::new(), looks: Vec::new() };
     let mut frames = Vec::with_capacity(count);
     for f in 0..count {
         let mut p = m.rest();

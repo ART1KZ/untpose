@@ -49,9 +49,19 @@ impl Face {
     }
 }
 
+/// The words under which files keep a mood, the best one first: only one of them is taken, or a smile would be there twice.
 const MOODS: [(&str, &[&str]); 8] = [
-    ("smile", &["smile", "joy", "happy", "fun"]), ("laugh", &["laugh"]), ("smirk", &["smirk"]), ("serious", &["serious"]),
-    ("angry", &["angry", "anger"]), ("tired", &["tired", "sleepy", "relaxed"]), ("sad", &["sad", "sorrow"]), ("surprised", &["surprise"]),
+    ("smile", &["smile", "fun", "happy", "joy", "relaxed"]), ("laugh", &["laugh", "joy", "happy"]), ("smirk", &["smirk"]), ("serious", &["serious"]),
+    ("angry", &["angry", "anger"]), ("tired", &["tired", "sleepy"]), ("sad", &["sad", "sorrow"]), ("surprised", &["surprise"]),
+];
+/// Few faces have all moods. What is missing is made of what is there, in the same way as the mixtures.
+const INSTEAD: [Mix; 6] = [
+    ("tired", &[("sad", 0.28, 0.0)], &[(0, 0.07)], 0.42),
+    ("serious", &[("angry", 0.45, 0.0)], &[], 0.0),
+    ("smirk", &[("angry", 0.15, 0.0), ("smile", 0.1, 0.55)], &[], 0.08),
+    ("laugh", &[("smile", 1.0, 1.0)], &[(0, 0.5)], 0.35),
+    ("surprised", &[], &[(4, 0.4)], 0.0),
+    ("smile", &[], &[(1, 0.25)], 0.12),
 ];
 /// What people really feel is rarely one thing. Mixed from the shapes every model has: how much of which mood in the eyes and in
 /// the mouth, which vowel opens it, and how far the lids are down.
@@ -70,35 +80,84 @@ const MIXED: [Mix; 9] = [
 ];
 const VOWELS: [&str; 5] = ["a", "i", "u", "e", "o"];
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Part { Eyes, Mouth, Both }
 
-/// Shapes of a model sorted by what they do. Every list holds (mesh, shape).
-struct Shapes { moods: Vec<Vec<(usize, usize, Part)>>, vowels: Vec<Vec<(usize, usize)>>, blink: Vec<(usize, usize)>, left: Vec<(usize, usize)>, right: Vec<(usize, usize)> }
+/// One shape: of which mesh, which one, and how much of it is all of it.
+type Bind = (usize, usize, f32);
+
+/// Shapes of a model sorted by what they do.
+struct Shapes { moods: Vec<Vec<(Bind, Part)>>, vowels: Vec<Vec<Bind>>, blink: Vec<Bind>, left: Vec<Bind>, right: Vec<Bind> }
 
 impl Shapes {
     fn of(m: &Model) -> Shapes {
         let mut s = Shapes { moods: vec![Vec::new(); MOODS.len()], vowels: vec![Vec::new(); 5], blink: Vec::new(), left: Vec::new(), right: Vec::new() };
+        // Every shape with a mood in its name, by the place of the word in the list of the mood.
+        let mut felt: Vec<Vec<(usize, Bind, Part)>> = vec![Vec::new(); MOODS.len()];
         for (k, mesh) in m.meshes.iter().enumerate() {
             for (i, shape) in mesh.shapes.iter().enumerate() {
                 let full = shape.name.to_lowercase();
                 let n = full.rsplit(['.', ':']).next().unwrap_or(&full);
                 let last = n.rsplit('_').next().unwrap_or(n);
+                let b = (k, i, 1.0);
                 if n.contains("blink") || n.contains("eye_close") || n == "wink" {
-                    if n.contains("left") || last == "l" { s.left.push((k, i)); } else if n.contains("right") || last == "r" { s.right.push((k, i)); } else { s.blink.push((k, i)); }
+                    if n.contains("left") || last == "l" { s.left.push(b); } else if n.contains("right") || last == "r" { s.right.push(b); } else { s.blink.push(b); }
                     continue;
                 }
+                // A mood for one side of the face comes last, or it would be laid on top of the whole one.
+                let side = if last == "l" || last == "r" { 100 } else { 0 };
                 let mouth = n.contains("mouth") || n.contains("mth");
                 let eyes = n.contains("eye") || n.contains("brw") || n.contains("brow");
-                if let Some(v) = VOWELS.iter().position(|v| last == *v || last == format!("{v}{v}")).filter(|_| !eyes) { s.vowels[v].push((k, i)); continue; }
-                if let Some(q) = MOODS.iter().position(|(_, w)| w.iter().any(|w| n.contains(w))) {
-                    s.moods[q].push((k, i, if mouth { Part::Mouth } else if eyes { Part::Eyes } else { Part::Both }));
+                if let Some(v) = VOWELS.iter().position(|v| last == *v || last == format!("{v}{v}")).filter(|_| !eyes) { s.vowels[v].push(b); continue; }
+                for (q, (_, words)) in MOODS.iter().enumerate() {
+                    if let Some(w) = words.iter().position(|w| n.contains(w)) { felt[q].push((w + side, b, if mouth { Part::Mouth } else if eyes { Part::Eyes } else { Part::Both })); }
                 }
             }
         }
-        // Whole-face shapes would double the separate halves.
-        for l in &mut s.moods { if l.iter().any(|x| x.2 != Part::Both) { l.retain(|x| x.2 != Part::Both); } }
+        for (l, felt) in s.moods.iter_mut().zip(felt) {
+            // Whole-face shapes would double the separate halves.
+            let halves = felt.iter().any(|x| x.2 != Part::Both);
+            for part in if halves { &[Part::Eyes, Part::Mouth][..] } else { &[Part::Both][..] } {
+                let of = |x: &&(usize, Bind, Part)| x.2 == *part;
+                let Some(best) = felt.iter().filter(of).map(|x| x.0).min() else { continue };
+                l.extend(felt.iter().filter(of).filter(|x| x.0 == best).map(|x| (x.1, x.2)));
+            }
+        }
+        // What the names do not tell, the author of the avatar may have written down.
+        let look = |words: &[&str]| words.iter().find_map(|w| m.looks.iter().find(|l| l.0 == *w || w.len() > 3 && l.0.starts_with(w))).map(|l| l.1.clone()).unwrap_or_default();
+        // A name that speaks of the eyes alone leaves the mouth to that list.
+        for (l, (_, words)) in s.moods.iter_mut().zip(MOODS) {
+            let whole = l.iter().any(|x| x.1 == Part::Both) || [Part::Eyes, Part::Mouth].iter().all(|p| l.iter().any(|x| x.1 == *p));
+            let look = if whole { Vec::new() } else { look(words) };
+            if !look.is_empty() { *l = look.into_iter().map(|b| (b, Part::Both)).collect(); }
+        }
+        for (l, words) in s.vowels.iter_mut().zip([["a", "aa"], ["i", "ih"], ["u", "ou"], ["e", "ee"], ["o", "oh"]]) { if l.is_empty() { *l = look(&words); } }
+        if s.blink.is_empty() && s.left.is_empty() { (s.blink, s.left, s.right) = (look(&["blink"]), look(&["blink_l", "blinkleft"]), look(&["blink_r", "blinkright"])); }
         s
+    }
+
+    fn none(&self) -> bool { self.moods.iter().all(Vec::is_empty) && self.vowels.iter().all(Vec::is_empty) && self.blink.is_empty() && self.left.is_empty() }
+
+    /// A mood by name as this face can show it, or `None` for a word nobody knows.
+    fn feel(&self, name: &str) -> Option<Feeling> {
+        if name == "calm" { return Some(Feeling::default()); }
+        let of = |n: &str| MOODS.iter().position(|q| q.0 == n);
+        // The corners of a tired mouth hardly sink: pulled all the way down it is grief.
+        let mut out = match (of(name), MIXED.iter().find(|q| q.0 == name)) {
+            (Some(k), _) => Feeling { parts: vec![(k, 1.0, if name == "tired" { 0.35 } else { 1.0 })], ..Default::default() },
+            (_, Some(q)) => Feeling { parts: q.1.iter().filter_map(|p| Some((of(p.0)?, p.1, p.2))).collect(), vowels: q.2.to_vec(), lids: q.3 },
+            _ => return None,
+        };
+        // Twice, for what stands in may be missing too.
+        for _ in 0..2 {
+            for (k, eyes, mouth) in std::mem::take(&mut out.parts) {
+                let Some(q) = INSTEAD.iter().find(|q| q.0 == MOODS[k].0 && self.moods[k].is_empty()) else { out.parts.push((k, eyes, mouth)); continue };
+                out.parts.extend(q.1.iter().filter_map(|p| Some((of(p.0)?, p.1 * eyes, p.2 * mouth))));
+                out.vowels.extend(q.2.iter().map(|(v, w)| (*v, w * mouth)));
+                out.lids = out.lids.max(q.3 * eyes);
+            }
+        }
+        Some(out)
     }
 }
 
@@ -145,21 +204,17 @@ fn sounds(text: &str) -> Vec<(Sound, f32)> {
 
 /// One mood as this model shows it: parts of its shapes for the eyes and the mouth, a vowel that opens it, lids that sink.
 #[derive(Default)]
-struct Feeling { parts: Vec<(usize, f32, f32)>, vowels: &'static [(usize, f32)], lids: f32 }
+struct Feeling { parts: Vec<(usize, f32, f32)>, vowels: Vec<(usize, f32)>, lids: f32 }
 
 /// `lips` is what the breath does with them, see `life::lips`. Returns a note about what this model cannot show.
 pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face, lips: &[[f32; 2]]) -> Result<Vec<String>, String> {
     let shapes = Shapes::of(m);
     let mut notes = Vec::new();
     let mut moods = Vec::new();
+    if shapes.none() && (!f.moods.is_empty() || !f.say.is_empty()) { notes.push("the face of this model has no shapes to move, so moods and words are not to be seen; it can only look".into()); }
     for x in &f.moods {
-        let of = |name: &str| MOODS.iter().position(|q| q.0 == name);
-        let feeling = if x.mood == "calm" { Feeling::default() }
-            else if let Some(k) = of(&x.mood) { // The corners of a tired mouth hardly sink: pulled all the way down it is grief.
-                Feeling { parts: vec![(k, 1.0, if x.mood == "tired" { 0.35 } else { 1.0 })], ..Default::default() } }
-            else if let Some(q) = MIXED.iter().find(|q| q.0 == x.mood) { Feeling { parts: q.1.iter().filter_map(|p| Some((of(p.0)?, p.1, p.2))).collect(), vowels: q.2, lids: q.3 } }
-            else { return Err(format!("unknown mood '{}', known: calm, {}, {}", x.mood, MOODS.map(|q| q.0).join(", "), MIXED.map(|q| q.0).join(", "))); };
-        for (k, ..) in &feeling.parts { if shapes.moods[*k].is_empty() { let n = format!("this face has no shape for '{}'", MOODS[*k].0); if !notes.contains(&n) { notes.push(n); } } }
+        let feeling = shapes.feel(&x.mood).ok_or_else(|| format!("unknown mood '{}', known: calm, {}, {}", x.mood, MOODS.map(|q| q.0).join(", "), MIXED.map(|q| q.0).join(", ")))?;
+        for (k, ..) in &feeling.parts { if shapes.moods[*k].is_empty() && !shapes.none() { let n = format!("this face has nothing to show '{}' with", MOODS[*k].0); if !notes.contains(&n) { notes.push(n); } } }
         moods.push((x.t, feeling, x.strength));
     }
     moods.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -195,7 +250,7 @@ pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face, lips: &[[f32; 2]]) -> Res
         for (x, d) in s { speech.push((at, at + d * k, x)); at += d * k; }
         if at > end + 0.05 { notes.push(format!("the line '{}' ends at {at:.1} s, after the clip", l.text.chars().take(24).collect::<String>())); }
     }
-    if !speech.is_empty() && shapes.vowels.iter().all(Vec::is_empty) { notes.push("this face has no mouth shapes for speech".into()); }
+    if !speech.is_empty() && !shapes.none() && shapes.vowels.iter().all(Vec::is_empty) { notes.push("this face has no mouth shapes for speech".into()); }
 
     let soon = 1.0 - 0.5 * f.anime;
     let big = 1.0 + 0.1 * f.anime;
@@ -207,7 +262,7 @@ pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face, lips: &[[f32; 2]]) -> Res
         let step = |t: f32| if f.anime > 0.5 { (t * 12.0).floor() / 12.0 } else { t };
         let tm = step(t);
         for w in &mut p.shapes { w.fill(0.0); }
-        let mut set = |(k, i): (usize, usize), v: f32| { let w = &mut p.shapes[k][i]; *w = (*w + v).clamp(0.0, 1.0); };
+        let mut set = |(k, i, by): Bind, v: f32| { let w = &mut p.shapes[k][i]; *w = (*w + v * by).clamp(0.0, 1.0); };
 
         let talk = speech.iter().filter(|s| t > s.0 - 0.05 && t < s.1 + 0.05).count() > 0;
         let (mut lids, mut sunk) = (0.0f32, 0.0f32);
@@ -227,13 +282,13 @@ pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face, lips: &[[f32; 2]]) -> Res
             };
             let (eyes, mouth) = (force(false), force(true));
             for &(k, by_eyes, by_mouth) in &x.1.parts {
-                for &(mesh, shape, part) in &shapes.moods[k] {
+                for &(bind, part) in &shapes.moods[k] {
                     let v = match part { Part::Mouth => mouth * by_mouth, Part::Eyes => eyes * by_eyes, Part::Both => eyes * by_eyes.max(by_mouth) };
-                    set((mesh, shape), v);
+                    set(bind, v);
                     if part != Part::Mouth && matches!(MOODS[k].0, "laugh" | "smile") { lids = lids.max(v * if MOODS[k].0 == "laugh" { 1.0 } else { 0.35 }); }
                 }
             }
-            for &(v, w) in x.1.vowels { for q in &shapes.vowels[v] { set(*q, mouth * w); } }
+            for &(v, w) in &x.1.vowels { for q in &shapes.vowels[v] { set(*q, mouth * w); } }
             sunk = sunk.max(eyes * x.1.lids);
         }
 
@@ -293,6 +348,39 @@ mod tests {
         assert_eq!(s, [Sound::Closed, Sound::Vowel(0), Sound::Closed, Sound::Vowel(0)]);
         assert!(sounds("Bob").iter().any(|x| x.0 == Sound::Vowel(4)));
     }
+    /// A person whose first mesh has these shapes.
+    fn faced(names: &[&str]) -> Model {
+        let path = std::env::temp_dir().join(format!("livebone-face-{}-{}.glb", std::process::id(), names.len()));
+        crate::demo::write("person", &path).unwrap();
+        let mut m = Model::load(&path).unwrap();
+        for x in &mut m.meshes { x.shapes.clear(); }
+        m.meshes[0].shapes = names.iter().map(|n| crate::model::Shape { name: (*n).to_owned(), delta: Vec::new() }).collect();
+        m
+    }
+
+    #[test]
+    fn one_smile_is_not_laid_on_top_of_another() {
+        let m = faced(&["Fcl_ALL_Joy", "Fcl_BRW_Fun", "Fcl_BRW_Joy", "Fcl_EYE_Joy", "Fcl_EYE_Joy_L", "Fcl_EYE_Fun", "Fcl_MTH_Joy", "Fcl_MTH_Fun", "Fcl_MTH_Sorrow", "Fcl_EYE_Sorrow", "Fcl_EYE_Close"]);
+        let s = Shapes::of(&m);
+        let of = |mood: &str| s.moods[MOODS.iter().position(|q| q.0 == mood).unwrap()].iter().map(|x| m.meshes[0].shapes[x.0.1].name.as_str()).collect::<Vec<_>>();
+        assert_eq!(of("smile"), ["Fcl_BRW_Fun", "Fcl_EYE_Fun", "Fcl_MTH_Fun"]);
+        assert_eq!(of("laugh"), ["Fcl_BRW_Joy", "Fcl_EYE_Joy", "Fcl_MTH_Joy"]);
+        // Nobody drew a tired face, so it is made of sinking lids and a little sadness around the eyes.
+        let f = s.feel("tired").unwrap();
+        assert!(f.lids > 0.3 && f.parts.iter().all(|p| MOODS[p.0].0 == "sad" && p.1 < 0.4 && p.2 < 0.1), "{:?} {}", f.parts, f.lids);
+        assert!(s.feel("sleepwalking").is_none());
+    }
+
+    #[test]
+    fn what_the_names_do_not_tell_the_avatar_does() {
+        let mut m = faced(&["shape0", "shape1", "shape2"]);
+        assert!(Shapes::of(&m).none());
+        m.looks = vec![("angry".into(), vec![(0, 1, 0.5)]), ("aa".into(), vec![(0, 2, 1.0)]), ("blinkleft".into(), vec![(0, 0, 1.0)])];
+        let s = Shapes::of(&m);
+        assert_eq!((s.moods[4][0].0, s.vowels[0][0], s.left[0]), ((0, 1, 0.5), (0, 2, 1.0), (0, 0, 1.0)));
+        assert!(!s.feel("serious").unwrap().parts.is_empty());
+    }
+
     #[test]
     fn a_mood_grows_and_then_settles() {
         assert_eq!(life(0.0, 0.2, 0.0, 0.0), 0.0);

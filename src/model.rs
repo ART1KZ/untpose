@@ -32,6 +32,18 @@ pub struct Mesh {
     pub cut: f32,
     pub texture: Option<usize>,
     pub shapes: Vec<Shape>,
+    /// For every vertex the first one at the same place: a seam of the texture splits a surface that is one to the eye.
+    pub same: std::sync::OnceLock<Vec<u32>>,
+}
+
+impl Mesh {
+    pub fn same(&self) -> &[u32] {
+        self.same.get_or_init(|| {
+            let mut seen: std::collections::HashMap<[i32; 3], u32> = Default::default();
+            let grain = 1e-5 * self.pos.iter().fold(0.0f32, |m, p| m.max(p.length())).max(1e-6);
+            self.pos.iter().enumerate().map(|(i, p)| *seen.entry((*p / grain).to_array().map(|x| x.round() as i32)).or_insert(i as u32)).collect()
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -61,6 +73,28 @@ pub struct Model {
     pub apart: Vec<(usize, Option<usize>)>,
     pub textures: Vec<Texture>,
     pub clips: Vec<Clip>,
+    /// Faces the author of an avatar has put together: a name in small letters, and which shape of which mesh by how much.
+    pub looks: Vec<(String, Vec<(usize, usize, f32)>)>,
+}
+
+/// The faces a VRM file names, the older kind and the newer one.
+fn looks(json: &serde_json::Value, pieces: &[(usize, usize)], count: &[usize]) -> Vec<(String, Vec<(usize, usize, f32)>)> {
+    let bind = |b: &serde_json::Value, of: &dyn Fn(&(usize, usize)) -> usize, key: &str, full: f64| -> Vec<(usize, usize, f32)> {
+        let (Some(place), Some(shape)) = (b[key].as_u64(), b["index"].as_u64()) else { return Vec::new() };
+        let by = (b["weight"].as_f64().unwrap_or(full) / full).clamp(0.0, 1.0) as f32;
+        pieces.iter().enumerate().filter(|(i, p)| of(p) == place as usize && (shape as usize) < count[*i]).map(|(i, _)| (i, shape as usize, by)).collect()
+    };
+    let mut out = Vec::new();
+    for g in json["extensions"]["VRM"]["blendShapeMaster"]["blendShapeGroups"].as_array().into_iter().flatten() {
+        let name = g["presetName"].as_str().filter(|n| !n.is_empty() && *n != "unknown").or(g["name"].as_str()).unwrap_or_default();
+        out.push((name.to_lowercase(), g["binds"].as_array().into_iter().flatten().flat_map(|b| bind(b, &|p| p.0, "mesh", 100.0)).collect()));
+    }
+    let faces = &json["extensions"]["VRMC_vrm"]["expressions"];
+    for kind in ["preset", "custom"] {
+        for (name, e) in faces[kind].as_object().into_iter().flatten() { out.push((name.to_lowercase(), e["morphTargetBinds"].as_array().into_iter().flatten().flat_map(|b| bind(b, &|p| p.1, "node", 1.0)).collect())); }
+    }
+    out.retain(|x: &(String, Vec<_>)| !x.1.is_empty());
+    out
 }
 
 /// The JSON of a file and its buffers, whether they sit inside the GLB or beside it.
@@ -232,6 +266,8 @@ impl Model {
         // A missing or unknown picture must not stop anyone from animating.
         let textures: Vec<Texture> = (0..doc.images().len()).into_par_iter().map(|i| picture(path, &doc, i, &buffers).unwrap_or(Texture { w: 1, h: 1, px: vec![[170, 170, 170, 255]] })).collect();
         let mut meshes = Vec::new();
+        // Which mesh and which node of the file every piece comes from.
+        let mut pieces: Vec<(usize, usize)> = Vec::new();
         for n in doc.nodes() {
             let Some(mesh) = n.mesh() else { continue };
             let joints: Option<Vec<u32>> = n.skin().map(|s| s.joints().map(|j| j.index() as u32).collect());
@@ -250,8 +286,9 @@ impl Model {
                     }).collect(),
                     _ => Vec::new(),
                 };
-                let names: Vec<String> = mesh.extras().as_ref().and_then(|e| serde_json::from_str::<serde_json::Value>(e.get()).ok())
-                    .and_then(|v| v.get("targetNames").and_then(|t| serde_json::from_value(t.clone()).ok())).unwrap_or_default();
+                // Some files name the shapes at the mesh, others at each of its pieces.
+                let called = |e: &gltf::json::Extras| -> Option<Vec<String>> { serde_json::from_value(serde_json::from_str::<serde_json::Value>(e.as_ref()?.get()).ok()?.get("targetNames")?.clone()).ok() };
+                let names = called(prim.extras()).or_else(|| called(mesh.extras())).or_else(|| mesh.primitives().find_map(|p| called(p.extras()))).unwrap_or_default();
                 let shapes = rd.read_morph_targets().enumerate().map(|(i, (d, _, _))| Shape {
                     name: names.get(i).cloned().unwrap_or_else(|| format!("shape{i}")),
                     delta: d.map(|d| d.map(Vec3::from).collect()).unwrap_or_else(|| vec![Vec3::ZERO; pos.len()]),
@@ -267,13 +304,16 @@ impl Model {
                     name: n.name().or(mesh.name()).unwrap_or("mesh").to_owned(), node: n.index(),
                     uv: rd.read_tex_coords(0).map(|t| t.into_f32().map(Vec2::from).collect()).unwrap_or_else(|| vec![Vec2::ZERO; pos.len()]),
                     bind: n.skin().map_or_else(|| still.clone(), |s| binds[s.index()].clone()), pos, skin, tris, color: [c[0], c[1], c[2]], cut: if outline || cut > 0.0 && c[3] < 0.05 { 2.0 } else { cut },
-                    texture: pbr.base_color_texture().map(|t| t.texture().source().index()), shapes,
+                    texture: pbr.base_color_texture().map(|t| t.texture().source().index()), shapes, same: Default::default(),
                 };
                 drop_unseen(&mut one, &textures);
+                pieces.push((mesh.index(), n.index()));
                 meshes.push(own_vertices(one));
             }
         }
-        let mut m = Model { nodes, order, is_bone, meshes, apart: Vec::new(), textures, clips: Vec::new() };
+        let count: Vec<usize> = meshes.iter().map(|m| m.shapes.len()).collect();
+        let looks = looks(&json, &pieces, &count);
+        let mut m = Model { nodes, order, is_bone, meshes, apart: Vec::new(), textures, clips: Vec::new(), looks };
         for a in doc.animations() { let c = read_clip(&m, &a, &buffers)?; m.clips.push(c); }
         Ok(m)
     }
@@ -416,7 +456,7 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
 mod tests {
     use super::*;
     fn mesh(cut: f32) -> Mesh {
-        Mesh { name: String::new(), node: 0, pos: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z], uv: vec![Vec2::ZERO, Vec2::splat(0.1), Vec2::new(0.1, 0.0), Vec2::ZERO], skin: Vec::new(), bind: Arc::new(Vec::new()), tris: vec![[0, 1, 2]], color: [1.0; 3], cut, texture: Some(0), shapes: Vec::new() }
+        Mesh { name: String::new(), node: 0, pos: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z], uv: vec![Vec2::ZERO, Vec2::splat(0.1), Vec2::new(0.1, 0.0), Vec2::ZERO], skin: Vec::new(), bind: Arc::new(Vec::new()), tris: vec![[0, 1, 2]], color: [1.0; 3], cut, texture: Some(0), shapes: Vec::new(), same: Default::default() }
     }
     #[test]
     fn only_empty_pixels_are_holes() {

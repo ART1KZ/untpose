@@ -349,7 +349,9 @@ fn run() -> Res<()> {
                 let n = memory::frames(a.num("time", 4.0), 30.0, m.nodes.len())?;
                 model::Clip::new("face", 30.0, vec![m.rest(); n])
             } else { pick(&m, a.text("clip"))?.clone() };
+            let was = clip.clone();
             for n in face::act(&m, &r, &mut clip, &f, &[])? { say!("  {n}"); }
+            if clip.frames.iter().zip(&was.frames).all(|(a, b)| a.shapes == b.shapes && a.local.iter().zip(&b.local).all(|(x, y)| x.r == y.r)) { return Err("nothing in this face can move: it has neither shapes nor eyes on bones, so no file was written".into()); }
             export::save(model, Path::new(out), &m, &[clip])?;
             say!("{out}: {} ms", t.elapsed().as_millis());
         }

@@ -8,7 +8,7 @@ use rayon::prelude::*;
 /// Between two frames the body is looked at this many times, so nothing slips through unseen.
 const FINE: usize = 3;
 
-pub struct Point { pub frame: usize, pub bone: usize, pub at: Vec3, pub to: Vec3, pub weight: f32, pub name: String }
+pub struct Point { pub frame: usize, pub bone: usize, pub at: Vec3, pub to: Vec3, pub weight: f32, /** So far from the place it may be without being pulled. */ pub slack: f32, pub name: String }
 pub struct Axis { pub frame: usize, pub bone: usize, pub at: Vec3, pub to: Vec3, pub weight: f32 }
 /// A foot that stands: the ball stays on its spot, the heel is down unless it was raised on purpose.
 pub struct Stand { pub foot: usize, pub from: usize, pub to: usize, pub spot: Vec3 }
@@ -615,7 +615,10 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     let x = w.m[bone].transform_point3(at);
                     for a in AXES { let mut row = st.row(); st.point(&mut row, bone, x, a); sum.add(&row, (to - x).dot(a), weight / unit, 0.0); }
                 };
-                for p in plan.points.iter().filter(|p| p.frame == f) { pin(&mut sum, p.bone, p.at, p.to, p.weight); }
+                for p in plan.points.iter().filter(|p| p.frame == f) {
+                    let off = w.m[p.bone].transform_point3(p.at) - p.to;
+                    if off.length() >= p.slack { pin(&mut sum, p.bone, p.at, p.to + off.clamp_length_max(p.slack), p.weight); }
+                }
                 for p in plan.axes.iter().filter(|p| p.frame == f) {
                     let v = w.rot(p.bone) * p.at;
                     for a in AXES { let mut row = st.row(); st.turn(&mut row, p.bone, v, a, 99); sum.add(&row, (p.to - v).dot(a), p.weight, 0.0); }
@@ -1086,7 +1089,7 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
             if let (Some(hips_at), Some(h)) = (key.hips, key.head.filter(|_| name == "head")) {
                 to = place(hips_at) + turn * (Vec3::from(h) - Vec3::from(hips_at)) * rest.at(hips).distance(rest.at(bone)) / HEAD;
             }
-            p.points.push(Point { frame, bone, at: Vec3::ZERO, to, weight, name: name.into() });
+            p.points.push(Point { frame, bone, at: Vec3::ZERO, to, weight, slack: 0.0, name: name.into() });
         }
         let mut axis = |bone: Option<usize>, v: Vec3, to: Vec3, weight: f32| if let Some(bone) = bone { p.axes.push(Axis { frame, bone, at: local(bone, v), to: to.normalize_or(v), weight }); };
         if key.hips_yaw.is_some() || key.hips_lean.is_some() { axis(Some(hips), r.forward, aim(key.hips_yaw.unwrap_or(0.0), key.hips_lean.unwrap_or(0.0)), 4.0); }
@@ -1111,17 +1114,19 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
             let raise = f.heel.to_radians();
             let bone = s.limb[2];
             let name = if i == 0 { "foot.l" } else { "foot.r" };
-            p.points.push(Point { frame, bone, at: s.ball, to: Vec3::new(at.x, at.y - floor + ball.y, at.z), weight: 30.0, name: name.into() });
+            p.points.push(Point { frame, bone, at: s.ball, to: Vec3::new(at.x, at.y - floor + ball.y, at.z), weight: 30.0, slack: 0.0, name: name.into() });
             let back = at - way * long * raise.cos();
-            p.points.push(Point { frame, bone, at: s.heel, to: Vec3::new(back.x, at.y - floor + heel.y + long * raise.sin(), back.z), weight: 15.0, name: String::new() });
+            p.points.push(Point { frame, bone, at: s.heel, to: Vec3::new(back.x, at.y - floor + heel.y + long * raise.sin(), back.z), weight: 15.0, slack: 0.0, name: String::new() });
             p.axes.push(Axis { frame, bone, at: local(bone, turn * Vec3::X), to: turn * Quat::from_rotation_y(f.yaw.to_radians()) * Vec3::X, weight: 3.0 });
         }
     }
-    // The same place in two keys in a row keeps a hand there, as it keeps a foot.
-    if !apart { for (x, at) in keys.windows(2).zip(marks.windows(2)) { for (role, a, b) in [("hand.l", x[0].hand_l, x[1].hand_l), ("hand.r", x[0].hand_r, x[1].hand_r)] {
+    // The same place in two keys in a row keeps a hand there, as it keeps a foot. The pelvis of somebody who sits, kneels or only stands
+    // stays too, but it is never dead still.
+    if !apart { for (x, at) in keys.windows(2).zip(marks.windows(2)) { for (role, a, b) in [("hand.l", x[0].hand_l, x[1].hand_l), ("hand.r", x[0].hand_r, x[1].hand_r), ("hips", x[0].hips, x[1].hips)] {
         let (Some(a), Some(b), Some(bone)) = (a, b, r.get(role)) else { continue };
-        if Vec3::from(a).distance(b.into()) > 0.05 { continue; }
-        for frame in at[0] + 1..at[1] { let u = (frame - at[0]) as f32 / (at[1] - at[0]) as f32; p.points.push(Point { frame, bone, at: Vec3::ZERO, to: place(a).lerp(place(b), u), weight: 10.0, name: String::new() }); }
+        let still = role == "hips";
+        if Vec3::from(a).distance(b.into()) > if still { 0.025 } else { 0.05 } { continue; }
+        for frame in at[0] + 1..at[1] { let u = (frame - at[0]) as f32 / (at[1] - at[0]) as f32; p.points.push(Point { frame, bone, at: Vec3::ZERO, to: place(a).lerp(place(b), u), weight: if still { 16.0 } else { 10.0 }, slack: if still { 0.015 * k } else { 0.0 }, name: String::new() }); }
     } } }
     if let (Some(node), false) = (thing, apart) {
         let told: Vec<(usize, Vec3)> = keys.iter().zip(marks).filter_map(|(k, f)| Some((*f, turn * Vec3::from(k.blade?).normalize_or_zero()))).collect();
@@ -1219,6 +1224,27 @@ mod tests {
                 assert!((6.0..32.0).contains(&elbow) && (-5.0..25.0).contains(&ahead), "frame {f}, {s}: the elbow is bent by {elbow:.0}, the arm {ahead:.0} degrees ahead of the plumb line");
             }
         }
+    }
+
+    /// The brain likes to wander off between two keys that say the same: somebody who sits has to stay on the seat.
+    #[test]
+    fn the_same_pelvis_in_two_keys_stays() {
+        let (m, r) = person("seat");
+        let key = r#""hips":[0,0.55,0],"hips_lean":0,"foot.l":{"at":[0.1,0.35]},"foot.r":{"at":[-0.1,0.35]}"#;
+        let k: Vec<Key> = serde_json::from_str(&format!("[{{\"t\":0,{key}}},{{\"t\":1,{key}}}]")).unwrap();
+        let (mo, _) = crate::fill::fill(&k, &crate::fill::solve_keys(&k), &crate::fill::Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain: crate::fill::Brain::Nobody }).unwrap();
+        let mut c = crate::motion::apply(&m, &r, &mo[0], "seat").unwrap();
+        let hips = r.roles["hips"];
+        // As the brain does it: a quarter of a metre forward and back again.
+        for (f, p) in c.frames.iter_mut().enumerate() { p.local[hips].t.z += 0.22 * (f as f32 / 30.0 * std::f32::consts::PI).sin(); }
+        let body = Body::of(&m, &r);
+        let fields = Fields::of(&m, &r, &body);
+        let mut p = plan(&m, &r, &k, &[0, 30], Vec3::from(mo[0].root[0]), None, false);
+        p.stand(feet::stands(&m, &r, &c, &[], &crate::fill::told(&k, c.frames.len())), r.floor, r.height / 1.65);
+        solve(&m, &r, &mut c, &body, &fields, &p);
+        let at = |f: usize| World::of(&m, &c.frames[f]).at(hips);
+        let far = (0..=30).map(|f| at(f).distance(at(0))).fold(0.0, f32::max);
+        assert!(far < 0.04, "the pelvis leaves the seat by {far:.3} m");
     }
 
     #[test]
