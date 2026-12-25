@@ -88,6 +88,7 @@ impl Body {
         for i in 0..n { if let (Some(a), Some(Some(b))) = (owner[i], m.nodes[i].parent.map(|p| owner[p])) { if a != b { joined[a][b] = true; joined[b][a] = true; } } }
         let mut body = Body { parts, joined, inside_at_rest: Vec::new() };
         let rest = body.shape(m, &m.rest());
+        for p in &mut body.parts { sort(&mut p.tris, &rest); }
         body.inside_at_rest = (0..count).map(|a| (0..count).map(|b| {
             if a == b || body.parts[b].kind != Kind::Solid { return Vec::new(); }
             let near = Solid::of(&body.parts[b], &rest);
@@ -144,6 +145,9 @@ impl Body {
         deep.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))
     }
 
+    /// A folded knee presses calf into thigh deeper than an arm presses into the side.
+    fn trunk(&self, p: usize) -> bool { let n = &self.parts[p].name; n.contains("body") || n.contains("head") }
+
     /// Arms, legs and held things are long and thin: where each begins and, seen from its first bone, ends. The trunk, the head and cloth are not.
     pub fn sticks(&self, m: &Model) -> Vec<Option<(usize, Vec3)>> {
         let w = World::of(m, &m.rest());
@@ -173,7 +177,7 @@ impl Body {
                     if let Some((d, at, i)) = self.into(a, b, &s, solid, &w, unit) {
                         // Flesh gives way a little; hair, cloth and steel do not.
                         let flesh = self.parts[a].kind == Kind::Solid;
-                        let limit = match (flesh, self.joined[a][b]) { (true, true) => 0.035, (true, false) => 0.012, _ => 0.007 } * unit;
+                        let limit = match (flesh, self.joined[a][b]) { (true, true) if !self.trunk(a) && !self.trunk(b) => 0.05, (true, true) => 0.035, (true, false) => 0.012, _ => 0.007 } * unit;
                         if d > limit { out.push(Hit { a, b, frame: f, depth: d, frames: 1, seen: vec![f], at, how: "goes into", bone: { let v = self.parts[a].verts[i]; let mesh = &m.meshes[v.0 as usize]; mesh.skin.get(v.1 as usize).map_or(mesh.node, main_bone) } }); }
                     }
                 }
@@ -282,40 +286,45 @@ fn pierce(a: Vec3, b: Vec3, [p, q, r]: [Vec3; 3]) -> Option<Vec3> {
 }
 
 /// A closed or nearly closed surface that can say whether a point is inside it.
-pub struct Solid { tris: Vec<[Vec3; 3]>, skip: Vec<bool>, min: Vec3, max: Vec3, groups: Vec<(Vec3, f32, Vec3, std::ops::Range<usize>)> }
+pub struct Solid { tris: Vec<[Vec3; 3]>, skip: Vec<bool>, min: Vec3, max: Vec3, groups: Vec<Group>, big: Vec<Group> }
+
+/// Middle, radius, area seen as one arrow, and the triangles.
+type Group = (Vec3, f32, Vec3, std::ops::Range<usize>);
+const GROUP: usize = 16;
+
+/// Puts neighbours in space next to each other. Once in the rest pose is enough: a part keeps its shape.
+fn sort(tris: &mut [(u32, [u32; 3])], s: &[Vec<Vec3>]) {
+    let mid = |t: &(u32, [u32; 3])| t.1.iter().map(|i| s[t.0 as usize][*i as usize]).sum::<Vec3>() / 3.0;
+    let (min, max) = tris.iter().fold((Vec3::MAX, Vec3::MIN), |x, t| { let v = mid(t); (x.0.min(v), x.1.max(v)) });
+    let size = (max - min).max_element().max(1e-6);
+    tris.sort_by_cached_key(|t| { let c = (mid(t) - min) / size * 31.99; let (x, y, z) = (c.x as u32, c.y as u32, c.z as u32); (0..5).fold(0, |k, b| k | (x >> b & 1) << (3 * b) | (y >> b & 1) << (3 * b + 1) | (z >> b & 1) << (3 * b + 2)) });
+}
 
 impl Solid {
     pub fn of(p: &Part, s: &[Vec<Vec3>]) -> Solid {
-        let mut tris: Vec<[Vec3; 3]> = p.tris.iter().map(|(m, t)| t.map(|i| s[*m as usize][i as usize])).collect();
+        let tris: Vec<[Vec3; 3]> = p.tris.iter().map(|(m, t)| t.map(|i| s[*m as usize][i as usize])).collect();
         let (min, max) = tris.iter().flatten().fold((Vec3::MAX, Vec3::MIN), |x, v| (x.0.min(*v), x.1.max(*v)));
-        // Neighbours in space sit together, so a far group can answer as one.
-        let size = (max - min).max_element().max(1e-6);
-        let key = |t: &[Vec3; 3]| { let c = ((t[0] + t[1] + t[2]) / 3.0 - min) / size * 15.99; let (x, y, z) = (c.x as u32, c.y as u32, c.z as u32); (0..4).fold(0, |k, b| k | (x >> b & 1) << (3 * b) | (y >> b & 1) << (3 * b + 1) | (z >> b & 1) << (3 * b + 2)) };
-        tris.sort_by_cached_key(key);
-        let groups = (0..tris.len()).step_by(24).map(|a| {
-            let r = a..(a + 24).min(tris.len());
+        // Neighbours in space sit together (see `sort`), so a far group can answer as one, and eight groups too.
+        let sum = |r: std::ops::Range<usize>| {
             let (mut area, mut c, mut sum) = (Vec3::ZERO, Vec3::ZERO, 0.0);
             for t in &tris[r.clone()] { let n = (t[1] - t[0]).cross(t[2] - t[0]) * 0.5; let l = n.length(); area += n; c += (t[0] + t[1] + t[2]) / 3.0 * l; sum += l; }
-            let c = if sum > 0.0 { c / sum } else { tris[a][0] };
+            let c = if sum > 0.0 { c / sum } else { tris[r.start][0] };
             let rad = tris[r.clone()].iter().flatten().map(|v| v.distance(c)).fold(0.0, f32::max);
             (c, rad, area, r)
-        }).collect();
-        Solid { tris, skip: Vec::new(), min, max, groups }
+        };
+        let split = |size: usize| (0..tris.len()).step_by(size).map(|a| sum(a..(a + size).min(tris.len()))).collect::<Vec<_>>();
+        let (groups, big) = (split(GROUP), split(GROUP * 8));
+        Solid { tris, skip: Vec::new(), min, max, groups, big }
     }
 
     /// The surface together with the bone every triangle moves with.
     pub fn owned(m: &Model, p: &Part, s: &[Vec<Vec3>]) -> (Solid, Vec<usize>) {
         let solid = Solid::of(p, s);
-        // `of` sorts triangles, so the owners are found again by the middle of each one.
-        let key = |t: &[Vec3; 3]| ((t[0] + t[1] + t[2]) * 1e5).round().as_ivec3().to_array();
-        let bone = |mesh: &Mesh, i: u32| mesh.skin.get(i as usize).map_or(mesh.node, main_bone);
-        let known: std::collections::HashMap<[i32; 3], usize> = p.tris.iter().map(|(k, t)| {
+        let owner = p.tris.iter().map(|(k, t)| {
             let mesh = &m.meshes[*k as usize];
-            let b = t.map(|i| bone(mesh, i));
-            let own = b.iter().copied().find(|x| p.bones.contains(x) && b.iter().filter(|y| *y == x).count() > 1).or_else(|| b.iter().copied().find(|x| p.bones.contains(x))).unwrap_or(b[0]);
-            (key(&t.map(|i| s[*k as usize][i as usize])), own)
+            let b = t.map(|i| mesh.skin.get(i as usize).map_or(mesh.node, main_bone));
+            b.iter().copied().find(|x| p.bones.contains(x) && b.iter().filter(|y| *y == x).count() > 1).or_else(|| b.iter().copied().find(|x| p.bones.contains(x))).unwrap_or(b[0])
         }).collect();
-        let owner = solid.tris.iter().map(|t| known.get(&key(t)).copied().unwrap_or(usize::MAX)).collect();
         (solid, owner)
     }
 
@@ -336,13 +345,16 @@ impl Solid {
     /// Distance, the nearest point and its triangle.
     pub fn nearest_of(&self, p: Vec3, only: Option<&[bool]>) -> (f32, Vec3, usize) {
         let mut best = (f32::MAX, p, 0);
-        for (c, rad, _, r) in &self.groups {
+        for (i, (c, rad, ..)) in self.big.iter().enumerate() {
             if c.distance(p) - rad > best.0 { continue; }
-            for i in r.clone() {
-                if self.skip.get(i).copied().unwrap_or(false) || only.is_some_and(|o| !o[i]) { continue; }
-                let q = closest(p, self.tris[i]);
-                let d = q.distance(p);
-                if d < best.0 { best = (d, q, i); }
+            for (c, rad, _, r) in &self.groups[i * 8..(i * 8 + 8).min(self.groups.len())] {
+                if c.distance(p) - rad > best.0 { continue; }
+                for i in r.clone() {
+                    if self.skip.get(i).copied().unwrap_or(false) || only.is_some_and(|o| !o[i]) { continue; }
+                    let q = closest(p, self.tris[i]);
+                    let d = q.distance(p);
+                    if d < best.0 { best = (d, q, i); }
+                }
             }
         }
         best
@@ -354,14 +366,19 @@ impl Solid {
     pub fn holds(&self, p: Vec3) -> bool {
         if !self.near(p) { return false; }
         let mut sum = 0.0f32;
-        for (c, rad, area, r) in &self.groups {
+        for (i, (c, rad, area, _)) in self.big.iter().enumerate() {
             let d = *c - p;
             let l = d.length();
             if l > rad * 2.2 { sum += area.dot(d) / (l * l * l); continue; }
-            for t in &self.tris[r.clone()] {
-                let [a, b, c] = t.map(|v| v - p);
-                let (x, y, z) = (a.length(), b.length(), c.length());
-                sum += 2.0 * a.dot(b.cross(c)).atan2(x * y * z + a.dot(b) * z + b.dot(c) * x + c.dot(a) * y);
+            for (c, rad, area, r) in &self.groups[i * 8..(i * 8 + 8).min(self.groups.len())] {
+                let d = *c - p;
+                let l = d.length();
+                if l > rad * 2.2 { sum += area.dot(d) / (l * l * l); continue; }
+                for t in &self.tris[r.clone()] {
+                    let [a, b, c] = t.map(|v| v - p);
+                    let (x, y, z) = (a.length(), b.length(), c.length());
+                    sum += 2.0 * a.dot(b.cross(c)).atan2(x * y * z + a.dot(b) * z + b.dot(c) * x + c.dot(a) * y);
+                }
             }
         }
         sum.abs() > std::f32::consts::TAU // Half of a full sphere.

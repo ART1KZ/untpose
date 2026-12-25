@@ -74,16 +74,19 @@ fn fill(model: &Model, t: &Tri, out: &mut [u8], z: &mut [f32], w: usize, y0: usi
             let depth = a.z * u + b.z * v + c.z * q;
             let k = (y - y0) * w + x;
             if depth <= z[k] { continue; }
-            z[k] = depth;
             let base = match tex {
                 Some(tx) => {
                     let st = t.uv[0] * u + t.uv[1] * v + t.uv[2] * q;
                     let i = (st.x.rem_euclid(1.0) * tx.w as f32) as usize;
                     let j = (st.y.rem_euclid(1.0) * tx.h as f32) as usize;
-                    tx.rgb[j.min(tx.h - 1) * tx.w + i.min(tx.w - 1)]
+                    let [r, g, b, a] = tx.px[j.min(tx.h - 1) * tx.w + i.min(tx.w - 1)];
+                    if (a as f32) < mesh.cut * 255.0 { continue; }
+                    [r, g, b]
                 }
+                None if mesh.cut > 1.0 => continue,
                 None => mesh.color.map(|c| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8),
             };
+            z[k] = depth;
             for (o, c) in out[k * 3..k * 3 + 3].iter_mut().zip(base) { *o = (c as f32 * t.light) as u8; }
         }
     }

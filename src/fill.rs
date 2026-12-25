@@ -42,7 +42,7 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>,
         let job = json!({"frames": n, "roles": solve::roles(), "seed": o.seed, "takes": o.takes, "steps": o.steps, "follow": o.follow, "keys":
             poses.iter().zip(&at).map(|(p, f)| json!({"frame": f, "root": p.root.to_array(), "rotations": p.world.iter().map(|q| q.to_array()).collect::<Vec<_>>(),
                 "points": p.points, "turns": p.turns, "heading": p.heading})).collect::<Vec<_>>()});
-        let a = post(addr, &job)?;
+        let (a, old) = remembered(&job.to_string(), || post(addr, &job))?;
         let takes = a["takes"].as_array().ok_or("the motion brain is older than this program: restart brain/server.py")?.iter().map(|t| {
             let mut mo = empty();
             mo.root = serde_json::from_value(t["root"].clone())?;
@@ -50,7 +50,7 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>,
             mo.contacts = serde_json::from_value(t["contacts"].clone())?;
             Ok(mo)
         }).collect::<Result<Vec<_>, serde_json::Error>>()?;
-        return Ok((takes, format!("motion brain took {} s", a["seconds"])));
+        return Ok((takes, if old { "same idea as before, the motion brain was not needed".to_owned() } else { format!("motion brain took {} s", a["seconds"]) }));
     }
     let mut mo = empty();
     for f in 0..n {
@@ -77,6 +77,25 @@ pub fn told(keys: &[Key], frames: usize) -> Vec<[bool; 2]> {
         }
     }
     out
+}
+
+/// The same keys give the same motion, so an answer is kept: changing the face, the grip or the model costs no new thinking.
+fn remembered(job: &str, ask: impl FnOnce() -> Result<Value, Box<dyn std::error::Error>>) -> Result<(Value, bool), Box<dyn std::error::Error>> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    job.hash(&mut h);
+    let folder = std::env::temp_dir().join("livebone-brain");
+    let file = folder.join(format!("{:016x}.json", h.finish()));
+    if let Some(v) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(|v| v["job"] == job) { return Ok((v["answer"].clone(), true)); }
+    let v = ask()?;
+    // A cache is only a convenience: when the disk says no, the answer is still good.
+    if std::fs::create_dir_all(&folder).is_ok() {
+        let mut all: Vec<_> = std::fs::read_dir(&folder).into_iter().flatten().flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+        all.sort();
+        for (_, p) in all.iter().take(all.len().saturating_sub(200)) { let _ = std::fs::remove_file(p); }
+        let _ = std::fs::write(&file, json!({"job": job, "answer": v}).to_string());
+    }
+    Ok((v, false))
 }
 
 fn post(addr: &str, job: &Value) -> Result<Value, Box<dyn std::error::Error>> {

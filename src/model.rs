@@ -11,7 +11,7 @@ impl Trs {
 #[derive(Clone, Debug)]
 pub struct Node { pub name: String, pub parent: Option<usize>, pub rest: Trs }
 
-pub struct Texture { pub w: usize, pub h: usize, pub rgb: Vec<[u8; 3]> }
+pub struct Texture { pub w: usize, pub h: usize, pub px: Vec<[u8; 4]> }
 
 pub struct Shape { pub name: String, pub delta: Vec<Vec3> }
 
@@ -26,6 +26,8 @@ pub struct Mesh {
     pub bind: Arc<Vec<Mat4>>,
     pub tris: Vec<[u32; 3]>,
     pub color: [f32; 3],
+    /// Pixels with less alpha than this are holes; zero for a solid material.
+    pub cut: f32,
     pub texture: Option<usize>,
     pub shapes: Vec<Shape>,
 }
@@ -97,11 +99,27 @@ fn picture(path: &Path, doc: &gltf::Document, i: usize, buffers: &[Vec<u8>]) -> 
         gltf::image::Source::View { view, .. } => buffers.get(view.buffer().index()).and_then(|b| b.get(view.offset()..view.offset() + view.length())).ok_or("image outside its buffer")?.to_vec(),
         gltf::image::Source::Uri { uri, .. } => fetch(path, uri)?,
     };
-    let p = image::load_from_memory(&data)?.to_rgb8();
-    Ok(Texture { w: p.width() as usize, h: p.height() as usize, rgb: p.pixels().map(|x| x.0).collect() })
+    let p = image::load_from_memory(&data)?.to_rgba8();
+    Ok(Texture { w: p.width() as usize, h: p.height() as usize, px: p.pixels().map(|x| x.0).collect() })
 }
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// Many files let every piece of a body point into one long list of vertices. Each piece keeps only its own.
+fn own_vertices(mut m: Mesh) -> Mesh {
+    let n = m.pos.len();
+    m.tris.retain(|t| t.iter().all(|i| (*i as usize) < n));
+    let mut new = vec![u32::MAX; n];
+    let mut used: Vec<usize> = Vec::new();
+    for t in &mut m.tris { for i in t { let k = *i as usize; if new[k] == u32::MAX { new[k] = used.len() as u32; used.push(k); } *i = new[k]; } }
+    if used.len() == n { return Mesh { tris: m.tris.iter().map(|t| t.map(|i| used[i as usize] as u32)).collect(), ..m }; }
+    fn pick<T: Clone>(v: &[T], used: &[usize]) -> Vec<T> { if v.is_empty() { Vec::new() } else { used.iter().map(|i| v[*i].clone()).collect() } }
+    m.pos = pick(&m.pos, &used);
+    m.uv = pick(&m.uv, &used);
+    m.skin = pick(&m.skin, &used);
+    for s in &mut m.shapes { s.delta = pick(&s.delta, &used); }
+    m
+}
 
 impl Model {
     pub fn load(path: &Path) -> Res<Self> {
@@ -134,7 +152,7 @@ impl Model {
             Arc::new(all)
         }).collect();
         // A missing or unknown picture must not stop anyone from animating.
-        let textures = (0..doc.images().len()).map(|i| picture(path, &doc, i, &buffers).unwrap_or(Texture { w: 1, h: 1, rgb: vec![[170; 3]] })).collect();
+        let textures = (0..doc.images().len()).map(|i| picture(path, &doc, i, &buffers).unwrap_or(Texture { w: 1, h: 1, px: vec![[170, 170, 170, 255]] })).collect();
         let mut meshes = Vec::new();
         for n in doc.nodes() {
             let Some(mesh) = n.mesh() else { continue };
@@ -162,12 +180,13 @@ impl Model {
                 }).collect();
                 let pbr = prim.material().pbr_metallic_roughness();
                 let c = pbr.base_color_factor();
-                meshes.push(Mesh {
+                let cut = match prim.material().alpha_mode() { gltf::material::AlphaMode::Opaque => 0.0, gltf::material::AlphaMode::Mask => prim.material().alpha_cutoff().unwrap_or(0.5), gltf::material::AlphaMode::Blend => 0.4 };
+                meshes.push(own_vertices(Mesh {
                     name: n.name().or(mesh.name()).unwrap_or("mesh").to_owned(), node: n.index(),
                     uv: rd.read_tex_coords(0).map(|t| t.into_f32().map(Vec2::from).collect()).unwrap_or_else(|| vec![Vec2::ZERO; pos.len()]),
-                    bind: n.skin().map_or_else(|| still.clone(), |s| binds[s.index()].clone()), pos, skin, tris, color: [c[0], c[1], c[2]],
+                    bind: n.skin().map_or_else(|| still.clone(), |s| binds[s.index()].clone()), pos, skin, tris, color: [c[0], c[1], c[2]], cut: if c[3] < 0.3 { 2.0 } else { cut },
                     texture: pbr.base_color_texture().map(|t| t.texture().source().index()), shapes,
-                });
+                }));
             }
         }
         let mut m = Model { nodes, order, is_bone, meshes, textures, clips: Vec::new() };
