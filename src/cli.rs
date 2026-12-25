@@ -40,8 +40,8 @@ pub const COMMANDS: &[Command] = &[
         SNAP,
         opt("style", Text("name|file.json"), "how it feels: anime, heavy, gentle or your own numbers; see the guide"),
         opt("brain", Text("none|host:port"), "plain curves, or another motion brain that listens there; by default the one of this program"),
-        opt("steps", Number(1.0, 100.0), "how long the brain thinks; 10 by default, 4 for a quick draft"),
-        opt("follow", Number(0.0, 10.0), "how hard the brain is pulled to the keys; 1 by default"),
+        opt("steps", Number(1.0, 100.0), "how long the brain thinks; 10 by default and at most, 4 for a quick draft"),
+        opt("follow", Number(1.0, 3.0), "how hard the brain is pulled to the keys; 1 by default, more takes twice the time"),
         TRACE]] },
     Command { name: "pose", files: &["model.glb", "keys.json", "out.glb"], about: "single poses from a few hints, pose number n at second n", opts: &[&[opt("show", Text("out.jpg"), "every pose from two sides"), TRACE]] },
     Command { name: "fix", files: &["model.glb", "out.glb"], about: "clean an existing clip: feet, elbows, snaps, hair and cloth", opts: &[CLIP, &[

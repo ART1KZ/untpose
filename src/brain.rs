@@ -11,14 +11,14 @@ fn folder() -> Result<PathBuf, String> {
     std::env::var_os("LIVEBONE_HOME").map(PathBuf::from).or_else(|| std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|h| PathBuf::from(h).join(".livebone"))).ok_or_else(|| "no home folder; name one with LIVEBONE_HOME".into())
 }
 
-/// The brain of this computer, opened once. Without it, how to get it.
-pub fn here() -> Result<&'static Mind, String> {
-    static MIND: OnceLock<Result<Mind, String>> = OnceLock::new();
+/// The brain of this computer, opened once; nothing when there is none. A broken one is an error, not nothing.
+pub fn here() -> Result<Option<&'static Mind>, String> {
+    static MIND: OnceLock<Result<Option<Mind>, String>> = OnceLock::new();
     MIND.get_or_init(|| {
         let path = folder()?.join("ardy.bin");
-        if !path.exists() { return Err("it is not installed: livebone brain get".into()); }
-        Mind::load(&path).map_err(|e| format!("{e}; fetch it anew: livebone brain get"))
-    }).as_ref().map_err(Clone::clone)
+        if !path.exists() { return Ok(None); }
+        Mind::load(&path).map(Some).map_err(|e| format!("{e}; fetch them anew: livebone brain get --accept-license"))
+    }).as_ref().map(Option::as_ref).map_err(Clone::clone)
 }
 
 /// What there is on this computer.
@@ -45,11 +45,13 @@ pub fn get(accepted: bool, from: Option<&Path>) -> Result<String, String> {
             if !done.success() { return Err(format!("{f} did not arrive; say the same again, it goes on where it stopped")); }
         }
     }
-    let to = home.join("ardy.bin");
-    mind::pack(&raw, &to)?;
+    // The new weights take the place of the old ones only when they have been read back and understood.
+    let (to, new) = (home.join("ardy.bin"), home.join(format!("ardy-{}.new", std::process::id())));
+    let tried = mind::pack(&raw, &new).and_then(|_| Mind::load(&new).map(|_| ()));
+    if let Err(e) = tried { let _ = std::fs::remove_file(&new); return Err(format!("{e}; nothing has been changed")); }
+    if let Err(e) = std::fs::rename(&new, &to) { let _ = std::fs::remove_file(&new); return Err(format!("{}: {e}; is another livebone running?", to.display())); }
     // Whoever has the weights has their agreement too.
     for f in ["LICENSE", "README.md"] { let _ = std::fs::copy(raw.join(f), home.join(format!("ardy-{f}"))); }
     if from.is_none() { let _ = std::fs::remove_dir_all(&raw); }
-    Mind::load(&to)?;
     Ok(format!("{}: ready, `livebone move` uses it by itself", to.display()))
 }

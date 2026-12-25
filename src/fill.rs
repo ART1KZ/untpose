@@ -73,16 +73,17 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>,
     if at.windows(2).any(|w| w[1] == w[0]) { return Err("two keys fall on one frame, move them at least 0.034 s apart".into()); }
     let mut why = String::new();
     if !matches!(o.brain, Brain::Nobody) {
-        if n > 300 { return Err(format!("{:.1} s is too long for the motion brain: at most 10 s at a time", n as f32 / FPS).into()); }
+        if n > 301 { return Err(format!("{:.1} s is too long for the motion brain: at most 10 s at a time", n as f32 / FPS).into()); }
         let start = std::time::Instant::now();
         let mut asked = false;
         let mut think = |poses: &[Solved], whole: bool, takes: usize| -> Result<Vec<Motion>, Box<dyn std::error::Error>> {
             // The weights are opened once; without them there is nothing to remember either.
-            let here = match &o.brain { Brain::Here => match crate::brain::here() { Ok(m) => Some(m), Err(e) => { why = e.clone(); return Err(e.into()); } }, _ => None };
+            let here = match &o.brain { Brain::Here => match crate::brain::here()? { Some(m) => Some(m), None => { why = "it is not installed: livebone brain get".to_owned(); return Err(why.clone().into()); } }, _ => None };
             let mut job = json!({"frames": n, "roles": solve::roles(), "seed": o.seed, "takes": takes, "steps": o.steps, "follow": o.follow, "brain": 4, "keys":
                 poses.iter().zip(&at).map(|(p, f)| json!({"frame": f, "root": p.root.to_array(), "rotations": p.world.iter().map(|q| q.to_array()).collect::<Vec<_>>(),
                     "points": p.points, "turns": p.turns, "heading": p.heading, "whole": whole})).collect::<Vec<_>>()});
             if let Brain::At(b) = &o.brain { job["at"] = json!(b); }
+            if let Some(m) = here { job["weights"] = json!(m.sum); }
             remembered(&job.to_string(), || {
                 asked = true;
                 match (&o.brain, here) {
@@ -157,6 +158,7 @@ fn remembered(job: &str, ask: impl FnOnce() -> Result<Vec<Motion>, Box<dyn std::
     let file = folder.join(format!("{:016x}.json", h.finish()));
     if let Some(v) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<(String, Vec<Motion>)>(&b).ok()).filter(|v| v.0 == job) { return Ok(v.1); }
     let v = ask()?;
+    if v.iter().any(|m| m.root.iter().flatten().chain(m.rotations.iter().flatten().flatten()).any(|x| !x.is_finite())) { return Err("the motion brain answered with something that is no motion; fetch its weights anew: livebone brain get --accept-license".into()); }
     // A cache is only a convenience: when the disk says no, the answer is still good.
     if std::fs::create_dir_all(&folder).is_ok() {
         let mut all: Vec<_> = std::fs::read_dir(&folder).into_iter().flatten().flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();

@@ -182,11 +182,11 @@ struct Layer { ask: Linear, tell: Linear, up: Linear, down: Linear, one: Norm, t
 pub struct Tower { layers: Vec<Layer>, heads: usize, past_only: bool }
 
 impl Tower {
-    pub fn load(s: &Store, name: &str, count: usize, heads: usize, past_only: bool) -> Result<Tower, String> {
+    pub fn load(s: &Store, name: &str, count: usize, heads: usize, width: usize, past_only: bool) -> Result<Tower, String> {
         let layers = (0..count).map(|i| {
             let n = |x: &str| format!("{name}.layers.{i}.{x}");
-            let norm = |x: &str| -> Result<Norm, String> { Ok(Norm { w: s.plain(&n(&format!("{x}.weight")))?, b: s.plain(&n(&format!("{x}.bias")))? }) };
-            Ok(Layer { ask: s.linear_by(&n("self_attn.in_proj_weight"), &n("self_attn.in_proj_bias"))?, tell: s.linear(&n("self_attn.out_proj"))?, up: s.linear(&n("linear1"))?, down: s.linear(&n("linear2"))?, one: norm("norm1")?, two: norm("norm2")? })
+            let norm = |x: &str| -> Result<Norm, String> { Ok(Norm { w: s.row(&n(&format!("{x}.weight")), width)?, b: s.row(&n(&format!("{x}.bias")), width)? }) };
+            Ok(Layer { ask: s.sized(s.linear_by(&n("self_attn.in_proj_weight"), &n("self_attn.in_proj_bias"))?, "self_attn", width, width * 3)?, tell: s.linear(&n("self_attn.out_proj"), width, width)?, up: s.linear(&n("linear1"), width, width * 2)?, down: s.linear(&n("linear2"), width * 2, width)?, one: norm("norm1")?, two: norm("norm2")? })
         }).collect::<Result<_, String>>()?;
         Ok(Tower { layers, heads, past_only })
     }
@@ -252,9 +252,15 @@ pub fn place(at: f32, width: usize) -> Vec<f32> {
 }
 
 /// Weights of our own form: a list of names, then the numbers, read by the system only where they are needed.
-pub struct Store { map: &'static [u8], list: std::collections::HashMap<String, (usize, usize, usize, bool)> }
+pub struct Store { map: &'static [u8], pub sum: u64, list: std::collections::HashMap<String, (usize, usize, usize, bool)> }
 
-const MARK: &[u8; 8] = b"livebn02";
+const MARK: &[u8; 8] = b"livebn03";
+
+/// Bits do fall over on a disk, and a network with broken weights still answers. The whole file is read in a few hundredths of a second.
+fn checksum(d: &[u8]) -> u64 {
+    let part = |c: &[u8]| c.chunks(8).fold(0xcbf2_9ce4_8422_2325u64, |h, x| { let mut b = [0u8; 8]; b[..x.len()].copy_from_slice(x); (h ^ u64::from_le_bytes(b)).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29) });
+    d.par_chunks(1 << 20).map(part).collect::<Vec<_>>().into_iter().fold(d.len() as u64, |h, x| (h ^ x).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(31))
+}
 
 impl Store {
     pub fn open(path: &std::path::Path) -> Result<Store, String> {
@@ -262,13 +268,15 @@ impl Store {
         let f = std::fs::File::open(path).map_err(|e| bad(&e))?;
         // SAFETY: the file is only ever replaced as a whole, never written in place.
         let map = unsafe { memmap2::Mmap::map(&f) }.map_err(|e| bad(&e))?;
-        if map.len() < 16 || &map[..8] != MARK { return Err(bad(&"these are not weights of this program")); }
+        if map.len() < 24 || &map[..8] != MARK { return Err(bad(&"these are not weights for this version")); }
+        let sum = u64::from_le_bytes(map[map.len() - 8..].try_into().unwrap());
+        if checksum(&map[..map.len() - 8]) != sum { return Err(bad(&"the weights are damaged")); }
         let n = u64::from_le_bytes(map[8..16].try_into().unwrap()) as usize;
-        let list: std::collections::HashMap<String, (usize, usize, usize, bool)> = map.get(16..16 + n).and_then(|b| serde_json::from_slice(b).ok()).ok_or_else(|| bad(&"the list of the weights is broken"))?;
+        let list: std::collections::HashMap<String, (usize, usize, usize, bool)> = map.get(16..n.saturating_add(16)).and_then(|b| serde_json::from_slice(b).ok()).ok_or_else(|| bad(&"the list of the weights is broken"))?;
         let end = |&(at, a, b, full): &(usize, usize, usize, bool)| at.saturating_add(if full { a.saturating_mul(b).saturating_mul(4) } else { size(a, b).saturating_mul(2) });
-        if list.values().any(|x| x.1 > 1 << 24 || x.2 > 1 << 24 || end(x) > map.len() || x.0 % 64 != 0) { return Err(bad(&"the weights are cut short")); }
+        if list.values().any(|x| x.1 > 1 << 24 || x.2 > 1 << 24 || end(x) > map.len() - 8 || x.0 % 64 != 0) { return Err(bad(&"the weights are cut short")); }
         // It stays for as long as the program runs.
-        Ok(Store { map: Box::leak(Box::new(map)), list })
+        Ok(Store { map: Box::leak(Box::new(map)), sum, list })
     }
 
     pub fn plain(&self, name: &str) -> Result<&'static [f32], String> {
@@ -285,9 +293,12 @@ impl Store {
         Ok(Linear::new(inn, out, w, self.plain(bias)?))
     }
 
-    pub fn linear(&self, name: &str) -> Result<Linear, String> { self.linear_by(&format!("{name}.weight"), &format!("{name}.bias")) }
+    /// A layer that takes and gives so many numbers; one of another size belongs to another network.
+    pub fn linear(&self, name: &str, inn: usize, out: usize) -> Result<Linear, String> { self.sized(self.linear_by(&format!("{name}.weight"), &format!("{name}.bias"))?, name, inn, out) }
+    fn sized(&self, l: Linear, name: &str, inn: usize, out: usize) -> Result<Linear, String> { if (l.inn, l.out) == (inn, out) { Ok(l) } else { Err(format!("'{name}' of these weights has another size: they belong to another network")) } }
+    pub fn row(&self, name: &str, n: usize) -> Result<&'static [f32], String> { self.plain(name).and_then(|x| if x.len() == n { Ok(x) } else { Err(format!("'{name}' of these weights has another size: they belong to another network")) }) }
 
-    /// Writes a new file beside the old one and then puts it in its place.
+    /// Writes a file of weights. Nobody may be reading it: whoever replaces one writes beside it and renames.
     pub fn write(path: &std::path::Path, parts: Vec<(String, usize, usize, Part)>) -> std::io::Result<()> {
         use std::io::Write;
         let mut list = std::collections::BTreeMap::new();
@@ -299,8 +310,7 @@ impl Store {
         lay(&mut list, room, &mut at);
         let mut head = serde_json::to_vec(&list)?;
         head.resize(room - 16, b' ');
-        let new = path.with_extension("new");
-        let mut f = std::io::BufWriter::new(std::fs::File::create(&new)?);
+        let mut f: Vec<u8> = Vec::with_capacity(at + 8);
         f.write_all(MARK)?;
         f.write_all(&(head.len() as u64).to_le_bytes())?;
         f.write_all(&head)?;
@@ -308,8 +318,9 @@ impl Store {
             match p { Part::Full(v) => for x in v { f.write_all(&x.to_le_bytes())?; }, Part::Half(v) => for x in v { f.write_all(&x.to_le_bytes())?; } }
             f.write_all(&[0u8; 64][..p.bytes().next_multiple_of(64) - p.bytes()])?;
         }
-        f.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-        std::fs::rename(new, path)
+        let sum = checksum(&f);
+        f.write_all(&sum.to_le_bytes())?;
+        std::fs::write(path, f)
     }
 }
 
@@ -354,9 +365,13 @@ mod tests {
     fn a_broken_file_is_refused() {
         let p = std::env::temp_dir().join(format!("livebone-net-{}.bin", std::process::id()));
         Store::write(&p, vec![("a".into(), 3, 1, Part::Full(vec![1.0, 2.0, 3.0])), ("b.weight".into(), 2, 3, Part::Half(panels(&[1.0; 6], 2, 3)))]).unwrap();
-        { let s = Store::open(&p).unwrap(); assert_eq!(s.plain("a").unwrap(), [1.0, 2.0, 3.0]); assert!(s.plain("b.weight").is_err() && s.linear("b").is_err()); }
+        { let s = Store::open(&p).unwrap(); assert_eq!(s.plain("a").unwrap(), [1.0, 2.0, 3.0]); assert!(s.plain("b.weight").is_err() && s.linear("b", 2, 3).is_err() && s.row("a", 4).is_err()); }
         let q = p.with_extension("cut");
         let b = std::fs::read(&p).unwrap();
+        let mut hurt = b.clone();
+        hurt[b.len() / 2] ^= 4;
+        std::fs::write(&q, &hurt).unwrap();
+        assert!(Store::open(&q).is_err_and(|e| e.contains("damaged")));
         for n in [0, 7, 15, 40, b.len() - 100] { std::fs::write(&q, &b[..n]).unwrap(); assert!(Store::open(&q).is_err(), "{n}"); }
     }
 }
@@ -371,13 +386,13 @@ mod speed {
         let l = s.linear_by("denoiser.root_model.seqTransEncoder.layers.0.self_attn.in_proj_weight", "denoiser.root_model.seqTransEncoder.layers.0.self_attn.in_proj_bias").unwrap();
         for rows in [24, 48, 84, 168] {
             let (x, mut y, mut p) = (vec![0.5f32; rows * l.inn], Vec::new(), Vec::new());
-            for w in [way(false), Way::Wide, Way::Fast] {
+            for w in [way(false), way(true), Way::Plain] {
                 let t = std::time::Instant::now();
                 for _ in 0..40 { l.by(&x, w, &mut y, &mut p); }
                 println!("{rows} rows {w:?}: {:.0} billion a second", 40.0 * (rows * l.inn * l.out) as f64 / t.elapsed().as_secs_f64() / 1e9);
             }
         }
-        let t = Tower::load(&s, "denoiser.root_model.seqTransEncoder", 8, 8, false).unwrap();
+        let t = Tower::load(&s, "denoiser.root_model.seqTransEncoder", 8, 8, 1024, false).unwrap();
         for seqs in [1, 3] {
             let rows = 27 * seqs;
             let mut x = vec![0.5f32; rows * 1024];

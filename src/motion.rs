@@ -54,13 +54,18 @@ pub fn settle(m: &Model, r: &Rig, c: &mut Clip) {
     let hips = r.roles["hips"];
     let above = |p: &crate::model::Pose| m.nodes[hips].parent.map_or(glam::Mat4::IDENTITY, |k| World::of(m, p).m[k]);
     let path: Vec<Vec3> = c.frames.iter().map(|p| World::of(m, p).at(hips)).collect();
+    // Only where it trembles: elsewhere a sharp move is meant to be sharp.
+    let mut bad = crate::check::shaking(&path, c.fps, r.height).0;
+    if let Some(head) = r.get("head") { let at: Vec<Vec3> = c.frames.iter().map(|p| World::of(m, p).at(head)).collect(); for (a, b) in bad.iter_mut().zip(crate::check::shaking(&at, c.fps, r.height).0) { *a |= b; } }
+    let far = 0.25 * c.fps;
+    let much: Vec<f32> = (0..bad.len()).map(|f| { let d = (0..bad.len()).filter(|k| bad[*k]).map(|k| k.abs_diff(f)).min().map_or(f32::MAX, |d| d as f32); let x = (2.0 - d / far).clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) }).collect();
     let up: Vec<glam::Mat4> = c.frames.iter().map(above).collect();
-    for ((p, x), up) in c.frames.iter_mut().zip(even_path(&path, HEAVY / c.fps)).zip(up) { p.local[hips].t = up.inverse().transform_point3(x); }
+    for ((p, x), up) in c.frames.iter_mut().zip(path.iter().zip(even_path(&path, HEAVY / c.fps)).zip(&much).map(|((a, b), u)| a.lerp(b, *u))).zip(up) { p.local[hips].t = up.inverse().transform_point3(x); }
     let back = |role: &str| ["hips", "spine", "chest", "upperchest", "neck", "head"].contains(&role.split_once('.').map_or(role, |x| x.0));
     for (_, &b) in r.roles.iter().filter(|(k, _)| back(k)) {
         let mut last = c.frames[0].local[b].r;
         let q: Vec<Quat> = c.frames.iter().map(|p| { let q = p.local[b].r; last = if q.dot(last) < 0.0 { -q } else { q }; last }).collect();
-        for (p, q) in c.frames.iter_mut().zip(even_turns(&q, HEAVY / c.fps)) { p.local[b].r = q; }
+        for ((p, q), u) in c.frames.iter_mut().zip(even_turns(&q, HEAVY / c.fps)).zip(&much) { p.local[b].r = p.local[b].r.slerp(q, *u); }
     }
 }
 

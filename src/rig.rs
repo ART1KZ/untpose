@@ -78,6 +78,20 @@ impl Rig {
         }
         if lo > hi { for i in 0..m.nodes.len() { lo = lo.min(at(i).y); hi = hi.max(at(i).y); } }
         let height = (hi - lo).max(1e-3);
+        // A foot that only follows the leg from outside, as a goal of the program that made it, does not hang on it: here the leg
+        // ends before it. What the shape cannot mend is told.
+        let held = |c: usize, top: usize| { let mut k = Some(c); while let Some(p) = k { if p == top { return true; } k = m.nodes[p].parent; } false };
+        let mut torn = None;
+        for (up, end) in [("forearm", "hand"), ("shin", "foot")] { for s in ["l", "r"] {
+            let (Some(&u), Some(&e)) = (roles.get(&format!("{up}.{s}")), roles.get(&format!("{end}.{s}"))) else { continue };
+            if !held(e, u) { torn = Some(format!("the bones of this model are not joined: '{}' does not hold '{}'. Export it with a connected skeleton", m.nodes[u].name, m.nodes[e].name)); roles.remove(&format!("{end}.{s}")); }
+        } }
+        // A limb whose last bone goes by a name of its own, "palm" or "claw": it is the one that carries most of what follows.
+        for (up, end) in [("forearm", "hand"), ("shin", "foot")] { for s in ["l", "r"] {
+            let (Some(&u), false) = (roles.get(&format!("{up}.{s}")), roles.contains_key(&format!("{end}.{s}"))) else { continue };
+            let size = |c: usize| (0..m.nodes.len()).filter(|i| { let mut k = Some(*i); while let Some(p) = k { if p == c { return true; } k = m.nodes[p].parent; } false }).count();
+            if let Some(c) = (0..m.nodes.len()).filter(|c| m.is_bone[*c] && m.nodes[*c].parent == Some(u) && !roles.values().any(|r| r == c)).max_by_key(|c| size(*c)) { roles.insert(format!("{end}.{s}"), c); }
+        } }
         // Names are the quick way. Where they leave a person incomplete, the shape of the skeleton tells the rest.
         if !shape::MAIN.iter().all(|r| roles.contains_key(*r)) {
             if let Some(body) = shape::human(m, &world, lo, height, &roles) {
@@ -88,6 +102,7 @@ impl Rig {
                 for (k, i) in body { if !finger(&k) || !roles.contains_key(&k) { roles.insert(k, i); } }
             }
         }
+        if let (Some(why), false) = (torn, shape::MAIN.iter().all(|r| roles.contains_key(*r))) { return Err(why); }
         backbone(m, &mut roles);
         // Programs made for people call the front legs of a horse arms. Hands that stand on the ground are
         // feet, and such legs have joints people have no names for: all four are found by their shape.
@@ -167,8 +182,8 @@ impl Rig {
         let used: std::collections::BTreeSet<usize> = roles.values().copied().chain(within).chain(legs.iter().flat_map(|l| l.bones.iter().copied())).collect();
         let loose = (0..m.nodes.len()).filter(|i| m.is_bone[*i] && !used.contains(i)).collect();
         // The ground is where the soles are. A staff may reach below them, and a figure may stand on a base of its own.
-        let lo = feet.iter().map(|f| f.2).fold(f32::MAX, f32::min).max(lo);
-        let lo = if feet.len() == 2 && legs.len() == 2 && lo < f32::MAX { lo } else { hi - height };
+        let soles = feet.iter().map(|f| f.2).fold(f32::MAX, f32::min);
+        let lo = if feet.len() == 2 && legs.len() == 2 && at(hips).y - soles > (at(hips).y - lo) * 0.6 { soles.max(lo) } else { lo };
         let size = if kind == "biped" { height } else { (max - min).max_element().max(height) };
         if at(hips).y - lo < height * 0.05 { return Err(format!("the pelvis is {:.2} m above the lowest skin of a body {height:.2} m high: the rest pose of this file is broken or most of its skin is invisible", at(hips).y - lo)); }
         // Nobody is taller than a house or smaller than a cup: such a file only counts in other units.

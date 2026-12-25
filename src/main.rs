@@ -243,7 +243,7 @@ fn run() -> Res<()> {
             if let (Some(p), Some(node)) = (&thing, held) { plan.second = whole::Second::of(&m, &r, p, node); }
             plan.within_reach(&m, &r, &clip, &body, &fields);
             let mut notes = whole::solve(&m, &r, &mut clip, &body, &fields, &plan);
-            notes.extend(whole::unasked(&m, &r, &timed, &marks, &clip));
+            notes.extend(whole::unasked(&m, &r, &timed, &marks, &clip, thing.as_ref().filter(|p| p.second.is_some()).map(|p| if p.hand == 'r' { 'l' } else { 'r' })));
             for n in notes { say!("  {n}"); }
             // Hair and cloth settle in every pose for itself.
             for p in &mut clip.frames {
@@ -274,6 +274,7 @@ fn run() -> Res<()> {
             let mut script = make::Script::read(file(1))?;
             let held = match &script.thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
             let who = match a.text("brain").map(String::as_str) { Some("none") => fill::Brain::Nobody, Some(b) => fill::Brain::At(b.to_owned()), None => fill::Brain::Here };
+            if a.text("style").is_some() && a.text("snap").is_some() { return Err("--snap is a part of a style: say one of them".into()); }
             let style = match a.text("style") { Some(w) => style::Style::read(w)?, None if a.text("snap").is_some() => style::Style::even(a.num("snap", 0.0)), None => script.style.unwrap_or_default() };
             let wish = make::Wish { style, take: a.text("take").map(|_| a.num("take", 1.0) as usize), fill: fill::Options { seed: a.num("seed", 1.0) as u64, takes: a.num("takes", 3.0) as usize, steps: a.num("steps", 10.0) as u32, follow: a.num("follow", 1.0), brain: who } };
             trace.step("load", &m, &r, None);
@@ -286,6 +287,7 @@ fn run() -> Res<()> {
                 let Some((from, to, by)) = made.found.iter().find_map(|p| p.time) else { break };
                 let zero = script.keys[0].t;
                 script.stretch(from + zero, to + zero, by.min(1.6));
+                if script.keys[script.keys.len() - 1].t - zero > 10.0 { say!("  more time would make it longer than the 10 s the motion brain can think of; it stays as it is"); break; }
                 say!("  more time from {:.2} to {:.2} s; keys now at {}", from + zero, to + zero, script.keys.iter().map(|k| format!("{:.2}", k.t)).collect::<Vec<_>>().join(", "));
                 made = make::make(&m, &r, &script, held, &wish, &body, &fields, &trace)?;
             }
@@ -337,7 +339,7 @@ fn run() -> Res<()> {
             arms::unsnap(&r, &mut clip);
             if shaking { motion::settle(&m, &r, &mut clip); }
             // Rhythm before contacts: feet and flight are cleaned for the time that will be seen.
-            if !looped { let whole = [0, clip.frames.len() - 1]; if let Some((_, n)) = style::act(&m, &r, &mut clip, &mut [], &whole, &[None, Some(1.0)], &style::Style::even(a.num("snap", 0.0))) { say!("  {n}"); } }
+            if a.text("snap").is_some() { let whole = [0, clip.frames.len() - 1]; if let Some((_, n)) = style::act(&m, &r, &mut clip, &mut [], &whole, &[None, Some(1.0)], &style::Style::even(a.num("snap", 0.0))) { say!("  {n}"); } else { say!("  a clip of {} frames is too short for a rhythm", clip.frames.len()); } }
             if let Some(shape) = a.text("hands") {
                 let k = solve::Key { grip_l: Some(shape.clone()), grip_r: Some(shape.clone()), ..Default::default() };
                 make::hands(&m, &r, &mut clip, &[k.clone(), solve::Key { t: 1e6, ..k }])?;

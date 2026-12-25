@@ -45,10 +45,10 @@ fn joint(role: &str) -> usize { SKELETON.iter().position(|j| j.0 == role).expect
 struct Half { text: &'static [f32], time: [Linear; 2], heading: Linear, before: &'static [f32], tower: Tower, out: Linear }
 
 impl Half {
-    fn load(s: &Store, name: &str) -> Result<Half, String> {
+    fn load(s: &Store, name: &str, out: usize) -> Result<Half, String> {
         let n = |x: &str| format!("denoiser.{name}.{x}");
-        Ok(Half { text: s.plain(&n("embed_text.bias"))?, time: [s.linear(&n("embed_timestep.time_embed.0"))?, s.linear(&n("embed_timestep.time_embed.2"))?], heading: s.linear(&n("linear_first_heading_angle"))?,
-            before: s.plain(&n("learned_prefix_embedding.embedding.weight"))?, tower: Tower::load(s, &n("seqTransEncoder"), 8, 8, false)?, out: s.linear(&n("output_linear"))? })
+        Ok(Half { text: s.row(&n("embed_text.bias"), WIDTH)?, time: [s.linear(&n("embed_timestep.time_embed.0"), WIDTH, WIDTH)?, s.linear(&n("embed_timestep.time_embed.2"), WIDTH, WIDTH)?], heading: s.linear(&n("linear_first_heading_angle"), 2, WIDTH)?,
+            before: s.row(&n("learned_prefix_embedding.embedding.weight"), 3 * WIDTH)?, tower: Tower::load(s, &n("seqTransEncoder"), 8, 8, WIDTH, false)?, out: s.linear(&n("output_linear"), WIDTH, out)? })
     }
 
     /// `x` holds the tokens of all sequences in a row, `at` their places relative to the first new one.
@@ -77,13 +77,14 @@ impl Half {
 /// Middle and spread of every number the network was taught with.
 struct Scale { mean: Vec<f32>, wide: Vec<f32> }
 impl Scale {
-    fn load(s: &Store, name: &str) -> Result<Scale, String> { Ok(Scale { mean: s.plain(&format!("{name}.mean"))?.to_vec(), wide: s.plain(&format!("{name}.std"))?.iter().map(|x| (x * x + 1e-5).sqrt()).collect() }) }
+    fn load(s: &Store, name: &str, n: usize) -> Result<Scale, String> { Ok(Scale { mean: s.row(&format!("{name}.mean"), n)?.to_vec(), wide: s.row(&format!("{name}.std"), n)?.iter().map(|x| (x * x + 1e-5).sqrt()).collect() }) }
     fn part(&self, r: &[std::ops::Range<usize>]) -> Scale { let cut = |v: &[f32]| r.iter().flat_map(|r| v[r.clone()].iter().copied()).collect(); Scale { mean: cut(&self.mean), wide: cut(&self.wide) } }
     fn small(&self, i: usize, x: f32) -> f32 { (x - self.mean[i]) / self.wide[i] }
     fn real(&self, i: usize, x: f32) -> f32 { x * self.wide[i] + self.mean[i] }
 }
 
-pub struct Mind { first: Half, second: Half, old_way: Linear, new_way: Linear, old_body: Linear, new_body: Linear, later: Linear, near: [Linear; 2], tower: Tower, out: Linear, frame: Scale, local: Scale, token: Scale }
+pub struct Mind { /// Which weights these are.
+    pub sum: u64, first: Half, second: Half, old_way: Linear, new_way: Linear, old_body: Linear, new_body: Linear, later: Linear, near: [Linear; 2], tower: Tower, out: Linear, frame: Scale, local: Scale, token: Scale }
 
 /// What the keys say, frame by frame: a number and whether anything is known.
 struct Seen { what: Vec<f32>, known: Vec<bool>, frames: usize }
@@ -95,13 +96,15 @@ pub struct Will { pub steps: usize, pub follow: f32 }
 impl Mind {
     pub fn load(path: &Path) -> Result<Mind, String> {
         let s = Store::open(path)?;
-        let all = Scale::load(&s, "motion")?;
-        let d = |x: &str| s.linear(&format!("denoiser.{x}"));
-        let t = |x: &str| s.linear(&format!("pose_net.decoder.{x}"));
-        Ok(Mind { first: Half::load(&s, "root_model")?, second: Half::load(&s, "body_model")?,
-            old_way: d("global_root_hybrid_proj")?, new_way: d("global_root_hybrid_constraints_proj")?, old_body: d("local_root_hybrid_proj")?, new_body: d("local_root_hybrid_constraints_proj")?, later: d("future_constraints_proj")?,
-            near: [t("input_proj")?, t("external_cond_blocks.0")?], tower: Tower::load(&s, "pose_net.decoder.seqTransEncoder", 8, 4, true)?, out: t("output_proj")?,
-            frame: all.part(&[0..5, 9..9 + BODY]), local: all.part(std::slice::from_ref(&(5..9))), token: Scale::load(&s, "post_quantization")? })
+        let all = Scale::load(&s, "motion", FRAME + 4)?;
+        let d = |x: &str, inn: usize| s.linear(&format!("denoiser.{x}"), inn, WIDTH);
+        let t = |x: &str, inn: usize, out: usize| s.linear(&format!("pose_net.decoder.{x}"), inn, out);
+        let said = (BODY + FRAME) * FRAMES;
+        const NARROW: usize = 512;
+        Ok(Mind { sum: s.sum, first: Half::load(&s, "root_model", WAY)?, second: Half::load(&s, "body_model", LATENT)?,
+            old_way: d("global_root_hybrid_proj", TOKEN)?, new_way: d("global_root_hybrid_constraints_proj", TOKEN + said)?, old_body: d("local_root_hybrid_proj", 4 * FRAMES + LATENT)?, new_body: d("local_root_hybrid_constraints_proj", 4 * FRAMES + LATENT + said)?, later: d("future_constraints_proj", WAY + said)?,
+            near: [t("input_proj", LATENT, NARROW)?, t("external_cond_blocks.0", NARROW + 4 * FRAMES, NARROW)?], tower: Tower::load(&s, "pose_net.decoder.seqTransEncoder", 8, 4, NARROW, true)?, out: t("output_proj", NARROW, (4 + BODY) * FRAMES)?,
+            frame: all.part(&[0..5, 9..9 + BODY]), local: all.part(std::slice::from_ref(&(5..9))), token: Scale::load(&s, "post_quantization", LATENT)? })
     }
 
     /// The numbers the keys fix. Hands and feet are told with their turn: that is how the network has learned to hear them.
@@ -210,8 +213,9 @@ impl Mind {
     pub fn invent(&self, keys: &[Solved], at: &[usize], frames: usize, whole: bool, takes: usize, will: Will, noise: &(dyn Fn(usize, usize, usize) -> Vec<f32> + Sync)) -> Vec<Motion> {
         let said = self.seen(keys, at, frames, whole);
         let nothing = Seen { what: vec![0.0; said.what.len()], known: vec![false; said.what.len()], frames };
-        let face = keys[0].world[0] * Vec3::Z;
-        let heading = face.x.atan2(face.z);
+        // From hip to hip, as in every key: a body that bends double still faces where it stands.
+        let across = keys[0].world[0] * (Vec3::from(SKELETON[joint("thigh.r")].2) - Vec3::from(SKELETON[joint("thigh.l")].2));
+        let heading = across.z.atan2(-across.x);
         let mut x: Vec<Vec<f32>> = vec![Vec::new(); takes];
         let mut gone = vec![Vec3::ZERO; takes];
         let twice = will.follow > 1.0;

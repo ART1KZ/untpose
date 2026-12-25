@@ -90,14 +90,10 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
     // centimetres of it at once.
     for role in ["hips", "head"] {
         let Some(b) = r.get(role) else { continue };
-        let at: Vec<Vec3> = w.iter().map(|w| w.at(b)).collect();
-        let k = ((c.fps / 30.0).round() as usize).max(1);
-        // What is left of a frame when the way between its neighbours is taken away.
-        let off: Vec<Vec3> = (0..n).map(|f| if f < k || f + k >= n { Vec3::ZERO } else { at[f] - (at[f - k] + at[f + k]) * 0.5 }).collect();
-        let least = 0.007 * r.height / 1.65;
-        let turns: Vec<bool> = (0..n).map(|f| f >= k && off[f].length() > least && off[f - k].length() > least && off[f].normalize().dot(off[f - k].normalize()) < -0.5).collect();
+        let (turns, off) = shaking(&w.iter().map(|w| w.at(b)).collect::<Vec<_>>(), c.fps, r.height);
         let many = turns.iter().filter(|x| **x).count();
-        if many < 2 * k { continue; }
+        if many * 30 < 2 * c.fps as usize { continue; }
+        let at: Vec<Vec3> = w.iter().map(|w| w.at(b)).collect();
         let (f, d) = (0..n).filter(|f| turns[*f]).map(|f| (f, off[f].length() * 2.0)).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
         add(&mut out, "shakes", if role == "hips" { "the body" } else { "the head" }.into(), f, d * cm, "cm to and fro", "run fix; if it stays, give the landing more time or take another --seed", at[f]);
         if let Some(p) = out.last_mut() { p.frames = many; }
@@ -171,6 +167,17 @@ pub fn sharpest(m: &Model, r: &Rig, c: &Clip) -> Option<(String, usize, f32)> {
     r.roles.iter().filter(|(k, _)| !k.contains(|c: char| c.is_ascii_digit()) && !k.starts_with("eye")).flat_map(|(k, b)| w.windows(2).enumerate().map(move |(f, x)| (k.clone(), f + 1, x[0].rot(*b).angle_between(x[1].rot(*b)).to_degrees()))).max_by(|a, b| a.2.total_cmp(&b.2))
 }
 
+/// Where a path trembles, and how far every frame is off the way between its neighbours. A strike speeds up and brakes, a hop
+/// bounces, but both take several frames for it; a tremble is pushed the other way in every single one.
+pub fn shaking(at: &[Vec3], fps: f32, height: f32) -> (Vec<bool>, Vec<Vec3>) {
+    let n = at.len();
+    let k = ((fps / 30.0).round() as usize).max(1);
+    let off: Vec<Vec3> = (0..n).map(|f| if f < k || f + k >= n { Vec3::ZERO } else { at[f] - (at[f - k] + at[f + k]) * 0.5 }).collect();
+    let least = 0.007 * height / 1.65;
+    let against = |a: Vec3, b: Vec3| a.length() > least && b.length() > least && a.normalize().dot(b.normalize()) < -0.5;
+    ((0..n).map(|f| f >= k && f + k < n && against(off[f - k], off[f]) && against(off[f], off[f + k])).collect(), off)
+}
+
 impl Problem {
     /// How much it hurts the eye: a deep or long miss more than a short one.
     pub fn weight(&self) -> f32 { (1.0 + self.amount / if self.unit.starts_with("cm") { 3.0 } else if self.unit.starts_with("times") { 0.5 } else { 60.0 }) * (self.frames as f32).sqrt().min(5.0) }
@@ -195,3 +202,17 @@ fn touching(m: &Model, r: &Rig) -> Vec<(String, Vec<(usize, Vec3)>)> {
     }).collect()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::shaking;
+    use glam::Vec3;
+    #[test]
+    fn a_hop_is_no_tremble() {
+        let up = |y: &[f32]| y.iter().map(|y| Vec3::Y * *y * 0.01).collect::<Vec<_>>();
+        let any = |v: &[f32]| shaking(&up(v), 30.0, 1.65).0.contains(&true);
+        assert!(!any(&[102.0, 100.0, 96.0, 92.0, 94.0, 107.0, 135.0, 152.0, 160.0, 162.0, 165.0, 164.0, 150.0, 130.0, 112.0, 102.0, 97.0, 96.0]));
+        assert!(any(&[71.0, 64.0, 60.0, 57.0, 54.0, 50.0, 47.0, 49.0, 46.0, 48.0, 47.0, 45.0, 46.0]));
+        // One frame that is out of place pushes both ways only once.
+        assert!(!any(&[90.0, 90.0, 90.0, 90.4, 90.0, 90.0, 90.0]));
+    }
+}

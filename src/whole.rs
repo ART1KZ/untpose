@@ -670,7 +670,7 @@ impl Second {
 }
 
 /// What the motion does at a key although nobody asked for it, when it is large enough to look like a mistake.
-pub fn unasked(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], c: &Clip) -> Vec<String> {
+pub fn unasked(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], c: &Clip, busy: Option<char>) -> Vec<String> {
     let rest = World::of(m, &m.rest());
     let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
     let mut out = Vec::new();
@@ -683,6 +683,7 @@ pub fn unasked(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], c: &Clip) -> V
     }
     // Arms swing by themselves, but a hand that stays up says something, and nobody wanted to say it.
     for (side, name) in [("l", "left"), ("r", "right")] {
+        if busy.is_some_and(|b| side.starts_with(b)) { continue; }
         let (Some(hand), Some(arm)) = (r.get(&format!("hand.{side}")), r.get(&format!("arm.{side}"))) else { continue };
         let spoken: Vec<usize> = keys.iter().zip(marks).filter(|(k, _)| if side == "l" { k.hand_l.is_some() } else { k.hand_r.is_some() }).map(|x| *x.1).collect();
         let up: Vec<bool> = w.iter().map(|w| w.at(hand).y > w.at(arm).y).collect();

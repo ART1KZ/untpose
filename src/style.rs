@@ -52,8 +52,9 @@ impl Style {
         Ok(s)
     }
 
-    /// A name or a file with the numbers.
+    /// A name, the numbers themselves or a file with them.
     pub fn read(word: &str) -> Res<Style> {
+        if word.trim_start().starts_with('{') { return Style::of(&serde_json::from_str(word).map_err(|e| format!("style: {e}"))?); }
         if !word.ends_with(".json") { return Style::of(&word.into()); }
         Style::of(&serde_json::from_slice(&std::fs::read(word).map_err(|e| format!("{word}: {e}"))?).map_err(|e| format!("{word}: {e}"))?).map_err(|e| format!("{word}: {e}").into())
     }
@@ -97,15 +98,19 @@ fn moments(speed: &[f32], flying: &[bool], at: &[usize], snap: &[f32], hold: &[f
         let raw: Vec<f32> = free.iter().map(|j| (speed[*j].max(mid * 0.05) / mid).powf(-0.55 * s).clamp(1.0 - 0.6 * s, 1.0 + 0.9 * s).ln()).collect();
         let cost: Vec<f32> = (0..raw.len()).map(|k| { let (mut sum, mut all) = (0.0, 0.0); for d in -3i32..=3 { let g = (-(d * d) as f32 / 4.5).exp(); if let Some(x) = usize::try_from(k as i32 + d).ok().and_then(|q| raw.get(q)) { sum += g * x; all += g; } } (sum / all).exp() }).collect();
         // A pose is held right after its key; the way that follows gives the time for it, but never more than it can.
-        let long = hold[i].min(free.len() as f32 * 0.4);
         let own: Vec<f32> = free.iter().map(|j| own(*j)).collect();
-        let slow: Vec<f32> = free.iter().zip(&own).map(|(j, g)| (long * CREEP - (j - a) as f32).clamp(0.0, 1.0) * g).collect();
-        let held: f32 = slow.iter().sum::<f32>() / CREEP;
-        let (mut others, mut fixed) = (0.0, 0.0);
-        for ((c, o), g) in cost.iter().zip(&slow).zip(&own) { others += c * g * (1.0 - o); fixed += (1.0 - g) * (1.0 - o); }
+        let share = |long: f32| -> (Vec<f32>, f32, f32) {
+            let slow: Vec<f32> = free.iter().zip(&own).map(|(j, g)| (long * CREEP - (j - a) as f32).clamp(0.0, 1.0) * g).collect();
+            let held = slow.iter().sum::<f32>() / CREEP;
+            let (mut others, mut fixed) = (0.0, 0.0);
+            for ((c, o), g) in cost.iter().zip(&slow).zip(&own) { others += c * g * (1.0 - o); fixed += (1.0 - g) * (1.0 - o); }
+            (slow, others, (free.len() as f32 - held - fixed) / others.max(1e-4))
+        };
+        let mut long = hold[i].min(free.len() as f32 * 0.4);
+        while long > 0.2 && share(long).2 < 0.35 { long *= 0.7; }
+        let (slow, others, scale) = share(if long > 0.2 { long } else { 0.0 });
         // Too little time to bend: it stays as it was.
-        if others < 1.0 { continue; }
-        let scale = ((free.len() as f32 - held - fixed) / others).max(0.2);
+        if others < 1.0 || scale < 0.2 { continue; }
         let mut t = a as f32;
         for j in a..z {
             t += match free.iter().position(|f| *f == j) { Some(k) => slow[k] / CREEP + (1.0 + own[k] * (cost[k] * scale - 1.0)) * (1.0 - slow[k]), None => 1.0 };

@@ -13,7 +13,11 @@ impl Script {
         let raw: serde_json::Value = serde_json::from_slice(text)?;
         // Parsed piece by piece so that a typo is named instead of "did not match any variant".
         let (keys, thing, mood, style) = if raw.is_array() { (raw, None, None, None) } else { (raw["keys"].clone(), raw.get("prop").cloned(), raw.get("face").cloned(), raw.get("style").cloned()) };
+        // Beyond this a number is a slip of the pen, and what is infinite spoils everything after it.
+        fn wild(v: &serde_json::Value) -> Option<f64> { match v { serde_json::Value::Number(n) => n.as_f64().filter(|x| x.abs() > 1e4), serde_json::Value::Array(a) => a.iter().find_map(wild), serde_json::Value::Object(o) => o.values().find_map(wild), _ => None } }
+        if let Some((i, x)) = keys.as_array().into_iter().flatten().enumerate().find_map(|(i, k)| Some((i, wild(k)?))) { return Err(format!("key {i} holds {x}, which is nowhere near a body; places are in metres, turns in degrees").into()); }
         let mut keys: Vec<Key> = serde_json::from_value(keys)?;
+        if let Some((i, a)) = keys.iter().enumerate().find_map(|(i, k)| Some((i, k.accent.filter(|a| !(0.0..=1.0).contains(a))?))) { return Err(format!("key {i} has the accent {a}, it goes from 0 to 1").into()); }
         if keys.is_empty() { return Err("there are no keys".into()); }
         let thing: Option<prop::Prop> = thing.map(serde_json::from_value).transpose()?;
         if let Some(p) = &thing {
@@ -82,13 +86,17 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         let mut notes = whole::solve(m, r, &mut clip, body, fields, &plan);
         trace.step("whole", m, r, Some(&clip));
         notes.extend(whole::unturned(m, r, &clip, &plan));
-        let odd = whole::unasked(m, r, keys, &marks, &clip);
+        if w.style.plain() && keys.iter().any(|k| k.accent.is_some()) { notes.push("an accent does nothing without a style: say \"style\": \"anime\" or your own".into()); }
+        // The second hand on a handle goes where the thing is.
+        let busy = s.thing.as_ref().filter(|p| p.second.is_some()).map(|p| if p.hand == 'r' { 'l' } else { 'r' });
+        let odd = whole::unasked(m, r, keys, &marks, &clip, busy);
         let strange = odd.len() as f32 * ODD;
         notes.extend(odd);
         notes.extend(styled.map(|x| x.1));
         let when: Vec<f32> = marks.iter().map(|k| *k as f32 / clip.fps).collect();
         notes.extend({ let mut f = mood.unwrap_or_default(); f.shift(-keys[0].t); face::act(m, r, &mut clip, &f)? });
         let chains = cloth::follow(m, r, &mut clip, false, body, fields);
+        if clip.frames.iter().any(|p| p.local.iter().any(|x| !(x.t.is_finite() && x.r.is_finite()))) { return Err("these keys lead to no motion at all: something in them contradicts itself".into()); }
         trace.step("face, cloth", m, r, Some(&clip));
         let found = check::run(m, r, &clip, body);
         trace.step("check", m, r, None);
