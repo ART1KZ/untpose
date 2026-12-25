@@ -7,7 +7,9 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub struct Prop {
     /// "blade" (a curved single-edged sword) or "stick".
-    pub kind: String,
+    #[serde(default)] pub kind: String,
+    /// Or something the model has in its hand already, by the name of its bone.
+    #[serde(default)] pub bone: Option<String>,
     /// All sizes in centimetres.
     #[serde(default = "len")] pub length: f32,
     #[serde(default = "rad")] pub radius: f32,
@@ -40,6 +42,7 @@ pub fn loose_hand(m: &Model, r: &Rig, w: &[World]) -> Option<(usize, Vec<f32>)> 
 pub fn attach(m: &mut Model, r: &Rig, p: &Prop) -> Result<usize, String> {
     // The file may still hold the thing of an earlier motion: this motion has its own.
     for i in 0..m.nodes.len() { if m.nodes[i].name == THING || m.nodes[i].name.starts_with(SECOND) { m.nodes[i].name = format!("{AWAY}-{i}"); m.meshes.retain(|x| x.node != i); } }
+    if let Some(name) = &p.bone { return point(m, r, p, name); }
     let h = Hand::of(m, r, p.hand).ok_or("this rig has no fingers to hold with")?;
     let rest = World::of(m, &m.rest());
     let inv = rest.rot(h.bone).inverse();
@@ -70,6 +73,31 @@ pub fn attach(m: &mut Model, r: &Rig, p: &Prop) -> Result<usize, String> {
         // The place of the other hand is a node of its own: the check looks at it, and a game can aim an arm there.
         let other = if p.hand == 'r' { 'l' } else { 'r' };
         m.nodes.push(Node { name: format!("{SECOND}{other}"), parent: Some(node), rest: Trs { t: Vec3::NEG_Y * down * cm, r: Quat::IDENTITY, s: Vec3::ONE } });
+        m.order.push(node + 1);
+        m.is_bone.push(false);
+    }
+    Ok(node)
+}
+
+/// A thing the model holds already gets a node of its own along it, so that keys can say where it points. Its shape and the
+/// fingers around it stay as they were drawn.
+fn point(m: &mut Model, r: &Rig, p: &Prop, name: &str) -> Result<usize, String> {
+    let known = || if r.things.is_empty() { "this model has nothing in its hands".to_owned() } else { format!("this model holds {}", r.things.iter().map(|t| format!("'{}' in hand.{}", m.nodes[t.bone].name, t.side)).collect::<Vec<_>>().join(", ")) };
+    let t = r.things.iter().find(|t| m.nodes[t.bone].name == name).ok_or_else(|| format!("no '{name}' to hold: {}", known()))?;
+    if t.side != p.hand { return Err(format!("'{name}' is in the other hand: say \"hand\": \"{}\"", t.side)); }
+    let rest = World::of(m, &m.rest());
+    let (hand, inv) = (r.get(&format!("hand.{}", t.side)).ok_or("the hand is gone")?, rest.rot(t.bone).inverse());
+    let [a, b] = t.ends;
+    let along = (a - b).normalize_or(Vec3::Y);
+    let grip = b + along * (rest.at(hand) - b).dot(along);
+    let big = rest.m[t.bone].to_scale_rotation_translation().0.x.abs().max(1e-6);
+    let node = m.nodes.len();
+    m.nodes.push(Node { name: THING.into(), parent: Some(t.bone), rest: Trs { t: rest.m[t.bone].inverse().transform_point3(grip), r: (inv * Quat::from_rotation_arc(Vec3::Y, along)).normalize(), s: Vec3::splat(1.0 / big) } });
+    m.order.push(node);
+    m.is_bone.push(false);
+    if let Some(down) = p.second {
+        let other = if p.hand == 'r' { 'l' } else { 'r' };
+        m.nodes.push(Node { name: format!("{SECOND}{other}"), parent: Some(node), rest: Trs { t: Vec3::NEG_Y * down * r.metre / 100.0, r: Quat::IDENTITY, s: Vec3::ONE } });
         m.order.push(node + 1);
         m.is_bone.push(false);
     }

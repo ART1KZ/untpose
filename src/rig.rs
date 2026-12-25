@@ -29,6 +29,46 @@ pub struct Rig {
     pub loose: Vec<usize>,
     /// The file calls the left side right: it was named by somebody who stood in front of it.
     #[serde(skip)] pub mirrored: bool,
+    /// What the file itself has put into the hands: a staff, a sword, a lamp.
+    #[serde(skip)] pub things: Vec<Thing>,
+}
+
+/// A thing in a hand: the bone that carries it, the hand, and in the rest pose its two far ends, the one that leads first.
+#[derive(Clone, Debug)]
+pub struct Thing { pub side: char, pub bone: usize, pub ends: [Vec3; 2] }
+
+/// Hard to the hand and with no seam to the skin of the arm: that is held. A sleeve, a glove or a finger shares its skin.
+fn things(m: &Model, roles: &BTreeMap<String, usize>, world: &[glam::Mat4], floor: f32, height: f32) -> Vec<Thing> {
+    let used: std::collections::BTreeSet<usize> = roles.values().copied().collect();
+    let main = |s: &[(u32, f32); 4]| s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |x| x.0 as usize);
+    let mut out = Vec::new();
+    for side in ['l', 'r'] {
+        let Some(&hand) = roles.get(&format!("hand.{side}")) else { continue };
+        // A thing may sit on a slot below the hand: what is no thing itself is searched further down.
+        let below = |b: usize| (0..m.nodes.len()).filter(move |i| m.nodes[*i].parent == Some(b));
+        let mut look: Vec<usize> = below(hand).filter(|i| !used.contains(i)).collect();
+        while let Some(bone) = look.pop() {
+            let own: Vec<bool> = (0..m.nodes.len()).map(|i| { let mut k = Some(i); while let Some(p) = k { if p == bone { return true; } k = m.nodes[p].parent; } false }).collect();
+            let (mut skin, mut sewn) = (Vec::new(), false);
+            for (k, mesh) in m.meshes.iter().enumerate() {
+                if mesh.skin.is_empty() { if own[mesh.node] { skin.extend(m.deform(mesh, k, &m.rest(), world)); } continue; }
+                if !mesh.skin.iter().any(|s| own[main(s)]) { continue; }
+                let at = m.deform(mesh, k, &m.rest(), world);
+                skin.extend(mesh.skin.iter().zip(&at).filter(|(s, _)| own[main(s)]).map(|x| *x.1));
+                sewn |= mesh.skin.iter().any(|s| { let w: f32 = s.iter().filter(|x| own[x.0 as usize]).map(|x| x.1).sum(); own[main(s)] && w < 0.95 });
+                sewn |= mesh.tris.iter().any(|t| { let n = t.iter().filter(|i| own[main(&mesh.skin[**i as usize])]).count(); n == 1 || n == 2 });
+            }
+            let at = world[hand].w_axis.truncate();
+            let far = |c: Vec3| skin.iter().copied().max_by(|a, b| a.distance(c).total_cmp(&b.distance(c))).unwrap_or(c);
+            let (a, b) = (far(at), far(far(at)));
+            if sewn || skin.len() < 12 || a.distance(b) < height * 0.07 { look.extend(below(bone).filter(|i| !used.contains(i))); continue; }
+            // A sword leads with the end that is far from the hand; a staff, which reaches the ground, with the upper one.
+            let staff = a.y.min(b.y) - floor < height * 0.12 && (a.y - b.y).abs() > height * 0.35;
+            let ends = if a.y >= b.y || !staff && a.distance(at) > b.distance(at) * 1.4 { [a, b] } else { [b, a] };
+            out.push(Thing { side, bone, ends });
+        }
+    }
+    out
 }
 
 impl Rig {
@@ -42,7 +82,7 @@ impl Rig {
         if min.x > max.x { (min, max) = (Vec3::ZERO, Vec3::ONE); }
         let root = m.order.first().copied().unwrap_or(0);
         let size = (max - min).max_element().max(1e-3);
-        Rig { kind: "no skeleton", roles: BTreeMap::from([("hips".to_owned(), root)]), legs: Vec::new(), forward: Vec3::Z, hinge: BTreeMap::new(), floor: min.y, hip_height: size * 0.5, height: (max.y - min.y).max(1e-3), metre: 1.0, size, loose: Vec::new(), mirrored: false }
+        Rig { kind: "no skeleton", roles: BTreeMap::from([("hips".to_owned(), root)]), legs: Vec::new(), forward: Vec3::Z, hinge: BTreeMap::new(), floor: min.y, hip_height: size * 0.5, height: (max.y - min.y).max(1e-3), metre: 1.0, size, loose: Vec::new(), mirrored: false, things: Vec::new() }
     }
 
     pub fn detect(m: &Model) -> Result<Rig, String> {
@@ -55,9 +95,7 @@ impl Rig {
         let mut fingers: Vec<(String, usize)> = Vec::new();
         for bones in [true, false] {
             if !bones && any_bone { break; }
-            for &i in m.order.iter().filter(|i| m.is_bone[**i] == bones) {
-                if let Some(r) = by_name(&names[i]) { if finger(&r) { fingers.push((r, i)); } else { roles.entry(r).or_insert(i); } }
-            }
+            for (r, i) in told(m, &names, bones) { if finger(&r) { fingers.push((r, i)); } else { roles.entry(r).or_insert(i); } }
         }
         // A finger is a finger only below its own hand: earrings and rings carry the same words.
         for (role, i) in fingers {
@@ -180,7 +218,9 @@ impl Rig {
         roles.insert("hips".into(), hips);
         let forward = facing(&roles, &at);
         let used: std::collections::BTreeSet<usize> = roles.values().copied().chain(within).chain(legs.iter().flat_map(|l| l.bones.iter().copied())).collect();
-        let loose = (0..m.nodes.len()).filter(|i| m.is_bone[*i] && !used.contains(i)).collect();
+        let things = things(m, &roles, &world, lo, height);
+        let held = |i: usize| { let mut k = Some(i); while let Some(p) = k { if things.iter().any(|t| t.bone == p) { return true; } k = m.nodes[p].parent; } false };
+        let loose = (0..m.nodes.len()).filter(|i| m.is_bone[*i] && !used.contains(i) && !held(*i)).collect();
         // The ground is where the soles are. A staff may reach below them, and a figure may stand on a base of its own.
         let soles = feet.iter().map(|f| f.2).fold(f32::MAX, f32::min);
         let lo = if feet.len() == 2 && legs.len() == 2 && at(hips).y - soles > (at(hips).y - lo) * 0.6 { soles.max(lo) } else { lo };
@@ -189,7 +229,7 @@ impl Rig {
         // Nobody is taller than a house or smaller than a cup: such a file only counts in other units.
         let metre = if (0.12..=12.0).contains(&height) { 1.0 } else if (12.0..=1200.0).contains(&height) { 100.0 } else { height / 1.65 };
         let hinge = hinges(&world, &roles, &legs, forward);
-        Ok(Rig { floor: lo, size, kind, hip_height: at(hips).y - lo, height, metre, roles, legs, forward, hinge, loose, mirrored })
+        Ok(Rig { floor: lo, size, kind, hip_height: at(hips).y - lo, height, metre, roles, legs, forward, hinge, loose, mirrored, things })
     }
 }
 
@@ -286,6 +326,83 @@ pub fn words(name: &str) -> Vec<String> {
 
 fn finger(role: &str) -> bool { ["thumb", "index", "middle", "ring", "little"].iter().any(|f| role.starts_with(f)) }
 
+/// What the names say, each word understood by its neighbours: a "leg" beside a "shin" is a thigh, a "finger" beside a "thumb"
+/// is counted from the hand and not from the thumb.
+fn told(m: &Model, names: &[String], bones: bool) -> Vec<(String, usize)> {
+    let mine: Vec<usize> = m.order.iter().copied().filter(|i| m.is_bone[*i] == bones).collect();
+    let has = |x: &str| mine.iter().any(|i| words(&names[*i]).iter().any(|w| w == x));
+    let (leg, thumb) = ((has("shin") || has("calf")) && !has("thigh") && !has("upleg"), has("thumb"));
+    mine.iter().filter_map(|&i| {
+        let w = words(&names[i]);
+        let r = by_name(&names[i]);
+        if leg && w.iter().any(|x| x == "leg") && !w.iter().any(|x| x == "lower" || x == "upper" || x == "up") { return Some((r?.replace("shin", "thigh"), i)); }
+        if thumb && w.iter().any(|x| x == "finger") {
+            let side = r.as_deref()?.split('.').nth(1)?.to_owned();
+            let n: usize = w.iter().skip_while(|x| *x != "finger").nth(1)?.parse().ok()?;
+            return (1..4).contains(&n).then(|| (format!("index{n}.{side}"), i));
+        }
+        Some((r?, i))
+    }).collect()
+}
+
+/// Bones that by their names belong to a limb, but hang elsewhere: feet that only follow the legs, or a list of bones without
+/// any order that a program held together by itself. Told as (bone, what it should hang on).
+pub fn unjoined(m: &Model) -> Vec<(usize, usize)> {
+    let names = plain_names(m);
+    let mut roles: BTreeMap<String, usize> = BTreeMap::new();
+    for (r, i) in told(m, &names, true) { roles.entry(r).or_insert(i); }
+    let held = |c: usize, top: usize| { let mut k = Some(c); while let Some(p) = k { if p == top { return true; } k = m.nodes[p].parent; } false };
+    let mut all: Vec<(usize, usize, bool)> = Vec::new();
+    let mut pair = |c: String, ups: &[String], limb: bool| if let (Some(&c), Some(&u)) = (roles.get(&c), ups.iter().find_map(|u| roles.get(u))) { if !held(c, u) && !held(u, c) { all.push((c, u, limb)); } };
+    let s = |x: &str| x.to_owned();
+    pair(s("spine"), &[s("hips")], false);
+    pair(s("chest"), &[s("spine"), s("hips")], false);
+    pair(s("upperchest"), &[s("chest"), s("spine")], false);
+    let top = [s("upperchest"), s("chest"), s("spine"), s("hips")];
+    pair(s("neck"), &top, false);
+    pair(s("head"), &[&[s("neck")][..], &top].concat(), false);
+    for e in ["l", "r"] {
+        let e = |x: &str| format!("{x}.{e}");
+        pair(e("clavicle"), &top, false);
+        pair(e("arm"), &[&[e("clavicle")][..], &top].concat(), false);
+        pair(e("thigh"), &[s("hips")], false);
+        for (c, u) in [("forearm", "arm"), ("hand", "forearm"), ("shin", "thigh"), ("foot", "shin"), ("toe", "foot")] { pair(e(c), &[e(u)], true); }
+        for f in ["thumb", "index", "middle", "ring", "little"] { pair(e(&format!("{f}1")), &[e("hand")], false); for k in 2..4 { pair(e(&format!("{f}{k}")), &[e(&format!("{f}{}", k - 1))], false); } }
+    }
+    // A loose limb is a loose limb. Other bones are only gathered when hardly anything holds.
+    let flat = all.len() > 8;
+    if !all.iter().any(|x| x.2) { return Vec::new(); }
+    let mut out: Vec<(usize, usize)> = all.into_iter().filter(|x| x.2 || flat).map(|x| (x.0, x.1)).collect();
+    if !flat { return out; }
+    // A hat, a staff or one finger more has a name nobody knows: it goes with the part of the body whose skin it touches.
+    let world = m.world(&m.rest());
+    let mut skin: BTreeMap<usize, Vec<Vec3>> = BTreeMap::new();
+    for (k, mesh) in m.meshes.iter().enumerate() {
+        for (x, s) in m.deform(mesh, k, &m.rest(), &world).into_iter().zip(&mesh.skin) { if let Some(b) = s.iter().max_by(|a, b| a.1.total_cmp(&b.1)) { skin.entry(b.0 as usize).or_default().push(x); } }
+    }
+    let body: Vec<usize> = roles.values().copied().filter(|b| skin.contains_key(b)).collect();
+    // A shape without bones of its own hangs on something too: the highest thing above it that does not carry the body.
+    for (k, mesh) in m.meshes.iter().enumerate().filter(|x| x.1.skin.is_empty()) {
+        if roles.values().any(|r| held(mesh.node, *r)) { continue; }
+        let mut top = mesh.node;
+        while let Some(p) = m.nodes[top].parent { if roles.values().any(|r| held(*r, p)) { break; } top = p; }
+        if !roles.values().any(|r| held(*r, top)) { skin.entry(top).or_default().extend(m.deform(mesh, k, &m.rest(), &world)); }
+    }
+    let loose: Vec<usize> = skin.keys().copied().filter(|b| !roles.values().any(|r| held(*b, *r))).collect();
+    let thin = |v: &Vec<Vec3>| -> Vec<Vec3> { let k = (v.len() / 400).max(1); v.iter().step_by(k).copied().collect() };
+    for &b in &loose {
+        if loose.iter().any(|x| *x != b && held(b, *x)) { continue; }
+        let mine = thin(&skin[&b]);
+        let near = |r: &usize| skin[r].iter().step_by((skin[r].len() / 400).max(1)).map(|p| mine.iter().map(|q| p.distance_squared(*q)).fold(f32::MAX, f32::min)).fold(f32::MAX, f32::min);
+        if let Some(r) = body.iter().map(|r| (*r, near(r))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0) {
+            // What lies in the fingers is in the hand.
+            let r = roles.iter().find(|x| *x.1 == r && finger(x.0)).and_then(|x| roles.get(&format!("hand.{}", x.0.rsplit('.').next()?))).copied().unwrap_or(r);
+            if !held(r, b) { out.push((b, r)); }
+        }
+    }
+    out
+}
+
 /// Understands the usual naming schemes: Unity, Mixamo, Unreal, Blender, VRM, Biped.
 pub fn by_name(name: &str) -> Option<String> {
     let words: Vec<String> = words(name).into_iter().filter(|w| !matches!(w.as_str(), "j" | "bip" | "bone" | "mixamorig" | "def" | "c" | "jnt" | "joint")).collect();
@@ -373,5 +490,29 @@ mod tests {
         let r = Rig::detect(&m).unwrap();
         assert_eq!(r.get("hips"), Some(up));
         assert!(!r.loose.contains(&hips));
+    }
+
+    #[test]
+    fn a_scattered_skeleton_is_joined_and_told_back_as_it_was() {
+        let p = std::env::temp_dir().join(format!("livebone-join-{}.glb", std::process::id()));
+        crate::demo::write("person", &p).unwrap();
+        let mut m = Model::load(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+        assert!(unjoined(&m).is_empty(), "a whole body is left alone");
+        // Every bone by itself, as some programs leave them.
+        let (world, whole) = (m.world(&m.rest()), Rig::detect(&m).unwrap());
+        for i in 0..m.nodes.len() { m.nodes[i].parent = None; m.nodes[i].rest = crate::model::Trs::of(world[i]); }
+        let before = m.rest();
+        let pairs = unjoined(&m);
+        m.join(&pairs);
+        let r = Rig::detect(&m).unwrap();
+        for role in shape::MAIN { assert_eq!(r.get(role), whole.get(role), "{role}"); }
+        for (a, b) in m.world(&m.rest()).iter().zip(&world) { assert!(a.abs_diff_eq(*b, 1e-4)); }
+        for (a, b) in m.as_in_file(&m.rest()).local.iter().zip(&before.local) { assert!(a.t.abs_diff_eq(b.t, 1e-4) && a.r.dot(b.r).abs() > 0.9999); }
+        // A foot follows its leg now.
+        let (thigh, foot) = (r.get("thigh.l").unwrap(), r.get("foot.l").unwrap());
+        let mut pose = m.rest();
+        pose.local[thigh].r *= glam::Quat::from_rotation_x(0.5);
+        assert!(m.world(&pose)[foot].w_axis.distance(world[foot].w_axis) > 0.1);
     }
 }

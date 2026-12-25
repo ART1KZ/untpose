@@ -179,6 +179,7 @@ fn run() -> Res<()> {
     let trace = Trace { on: a.maybe("trace").is_some(), at: std::sync::Mutex::new(t) };
     let model = Path::new(file(0));
     let mut m = model::Model::load(model).map_err(|e| format!("{}: {e}", file(0)))?;
+    m.join(&rig::unjoined(&m));
     let r = match rig::Rig::detect(&m) { Ok(r) => r, Err(_) if cmd == "look" => rig::Rig::none(&m), Err(e) => return Err(e.into()) };
     // --from and --to cut every clip before anything else happens to it, in seconds.
     let begin = a.maybe("from").and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
@@ -210,6 +211,7 @@ fn run() -> Res<()> {
             say!("{}: height {:.2} m, pelvis at {:.2} m, faces {:?}, {} legs{}", r.kind, r.height / r.metre, r.hip_height / r.metre, r.forward.to_array().map(|x| x.round()), r.legs.len(), if r.metre == 1.0 { String::new() } else { format!(", {:.0} units in a metre", r.metre) });
             for (role, i) in &r.roles { say!("  {role:<12} {}", m.nodes[*i].name); }
             if r.legs.len() > 2 { for l in &r.legs { say!("  leg {}        {}", l.side, l.bones.iter().map(|b| m.nodes[*b].name.as_str()).collect::<Vec<_>>().join(" > ")); } }
+            for t in &r.things { say!("  holds        {} in hand.{}: steer it with \"prop\": {{\"bone\": \"{}\", \"hand\": \"{}\"}} and \"blade\" in the keys", m.nodes[t.bone].name, t.side, m.nodes[t.bone].name, t.side); }
             say!("  followers    {}", r.loose.iter().map(|i| m.nodes[*i].name.as_str()).collect::<Vec<_>>().join(" "));
             for c in &m.clips { say!("  clip         {} ({:.2} s, {} frames)", c.name, (c.frames.len() - 1) as f32 / c.fps, c.frames.len()); }
         }

@@ -60,6 +60,10 @@ impl Body {
             let free: Vec<usize> = l.bones.iter().copied().filter(|b| owner[*b].is_none()).collect();
             for (i, b) in free.iter().enumerate() { add(&format!("leg {} part {}", k + 1, i + 1), Kind::Solid, vec![*b], &mut owner); }
         }
+        for t in &r.things {
+            let bones: Vec<usize> = m.order.iter().copied().filter(|i| { let mut k = Some(*i); while let Some(p) = k { if p == t.bone { return true; } k = m.nodes[p].parent; } false }).collect();
+            add(if t.side == 'l' { "the thing in the left hand" } else { "the thing in the right hand" }, Kind::Prop, bones, &mut owner);
+        }
         // Followers: what hangs from the head is hair, the rest is cloth, a tail or a strap.
         let head = r.get("head");
         let mut hair = Vec::new();
@@ -77,7 +81,7 @@ impl Body {
         }
         add("the hair", Kind::Hair, hair, &mut owner);
         for (from, bones) in hung { let name = format!("what hangs from {}", m.nodes[from].name); add(&name, Kind::Cloth, bones, &mut owner); }
-        if let Some(p) = m.find("livebone-prop") { add("the held thing", Kind::Prop, vec![p], &mut owner); }
+        if let Some(p) = m.find("livebone-prop").filter(|p| m.meshes.iter().any(|x| x.node == *p)) { add("the held thing", Kind::Prop, vec![p], &mut owner); }
         for &i in &m.order { if owner[i].is_none() { owner[i] = m.nodes[i].parent.and_then(|p| owner[p]); } }
 
         for (k, mesh) in m.meshes.iter().enumerate() {
@@ -194,6 +198,11 @@ impl Body {
         self.parts.iter().enumerate().map(|(i, p)| {
             let node = p.bones[0];
             let end = match p.kind {
+                Kind::Prop if m.nodes[node].name != "livebone-prop" => {
+                    let hand = m.nodes[node].parent.map_or(w.at(node), |h| w.at(h));
+                    let rest = self.shape(m, &m.rest());
+                    p.verts.iter().map(|v| rest[v.0 as usize][v.1 as usize]).max_by(|a, b| a.distance(hand).total_cmp(&b.distance(hand)))?
+                }
                 Kind::Prop => { let v = p.verts.iter().map(|v| m.meshes[v.0 as usize].pos[v.1 as usize]).max_by(|a, b| a.y.total_cmp(&b.y))?; w.m[node].transform_point3(v) }
                 Kind::Solid if !p.name.contains("body") && !p.name.contains("head") => { let l = self.line(m, &w, i); if l.len() < 2 { return None; } l[l.len() - 1] }
                 _ => return None,
@@ -266,13 +275,13 @@ impl Body {
     /// Limbs that change sides between two frames went through each other, even if no frame shows it.
     fn leaps(&self, m: &Model, c: &Clip, unit: f32) -> Vec<Hit> {
         let thin: Vec<usize> = (0..self.parts.len()).filter(|i| { let p = &self.parts[*i]; p.kind == Kind::Prop || p.kind == Kind::Solid && !p.name.contains("body") && !p.name.contains("head") }).collect();
+        let sticks = self.sticks(m);
         let lines: Vec<Vec<Option<(Vec3, Vec3)>>> = c.frames.par_iter().map(|p| {
             let w = World::of(m, p);
             thin.iter().map(|i| {
                 if self.parts[*i].kind == Kind::Prop {
-                    let node = self.parts[*i].bones[0];
-                    let v = self.parts[*i].verts.iter().map(|v| m.meshes[v.0 as usize].pos[v.1 as usize]).max_by(|a, b| a.y.total_cmp(&b.y))?;
-                    return Some((w.at(node), w.m[node].transform_point3(v)));
+                    let (node, tip) = sticks[*i]?;
+                    return Some((w.at(node), w.m[node].transform_point3(tip)));
                 }
                 let l = self.line(m, &w, *i);
                 (l.len() > 1).then(|| (l[0], l[l.len() - 1]))

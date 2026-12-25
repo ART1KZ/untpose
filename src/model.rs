@@ -5,6 +5,7 @@ use std::{path::{Component, Path}, sync::Arc};
 #[derive(Clone, Copy, Debug)]
 pub struct Trs { pub t: Vec3, pub r: Quat, pub s: Vec3 }
 impl Trs {
+    pub fn of(m: Mat4) -> Trs { let (s, r, t) = m.to_scale_rotation_translation(); Trs { t, r: r.normalize(), s } }
     pub fn mat(&self) -> Mat4 { Mat4::from_scale_rotation_translation(self.s, self.r, self.t) }
 }
 
@@ -55,6 +56,8 @@ pub struct Model {
     pub order: Vec<usize>,
     pub is_bone: Vec<bool>,
     pub meshes: Vec<Mesh>,
+    /// Bones that hang somewhere else in the file than they do here, and where that is.
+    pub apart: Vec<(usize, Option<usize>)>,
     pub textures: Vec<Texture>,
     pub clips: Vec<Clip>,
 }
@@ -219,9 +222,35 @@ impl Model {
                 meshes.push(own_vertices(one));
             }
         }
-        let mut m = Model { nodes, order, is_bone, meshes, textures, clips: Vec::new() };
+        let mut m = Model { nodes, order, is_bone, meshes, apart: Vec::new(), textures, clips: Vec::new() };
         for a in doc.animations() { let c = read_clip(&m, &a, &buffers)?; m.clips.push(c); }
         Ok(m)
+    }
+
+    /// Hangs bones on others, as (bone, new parent), without moving anything, in the rest pose or in any clip.
+    pub fn join(&mut self, pairs: &[(usize, usize)]) {
+        if pairs.is_empty() { return; }
+        let turn = |w: &[Mat4], p: &mut Pose| for (c, up) in pairs { p.local[*c] = Trs::of(w[*up].inverse() * w[*c]); };
+        let mut rest = self.rest();
+        let w = self.world(&rest);
+        turn(&w, &mut rest);
+        let mut clips = std::mem::take(&mut self.clips);
+        for c in &mut clips { for p in &mut c.frames { let w = self.world(p); turn(&w, p); } }
+        self.clips = clips;
+        for (n, l) in self.nodes.iter_mut().zip(rest.local) { n.rest = l; }
+        for (c, up) in pairs { self.apart.push((*c, self.nodes[*c].parent)); self.nodes[*c].parent = Some(*up); }
+        let deep = |i: usize| { let (mut k, mut n) = (self.nodes[i].parent, 0); while let Some(p) = k { n += 1; if n > self.nodes.len() { break; } k = self.nodes[p].parent; } n };
+        let depth: Vec<usize> = (0..self.nodes.len()).map(deep).collect();
+        self.order.sort_by_key(|i| depth[*i]);
+    }
+
+    /// The same pose, told the way the file is built.
+    pub fn as_in_file(&self, p: &Pose) -> Pose {
+        let mut out = p.clone();
+        if self.apart.is_empty() { return out; }
+        let w = self.world(p);
+        for (i, up) in &self.apart { out.local[*i] = Trs::of(up.map_or(Mat4::IDENTITY, |u| w[u]).inverse() * w[*i]); }
+        out
     }
 
     pub fn find(&self, name: &str) -> Option<usize> { self.nodes.iter().position(|n| n.name == name) }

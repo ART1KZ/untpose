@@ -26,9 +26,10 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
         }
     }
     for i in known..m.nodes.len() { add_node(&mut doc, &mut bin, m, i); }
-    let rest = m.rest();
+    let rest = m.as_in_file(&m.rest());
     let mut anims = Vec::new();
     for clip in clips {
+        let clip = &clip.with(clip.frames.iter().map(|p| m.as_in_file(p)).collect());
         let n = clip.frames.len();
         let times: Vec<f32> = (0..n).map(|f| f as f32 / clip.fps).collect();
         let first = doc["bufferViews"].as_array().map_or(0, Vec::len);

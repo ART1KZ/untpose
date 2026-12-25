@@ -166,6 +166,8 @@ mod tests {
     fn paths_cannot_leave_the_folder() {
         let root = std::env::temp_dir().canonicalize().unwrap();
         assert!(inside(&root, "a/b.glb").is_ok());
-        for p in ["../x.glb", "a/../../x", "/etc/x", "C:/x.glb"] { assert!(inside(&root, p).is_err(), "{p}"); }
+        for p in ["../x.glb", "a/../../x", "/etc/x"] { assert!(inside(&root, p).is_err(), "{p}"); }
+        #[cfg(windows)]
+        assert!(inside(&root, "C:/x.glb").is_err());
     }
 }

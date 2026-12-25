@@ -24,6 +24,8 @@ impl Script {
             for k in &mut keys {
                 k.left_blade = p.hand == 'l';
                 let g = format!("grip:{}", p.radius);
+                // What is drawn into a hand is held by it already.
+                if p.bone.is_some() { if p.second.is_some() { if p.hand == 'r' { k.grip_l = Some(g); } else { k.grip_r = Some(g); } } continue; }
                 if p.hand == 'r' || p.second.is_some() { k.grip_r = Some(g.clone()); }
                 if p.hand == 'l' || p.second.is_some() { k.grip_l = Some(g); }
             }
@@ -118,13 +120,14 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
 pub fn hands(m: &Model, r: &Rig, c: &mut Clip, keys: &[Key]) -> Res<()> {
     for s in ['l', 'r'] {
         let Some(h) = Hand::of(m, r, s) else { continue };
-        let mut last = "relaxed".to_owned();
+        let mut last = if r.things.iter().any(|t| t.side == s) { "as drawn" } else { "relaxed" }.to_owned();
         let mut shapes = Vec::new();
         for k in keys {
             if let Some(g) = if s == 'l' { &k.grip_l } else { &k.grip_r } { last = g.clone(); }
             let mut p = m.rest();
             match last.strip_prefix("grip:") {
                 Some(cm) => h.grip(m, &mut p, r.metre * cm.parse::<f32>().ok().filter(|r| (0.1..=15.0).contains(r)).ok_or_else(|| format!("grip radius '{cm}' must be a number of cm from 0.1 to 15"))? / 100.0),
+                None if last == "as drawn" => {}
                 None => h.shape(m, &mut p, &last)?,
             }
             shapes.push(p);

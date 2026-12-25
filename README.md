@@ -26,7 +26,7 @@ livebone move hero.glb my.json out.glb --show out.jpg
 | `rig`, `apply` | what every bone is for; a motion file put on another model |
 | `mcp <folder>` | the same tools for an agent over MCP, limited to one folder |
 
-Works with GLB and VRM. Bones are recognised by common names (Unity, Mixamo, Blender, VRM, 3ds Max and others) and where names fail by the shape of the skeleton; animals named like people, sides named the wrong way round and robes without bones of their own are understood. The same keys fit every body: they are told in metres of an average person whose pelvis stands at 1.0, and where an arm is shorter the hand goes that way as far as it can. Files in centimetres work too. The result is a GLB with everything the source had; a clip of the same name is replaced, the others stay. FBX and compressed files (Draco, meshopt) have to be converted first.
+Works with GLB and VRM. Bones are recognised by common names (Unity, Mixamo, Blender, VRM, 3ds Max and others) and where names fail by the shape of the skeleton; animals named like people, sides named the wrong way round, robes without bones of their own and skeletons whose bones lie about unconnected are understood. A staff, a sword or a lamp the model already holds is found and can be steered. The same keys fit every body: they are told in metres of an average person whose pelvis stands at 1.0, and where an arm is shorter the hand goes that way as far as it can. Files in centimetres work too. The result is a GLB with everything the source had; a clip of the same name is replaced, the others stay. FBX and compressed files (Draco, meshopt) have to be converted first.
 
 ## How it works
 

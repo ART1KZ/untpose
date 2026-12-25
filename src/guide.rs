@@ -29,6 +29,7 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "style": "anime"}
   grip.l grip.r          fist, flat, relaxed, spread, claw, point, grip:<radius in cm>; stays until changed
   blade                  direction of the held thing
 PROP   {"kind":"blade"|"stick", "length":70, "radius":1.6, "handle":26, "hand":"r", "second":13}   centimetres; second = other hand down the handle
+       {"bone":"Staff", "hand":"l"} is something the model holds already; `livebone rig` names it. "blade" in a key says where it points.
 FACE   {"moods":[{"t":0,"mood":"smile|laugh|smirk|serious|angry|tired|sad|surprised","strength":1}],
         "gaze":[{"t":1,"to":[left,up] degrees}], "say":[{"t":0.5,"text":"..."}], "anime":0..1}
 
