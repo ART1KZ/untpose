@@ -37,7 +37,8 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Motion, Stri
     let mut mo = Motion { fps: FPS, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0, root: Vec::new(), rotations: Vec::new(), contacts: Vec::new() };
     if let Some(addr) = &o.brain {
         let job = json!({"frames": n, "roles": mo.roles, "seed": o.seed, "steps": o.steps, "follow": o.follow, "keys":
-            poses.iter().zip(&at).map(|(p, f)| json!({"frame": f, "root": p.root.to_array(), "rotations": p.world.iter().map(|q| q.to_array()).collect::<Vec<_>>()})).collect::<Vec<_>>()});
+            poses.iter().zip(&at).map(|(p, f)| json!({"frame": f, "root": p.root.to_array(), "rotations": p.world.iter().map(|q| q.to_array()).collect::<Vec<_>>(),
+                "free": mo.roles.iter().zip(p.free).filter(|x| x.1).map(|x| x.0).collect::<Vec<_>>()})).collect::<Vec<_>>()});
         let a = post(addr, &job)?;
         mo.root = serde_json::from_value(a["root"].clone())?;
         mo.rotations = serde_json::from_value(a["rotations"].clone())?;
@@ -71,7 +72,13 @@ fn warp(mo: &mut Motion, poses: &[Solved], at: &[usize]) {
             let have = local(&|i| q(&mo.rotations[f][i]), j);
             let want = local(&|i| p.world[i], j);
             let d = (have.inverse() * want).normalize();
-            turn[j][k] = if d.w < 0.0 { -d } else { d }.to_scaled_axis();
+            let mut v = if p.free[j] { Vec3::ZERO } else { if d.w < 0.0 { -d } else { d }.to_scaled_axis() };
+            // Of the two ways round take the one closer to the key before.
+            if k > 0 && v.length() > 1.6 {
+                let other = v - v.normalize() * std::f32::consts::TAU;
+                if other.distance(turn[j][k - 1]) < v.distance(turn[j][k - 1]) { v = other; }
+            }
+            turn[j][k] = v;
         }
     }
     let frames = mo.root.len();
@@ -166,7 +173,7 @@ mod tests {
         let poses = solve_keys(&keys);
         let (mo, _) = fill(&keys, &poses, &Options { seed: 1, steps: 1, follow: 1.0, brain: None }).unwrap();
         for (f, p) in [(0, 0), (15, 1), (30, 2)] {
-            for (a, b) in mo.rotations[f].iter().zip(&poses[p].world) { assert!(Quat::from_array(*a).angle_between(*b) < 2e-3); }
+            for (_, (a, b)) in mo.rotations[f].iter().zip(&poses[p].world).enumerate().filter(|(j, _)| !poses[p].free[*j]) { assert!(Quat::from_array(*a).angle_between(*b) < 2e-3); }
         }
     }
 }

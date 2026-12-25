@@ -58,8 +58,27 @@ def quaternions(m):
     return Rotation.from_matrix(m.reshape(-1, 3, 3)).as_quat().reshape(*m.shape[:-2], 4)
 
 
-def fill(model, job):
+# What to leave open when the turn of a hand or a foot was not asked for.
+ENDS = {"hand.l": ("LeftHandThumbEnd", "LeftHandMiddleEnd"), "hand.r": ("RightHandThumbEnd", "RightHandMiddleEnd"),
+        "foot.l": ("LeftToeBase",), "foot.r": ("RightToeBase",)}
+
+
+def constraint(sk, frames, pos, rot, open_joints):
+    """Fixes whole poses except the listed (key, joint) pairs: forcing those makes the model snap for one frame."""
     from kimodo.constraints import FullBodyConstraintSet
+
+    class Partial(FullBodyConstraintSet):
+        def update_constraints(self, data, index):
+            super().update_constraints(data, index)
+            pairs, values = index["global_joints_positions"][-1], data["global_joints_positions"][-1]
+            number = {int(f): i for i, f in enumerate(self.frame_indices)}
+            keep = torch.tensor([(number[int(f)], int(j)) not in open_joints for f, j in pairs])
+            index["global_joints_positions"][-1], data["global_joints_positions"][-1] = pairs[keep], values[keep]
+
+    return Partial(sk, frames, pos, rot)
+
+
+def fill(model, job):
 
     sk = model.skeleton
     index = sk.bone_index
@@ -76,7 +95,8 @@ def fill(model, job):
         p = parents[j]
         pos[:, j] = np.array([k["root"] for k in keys]) if p < 0 else pos[:, p] + world[:, p] @ (rest[j] - rest[p])
     frames = torch.tensor([k["frame"] for k in keys])
-    lock = FullBodyConstraintSet(sk, frames, torch.tensor(pos, dtype=torch.float32), torch.tensor(world, dtype=torch.float32))
+    open_joints = {(i, index[n]) for i, k in enumerate(keys) for r in k.get("free", []) for n in ENDS.get(r, ())}
+    lock = constraint(sk, frames, torch.tensor(pos, dtype=torch.float32), torch.tensor(world, dtype=torch.float32), open_joints)
     face = world[0, index["Hips"]] @ np.array([0.0, 0.0, 1.0])
     torch.manual_seed(int(job.get("seed", 1)))
     out = model([""], [int(job["frames"])], int(job.get("steps", 12)), constraint_lst=[[lock]],

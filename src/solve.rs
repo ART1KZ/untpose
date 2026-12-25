@@ -57,7 +57,9 @@ pub struct Key {
 
 enum Goal { Point(usize, Vec3, f32), Axis(usize, Vec3, Vec3, f32) }
 
-pub struct Solved { pub root: Vec3, pub world: [Quat; N], pub pos: [Vec3; N], pub misses: BTreeMap<&'static str, f32> }
+pub struct Solved { pub root: Vec3, pub world: [Quat; N], pub pos: [Vec3; N], pub misses: BTreeMap<&'static str, f32>,
+    /// Joints whose turn nobody asked for: the motion source may keep its own.
+    pub free: [bool; N] }
 
 fn id(role: &str) -> usize { BODY.iter().position(|b| b.0 == role).expect("known role") }
 pub fn roles() -> Vec<String> { BODY.iter().map(|b| b.0.to_owned()).collect() }
@@ -194,7 +196,12 @@ pub fn solve(k: &Key, start: Option<&Solved>) -> Solved {
     let (world, pos) = forward(root, &local);
     let mut misses = BTreeMap::new();
     for g in &goals { if let Goal::Point(j, t, _) = g { let e = t.distance(pos[*j]); if e > 0.02 { misses.insert(BODY[*j].0, e); } } }
-    Solved { root, world, pos, misses }
+    let mut free = [false; N];
+    for (s, turned, foot) in [("l", k.fingers_l.is_some() || k.palm_l.is_some(), k.foot_l.is_some()), ("r", k.fingers_r.is_some() || k.palm_r.is_some() || k.blade.is_some(), k.foot_r.is_some())] {
+        free[id(&format!("hand.{s}"))] = !turned;
+        for j in ["foot", "toe"] { free[id(&format!("{j}.{s}"))] = !foot; }
+    }
+    Solved { root, world, pos, misses, free }
 }
 
 /// Knees and elbows are hinges that bend one way only.
@@ -258,5 +265,25 @@ mod tests {
     fn an_impossible_reach_is_reported() {
         let k = Key { hips: Some([0.0, 1.0, 0.0]), hand_l: Some([0.0, 1.4, 3.0]), ..Key::default() };
         assert!(solve(&k, None).misses.contains_key("hand.l"));
+    }
+}
+
+#[cfg(test)]
+mod joint_ranges {
+    use super::*;
+    /// Turn of every joint against its parent, in degrees.
+    fn turns(s: &Solved) -> Vec<(&'static str, f32)> {
+        (1..N).map(|i| (BODY[i].0, (s.world[BODY[i].1].inverse() * s.world[i]).angle_between(Quat::IDENTITY).to_degrees())).collect()
+    }
+    #[test]
+    fn joints_stay_in_a_human_range() {
+        let keys = r#"[{"t":0,"hips":[0,0.62,0.1],"chest_lean":40,"look":[0,1.2,4],"hand.l":[0.35,0.9,-0.35],"hand.r":[-0.35,0.9,-0.35],"foot.l":{"at":[0.12,0.15],"heel":15},"foot.r":{"at":[-0.12,0.05],"heel":15}},
+            {"t":1,"hips":[0,1.5,0.9],"hips_yaw":20,"look":[0,1.2,4],"hand.r":[-0.35,2.2,0.7],"hand.l":[0.2,1.7,1.4],"knee.l":[0.12,1.55,1.35],"knee.r":[-0.15,1.1,0.75]}]"#;
+        for k in serde_json::from_str::<Vec<Key>>(keys).unwrap() {
+            for (name, a) in turns(&solve(&k, None)) {
+                let most = match name.split('.').next().unwrap() { "hand" => 85.0, "foot" => 70.0, "toe" => 60.0, "clavicle" => 45.0, "neck" | "head" | "spine" | "spine2" | "chest" => 60.0, _ => 175.0 };
+                assert!(a < most, "t={} {name} is turned by {a:.0} degrees", k.t);
+            }
+        }
     }
 }

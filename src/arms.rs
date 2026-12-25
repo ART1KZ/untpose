@@ -50,15 +50,14 @@ pub fn ease<T: Copy + std::ops::Add<Output = T> + std::ops::Mul<f32, Output = T>
     }).collect()
 }
 
-/// The cheapest way through all frames at once: `stiff` is the price of a one-step change between neighbours.
-pub fn path<const K: usize>(cost: &[[f32; K]], stiff: f32) -> Vec<usize> {
+/// The cheapest way through all frames at once. `step(f, i, j)` is the price of being in `i` at frame `f` after `j`.
+pub fn path_by<const K: usize>(cost: &[[f32; K]], step: &dyn Fn(usize, usize, usize) -> f32) -> Vec<usize> {
     let mut from = vec![[0usize; K]; cost.len()];
     let mut sum = cost[0];
-    let price = |a: usize, b: usize| { let d = a.abs_diff(b) as f32; stiff * 0.02 * d * d };
     for f in 1..cost.len() {
         let mut next = [0.0; K];
         for i in 0..K {
-            let (j, v) = (0..K).map(|j| (j, sum[j] + price(i, j))).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((i, 0.0));
+            let (j, v) = (0..K).map(|j| (j, sum[j] + step(f, i, j))).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((i, 0.0));
             from[f][i] = j;
             next[i] = v + cost[f][i];
         }
@@ -70,6 +69,24 @@ pub fn path<const K: usize>(cost: &[[f32; K]], stiff: f32) -> Vec<usize> {
     out
 }
 
+/// Softens single-frame snaps of hands and feet: the turn is spread over the frames around it.
+pub fn unsnap(m: &Model, r: &Rig, c: &mut Clip) {
+    let half = ((c.fps * 0.1) as usize).max(2);
+    let n = c.frames.len();
+    for role in ["hand.l", "hand.r", "foot.l", "foot.r", "toe.l", "toe.r", "head"] {
+        let Some(b) = r.get(role) else { continue };
+        let most = 38.0f32.to_radians() * 30.0 / c.fps;
+        for _ in 0..3 {
+            let turn = |c: &Clip, f: usize| c.frames[f].local[b].r.angle_between(c.frames[f - 1].local[b].r);
+            let Some(f) = (1..n).filter(|f| turn(c, *f) > most).max_by(|x, y| turn(c, *x).total_cmp(&turn(c, *y))) else { break };
+            let (a, z) = (f.saturating_sub(half + 1), (f + half).min(n - 1));
+            let (qa, qz) = (c.frames[a].local[b].r, c.frames[z].local[b].r);
+            for k in a + 1..z { let u = (k - a) as f32 / (z - a) as f32; c.frames[k].local[b].r = qa.slerp(qz, u * u * (3.0 - 2.0 * u)); }
+        }
+    }
+    let _ = m;
+}
+
 /// `fixed` hands stay exactly where they are; only their elbows may turn.
 pub fn clear(m: &Model, r: &Rig, c: &mut Clip, caps: &[Capsule], fixed: &[char]) {
     let reach = ((c.fps * 0.13) as usize).max(2);
@@ -79,18 +96,32 @@ pub fn clear(m: &Model, r: &Rig, c: &mut Clip, caps: &[Capsule], fixed: &[char])
         let size = |i: usize| caps.iter().find(|k| k.a == i).map_or(0.0, |k| (k.ra + k.rb) * 0.5);
         let arm = Arm { limb: [a, b, h], upper: size(a), fore: size(b) };
         let limit = r.height * 0.004;
-        const K: usize = 25;
-        let angle = |i: usize| (i as f32 - 12.0) * 0.14;
-        let cost: Vec<[f32; K]> = c.frames.par_iter().map(|p| {
-            let free = depth(&World::of(m, p), r, caps, &arm).0 < limit;
-            std::array::from_fn(|i| {
+        const K: usize = 31;
+        let angle = |i: usize| (i as f32 - 15.0) * 0.2;
+        // For every frame and every turn of the elbow: how bad it is and where the elbow then points.
+        let seen: Vec<([f32; K], [Vec3; K])> = c.frames.par_iter().map(|p| {
+            let w = World::of(m, p);
+            let (s, h) = (w.at(a), w.at(h));
+            let axis = (h - s).normalize_or(Vec3::Y);
+            let out = w.at(b) - s;
+            let out = out - axis * out.dot(axis);
+            // A straight arm has no elbow to speak of.
+            let bent = (out.length() / r.height * 40.0).min(1.0);
+            let free = depth(&w, r, caps, &arm).0 < limit;
+            let cost = std::array::from_fn(|i| {
                 let g = angle(i);
-                let d = if free && i == 12 { 0.0 } else { depth(&World::of(m, &swivel(m, p, &arm, g)), r, caps, &arm).0 };
-                (d - limit).max(0.0) / r.height * 60.0 + g.abs() * 0.25
-            })
+                let d = if free && i == 15 { 0.0 } else if g.abs() > 2.2 { 1.0 } else { depth(&World::of(m, &swivel(m, p, &arm, g)), r, caps, &arm).0 };
+                (d - limit).max(0.0) / r.height * 60.0 + g.abs() * 0.22 * bent
+            });
+            (cost, std::array::from_fn(|i| Quat::from_axis_angle(axis, angle(i)) * out.normalize_or_zero() * bent))
         }).collect();
-        let turn: Vec<f32> = path(&cost, 9.0 * c.fps / 30.0).into_iter().map(angle).collect();
-        let turn = ease(&turn, &|x| x.abs(), 0.0, 2);
+        let speed = c.fps / 30.0;
+        let way = path_by(&seen.iter().map(|x| x.0).collect::<Vec<_>>(), &|f, i, j| {
+            let d = seen[f].1[i].distance(seen[f - 1].1[j]) * speed;
+            1.4 * d * d + 5.0 * (d - 0.75).max(0.0)
+        });
+        let turn: Vec<f32> = way.into_iter().map(angle).collect();
+        let turn: Vec<f32> = (0..turn.len()).map(|f| { let (x, z) = (turn[f.saturating_sub(1)], turn[(f + 1).min(turn.len() - 1)]); x * 0.25 + turn[f] * 0.5 + z * 0.25 }).collect();
         for (p, g) in c.frames.iter_mut().zip(&turn) { if g.abs() > 1e-3 { *p = swivel(m, p, &arm, *g); } }
         if fixed.contains(&side) { continue; }
         for _ in 0..3 {
@@ -108,12 +139,12 @@ pub fn clear(m: &Model, r: &Rig, c: &mut Clip, caps: &[Capsule], fixed: &[char])
 
 #[cfg(test)]
 mod tests {
-    use super::path;
+    use super::path_by;
     #[test]
     fn the_path_does_not_flip_between_equal_sides() {
         // Both sides are free, the middle is blocked, and noise prefers another side in every frame.
         let cost: Vec<[f32; 5]> = (0..20).map(|f| if f % 2 == 0 { [1.0, 1.1, 9.0, 1.1, 1.01] } else { [1.01, 1.1, 9.0, 1.1, 1.0] }).collect();
-        let p = path(&cost, 9.0);
+        let p = path_by(&cost, &|_, i, j| (i.abs_diff(j) as f32).powi(2) * 0.18);
         assert!(p.windows(2).all(|w| w[0] == w[1]), "{p:?}");
     }
 }

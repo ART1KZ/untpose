@@ -184,6 +184,7 @@ fn run() -> Res<()> {
                 follow: opt("--follow").and_then(|x| x.parse().ok()).unwrap_or(4.0), brain: opt("--brain").cloned() };
             let (mo, note) = fill::fill(&keys, &poses, &o)?;
             let mut clip = motion::apply(&m, &r, &mo, "move");
+            arms::unsnap(&m, &r, &mut clip);
             hands(&m, &r, &mut clip, &keys)?;
             let told = fill::told(&keys, clip.frames.len());
             feet::plant(&m, &r, &mut clip, &mo.contacts, &told);

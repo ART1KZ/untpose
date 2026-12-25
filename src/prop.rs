@@ -138,22 +138,7 @@ pub fn second_hand(m: &Model, r: &Rig, c: &mut Clip, p: &Prop, node: usize) -> R
     Ok(worst)
 }
 
-/// Like `arms::path`, but the last angle is next to the first one.
+/// The cheapest way through all frames; the last angle is next to the first one.
 fn ring_path<const K: usize>(cost: &[[f32; K]]) -> Vec<usize> {
-    let price = |a: usize, b: usize| { let d = a.abs_diff(b); let d = d.min(K - d) as f32; 0.12 * d * d };
-    let mut from = vec![[0usize; K]; cost.len()];
-    let mut sum = cost[0];
-    for f in 1..cost.len() {
-        let mut next = [0.0; K];
-        for i in 0..K {
-            let (j, v) = (0..K).map(|j| (j, sum[j] + price(i, j))).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((i, 0.0));
-            from[f][i] = j;
-            next[i] = v + cost[f][i];
-        }
-        sum = next;
-    }
-    let mut i = (0..K).min_by(|a, b| sum[*a].total_cmp(&sum[*b])).unwrap_or(0);
-    let mut out = vec![0; cost.len()];
-    for f in (0..cost.len()).rev() { out[f] = i; i = from[f][i]; }
-    out
+    crate::arms::path_by(cost, &|_, a, b| { let d = a.abs_diff(b); let d = d.min(K - d) as f32; 0.12 * d * d })
 }
