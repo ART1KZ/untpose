@@ -37,6 +37,7 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
     let (f, d) = balance::lasting(&balance::outside(m, r, c), c.fps);
     if d > r.hip_height * balance::LIMIT { add("would fall over", "the body".into(), f, d * 100.0, "cm outside the feet", "lean less, move the pelvis against the lean, or let a foot step", r.get("hips").map_or(Vec3::ZERO, |h| w[f].at(h))); }
 
+    if std::env::var("DBG").is_ok() { eprintln!("effort {:?}", balance::effort(m, r, c).iter().map(|x| (x * 10.0) as i32).collect::<Vec<_>>()); }
     // A strike speeds up over several frames and may stop dead; a glitch comes out of nowhere, or is faster than any arm.
     let fast = 30.0 / c.fps;
     for (role, &b) in &r.roles {

@@ -103,6 +103,7 @@ impl Rig {
         let loose = (0..m.nodes.len()).filter(|i| m.is_bone[*i] && !used.contains(i)).collect();
         let center = if kind == "biped" || lo > hi { Vec3::new(0.0, lo + height * 0.48 - at(hips).y, 0.0) } else { (min + max) * 0.5 - at(hips) };
         let size = if kind == "biped" { height } else { (max - min).max_element().max(height) };
+        if at(hips).y - lo < height * 0.05 { return Err(format!("the pelvis is {:.2} m above the lowest skin of a body {height:.2} m high: the rest pose of this file is broken or most of its skin is invisible", at(hips).y - lo)); }
         let hinge = hinges(m, &world, &roles, &legs, forward);
         Ok(Rig { floor: lo, center, size, kind, hip_height: at(hips).y - lo, height, roles, legs, forward, hinge, loose })
     }

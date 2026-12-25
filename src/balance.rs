@@ -37,6 +37,31 @@ pub fn outside(m: &Model, r: &Rig, c: &Clip) -> Vec<Vec2> {
     }).collect()
 }
 
+/// How many times harder than they can the legs would have to push, frame by frame. Up to one is what a body can do.
+/// A push is possible while its line still ends under the feet; past that the body would turn over backwards.
+pub fn effort(m: &Model, r: &Rig, c: &Clip) -> Vec<f32> {
+    let soles = feet::soles(m, r);
+    let n = c.frames.len();
+    let k = ((c.fps * 0.08) as usize).max(1);
+    if soles.is_empty() || n < k * 2 + 3 { return vec![0.0; n]; }
+    let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
+    let com: Vec<Vec3> = w.iter().map(|w| air::centre(r, w)).collect();
+    let g = 9.81 * r.hip_height / 0.93;
+    (0..n).map(|f| {
+        if f < k || f + k >= n { return 0.0; }
+        let mut pts: Vec<Vec2> = Vec::new();
+        for s in &soles { if s.lowest(&w[f]) < r.hip_height * 0.05 { pts.push(flat(s.ball_at(&w[f]))); pts.push(flat(s.heel_at(&w[f]))); } }
+        if pts.is_empty() { return 0.0; }
+        let push = (flat(com[f + k]) - flat(com[f]) * 2.0 + flat(com[f - k])) * (c.fps / k as f32).powi(2) * ((com[f].y - r.floor) / g);
+        let long = push.length();
+        if long < r.hip_height * 0.08 { return 0.0; }
+        // Behind the direction of the push the furthest foot is what the body pushes from.
+        let way = push / long;
+        let back = pts.iter().map(|p| (flat(com[f]) - *p).dot(way)).fold(f32::MIN, f32::max).max(0.0) + r.hip_height * 0.13;
+        long / back
+    }).collect()
+}
+
 /// How far the weight has to move back in every frame. Strikes cross the line for a moment and recover; only a lean that lasts counts.
 /// A body far outside its feet is meant to fall or was asked for something impossible: that is reported, not bent.
 pub fn lean(m: &Model, r: &Rig, c: &Clip) -> Vec<Vec3> {

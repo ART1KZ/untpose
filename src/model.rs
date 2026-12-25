@@ -193,7 +193,8 @@ impl Model {
                 }).collect();
                 let pbr = prim.material().pbr_metallic_roughness();
                 let c = pbr.base_color_factor();
-                let cut = match prim.material().alpha_mode() { gltf::material::AlphaMode::Opaque => 0.0, gltf::material::AlphaMode::Mask => prim.material().alpha_cutoff().unwrap_or(0.5), gltf::material::AlphaMode::Blend => 0.4 };
+                let cut = match prim.material().alpha_mode() { gltf::material::AlphaMode::Opaque => 0.0, gltf::material::AlphaMode::Mask => prim.material().alpha_cutoff().unwrap_or(0.5), // Real gaps in blended pictures are empty; a constant third is some other data kept in the same channel.
+                    gltf::material::AlphaMode::Blend => 0.08 };
                 let mut one = Mesh {
                     name: n.name().or(mesh.name()).unwrap_or("mesh").to_owned(), node: n.index(),
                     uv: rd.read_tex_coords(0).map(|t| t.into_f32().map(Vec2::from).collect()).unwrap_or_else(|| vec![Vec2::ZERO; pos.len()]),
@@ -306,4 +307,28 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
         pose
     }).collect();
     Ok(Clip { name: a.name().unwrap_or("clip").to_owned(), fps, frames })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn mesh(cut: f32) -> Mesh {
+        Mesh { name: String::new(), node: 0, pos: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z], uv: vec![Vec2::ZERO, Vec2::splat(0.1), Vec2::new(0.1, 0.0), Vec2::ZERO], skin: Vec::new(), bind: Arc::new(Vec::new()), tris: vec![[0, 1, 2]], color: [1.0; 3], cut, texture: Some(0), shapes: Vec::new() }
+    }
+    #[test]
+    fn only_empty_pixels_are_holes() {
+        for (alpha, stays) in [(0u8, false), (84, true), (255, true)] {
+            let mut m = mesh(0.08);
+            drop_unseen(&mut m, &[Texture { w: 2, h: 2, px: vec![[9, 9, 9, alpha]; 4] }]);
+            assert_eq!(m.tris.len() == 1, stays, "alpha {alpha}");
+        }
+    }
+    #[test]
+    fn a_piece_keeps_only_its_own_vertices() {
+        let mut m = mesh(0.0);
+        m.tris = vec![[3, 1, 2]];
+        let m = own_vertices(m);
+        assert_eq!((m.pos.len(), m.uv.len()), (3, 3));
+        assert_eq!(m.tris[0].map(|i| m.pos[i as usize]), [Vec3::Z, Vec3::X, Vec3::Y]);
+    }
 }
