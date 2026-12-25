@@ -29,11 +29,13 @@ pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, pub looks: Vec<(u
 impl Plan {
     /// The numbers of the keys are those of an average person. Where the arm of this body is shorter, the hand goes as far
     /// as it goes in that direction; the trunk does not bend double for a few centimetres nobody meant.
-    pub fn within_reach(&mut self, m: &Model, r: &Rig, c: &Clip) {
+    pub fn within_reach(&mut self, m: &Model, r: &Rig, c: &Clip, body: &Body, fields: &Fields) {
         let (rest, unit) = (World::of(m, &m.rest()), r.height / 1.65);
         let limbs: Vec<[usize; 3]> = [["arm.l", "forearm.l", "hand.l"], ["arm.r", "forearm.r", "hand.r"], ["thigh.l", "shin.l", "foot.l"], ["thigh.r", "shin.r", "foot.r"]].iter()
             .filter_map(|x| Some([r.get(x[0])?, r.get(x[1])?, r.get(x[2])?])).collect();
         let hips: Vec<(usize, Vec3)> = self.points.iter().filter(|p| p.name == "hips").map(|p| (p.frame, p.to)).collect();
+        // An arm may touch the other one, and what it holds is its own.
+        let arms: u128 = body.parts.iter().enumerate().filter(|(_, p)| p.kind == Kind::Prop || limbs.iter().take(2).any(|l| l[0] != l[1] && l.iter().any(|b| p.bones.contains(b)) && !p.name.contains("thigh") && !p.name.contains("shin") && !p.name.contains("foot"))).fold(0, |x, (k, _)| x | bit(k));
         let mut short = Vec::new();
         // A thing held with two hands has to be near enough for both.
         let blades: Vec<(usize, Vec3)> = self.axes.iter().filter(|a| self.second.as_ref().is_some_and(|s| s.thing == a.bone)).map(|a| (a.frame, a.to)).collect();
@@ -61,6 +63,17 @@ impl Plan {
                         to = root + e * (most / e.length()).min(1.0);
                     }
                 }
+            }
+            // The place may be taken on this body, by a wider hip, a belly or a scabbard: the hand lies beside it then. Without
+            // this the whole body would bend to let it in.
+            let shift = root - w.at(l[0]);
+            let placed = fields.place(&w);
+            for _ in 0..12 {
+                let Some(d) = placed.worst(to - shift, arms | fields.shells, |_| -0.004 * unit) else { break };
+                if d.depth > 0.25 * unit { break; }
+                to += d.out * (d.depth + 0.028 * unit);
+                let e = to - root;
+                to = root + e * (most / e.length().max(1e-6)).min(1.0);
             }
             let miss = to.distance(p.to);
             if miss < 1e-4 * unit { continue; }
@@ -418,6 +431,8 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let long = if plan.apart { 0.0 } else { (0.17 * c.fps).powi(4) as f64 };
     let root_stay = (0.8f32 / unit).powi(2) as f64;
     let head = r.get("head").map(|h| (h, rest.rot(h).inverse() * r.forward));
+    // Whatever the pelvis has to do for the legs, the back makes up for it: the chest stays in the room as the source has it.
+    let chest = r.get("upperchest").or(r.get("chest")).map(|c| (c, source.iter().map(|p| World::of(m, p).rot(c)).collect::<Vec<Quat>>()));
     let (mut sides, mut weight, mut notes) = (Sides::new(), Vec::new(), Vec::new());
     for round in 0..ROUNDS {
         let fine = (n - 1) * FINE + 1;
@@ -476,6 +491,10 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     let to = Quat::from_axis_angle(v.cross(*to).normalize_or(v.any_orthonormal_vector()), off.min(0.6)) * v;
                     for a in AXES { let mut row = st.row(); st.turn(&mut row, *node, v, a, 99); sum.add(&row, (to - v).dot(a), 4.0, 0.0); }
                 }
+                if let Some((c, was)) = &chest { for axis in [Vec3::Y, Vec3::Z] {
+                    let (v, to) = (w.rot(*c) * axis, was[f] * axis);
+                    for a in AXES { let mut row = st.row(); st.turn(&mut row, *c, v, a, 99); sum.add(&row, (to - v).dot(a), UPRIGHT, 0.0); }
+                } }
                 if let Some((h, axis)) = head { for (_, to, weight) in plan.looks.iter().filter(|x| x.0 == f) {
                     let v = w.rot(h) * axis;
                     let to = (*to - w.at(h) - Vec3::Y * 0.08 * unit).normalize_or(v);
@@ -618,6 +637,8 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
 }
 const ROUNDS: usize = 16;
 const PROX: f64 = 6.0;
+/// How firmly the chest keeps its turn in the room; keys that speak about it are three times as strong.
+const UPRIGHT: f32 = 1.3;
 /// How freely a held thing may move between its keys, in radians.
 const CONE: f32 = 0.7;
 
@@ -766,7 +787,7 @@ mod tests {
         let fields = Fields::of(m, r, &body);
         let marks: Vec<usize> = s.keys.iter().map(|k| ((k.t - s.keys[0].t) * 30.0).round() as usize).collect();
         let mut p = plan(m, r, &s.keys, &marks, Vec3::from(mo[0].root[0]), None, false);
-        p.within_reach(m, r, &c);
+        p.within_reach(m, r, &c, &body, &fields);
         p.stand(feet::stands(m, r, &c, &[], &crate::fill::told(&s.keys, c.frames.len())), r.floor, r.height / 1.65);
         let notes = solve(m, r, &mut c, &body, &fields, &p);
         (c, notes, body)

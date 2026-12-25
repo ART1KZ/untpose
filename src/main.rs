@@ -236,7 +236,7 @@ fn run() -> Res<()> {
             let marks: Vec<usize> = (0..timed.len()).collect();
             let mut plan = whole::plan(&m, &r, &timed, &marks, solved[0].root, held, true);
             if let (Some(p), Some(node)) = (&thing, held) { plan.second = whole::Second::of(&m, &r, p, node); }
-            plan.within_reach(&m, &r, &clip);
+            plan.within_reach(&m, &r, &clip, &body, &fields);
             let mut notes = whole::solve(&m, &r, &mut clip, &body, &fields, &plan);
             notes.extend(whole::unasked(&m, &r, &timed, &marks, &clip));
             for n in notes { say!("  {n}"); }
