@@ -427,8 +427,8 @@ fn choose_sides(b: &Body1, now: &[Now], fps: f32, old: &Sides) -> Sides {
     for (l, mine) in own.iter().enumerate() { for &p in mine {
         let seen: Vec<Vec<(usize, f32, Vec3)>> = (0..n).map(|i| {
             let mut v: Vec<(usize, f32, Vec3)> = Vec::new();
-            for (_, d) in now[i].felt[l].deep.iter().filter(|x| b.limbs[l].skin[x.0].part == p) {
-                let over = d.depth - MARGIN * b.unit;
+            for (k, d) in now[i].felt[l].deep.iter().filter(|x| b.limbs[l].skin[x.0].part == p) {
+                let over = d.whole - b.limits[b.limbs[l].skin[*k].limits][d.part];
                 if over <= 0.0 { continue; }
                 if b.sticks[d.part].is_some() { continue; }
                 // Seen from the other part, so that the side turns with it.

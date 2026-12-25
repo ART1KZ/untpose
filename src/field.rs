@@ -252,7 +252,7 @@ impl Placed<'_> {
     /// The bits of a mask are compared only for grids that are near enough.
     fn pick(&self, x: Vec3, grids: impl Iterator<Item = usize>, balls: impl Iterator<Item = usize>, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> {
         // Which grid or ball, how much too deep, and the way out in the space of the grid.
-        let mut best: Option<(Result<usize, usize>, f32, Vec3)> = None;
+        let mut best: Option<(Result<usize, usize>, f32, Vec3, f32)> = None;
         for k in grids {
             if self.beyond(k, x) { continue; }
             let g = &self.of.grids[k];
@@ -260,7 +260,7 @@ impl Placed<'_> {
             if let Some((d, n)) = g.at(self.to[k].transform_point3(x)) {
                 if d >= 0.0 { continue; }
                 let over = -d - free(g.part);
-                if over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Ok(k), over, n)); }
+                if over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Ok(k), over, n, -d)); }
             }
         }
         for k in balls {
@@ -268,11 +268,11 @@ impl Placed<'_> {
             if c.distance_squared(x) > r * r * 1.0001 || skip & bit(*part) != 0 { continue; }
             let d = r - c.distance(x);
             let over = d - free(*part);
-            if d > 0.0 && over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Err(k), over, x - c)); }
+            if d > 0.0 && over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Err(k), over, x - c, d)); }
         }
-        best.map(|(which, depth, n)| match which {
-            Ok(k) => Deep { depth, out: self.to[k].inverse().transform_vector3(n).normalize_or(Vec3::Y), part: self.of.grids[k].part, bone: self.of.grids[k].bone },
-            Err(k) => Deep { depth, out: n.normalize_or(Vec3::Y), part: self.of.balls[k].1, bone: self.of.balls[k].0 },
+        best.map(|(which, depth, n, whole)| match which {
+            Ok(k) => Deep { depth, whole, out: self.to[k].inverse().transform_vector3(n).normalize_or(Vec3::Y), part: self.of.grids[k].part, bone: self.of.grids[k].bone },
+            Err(k) => Deep { depth, whole, out: n.normalize_or(Vec3::Y), part: self.of.balls[k].1, bone: self.of.balls[k].0 },
         })
     }
 }
@@ -359,4 +359,4 @@ pub fn bit(part: usize) -> u128 { 1u128.checked_shl(part as u32).unwrap_or(0) }
 
 #[derive(Clone, Copy)]
 /// How deep, which way is out, in which part and on which of its bones.
-pub struct Deep { pub depth: f32, pub out: Vec3, pub part: usize, pub bone: usize }
+pub struct Deep { pub depth: f32, /** The same without what was free. */ pub whole: f32, pub out: Vec3, pub part: usize, pub bone: usize }
