@@ -1,6 +1,7 @@
 /// Prints a line; a reader that went away is not an error.
 macro_rules! say { ($($x:tt)*) => {{ use std::io::Write; let _ = writeln!(std::io::stdout(), $($x)*); }} }
 
+mod air;
 mod arms;
 mod check;
 mod cloth;
@@ -198,6 +199,7 @@ fn run() -> Res<()> {
                 let mut clip = motion::apply(&m, &r, &mo, "move")?;
                 arms::unsnap(&m, &r, &mut clip);
                 hands(&m, &r, &mut clip, &keys)?;
+                if !mo.contacts.is_empty() || o.brain.is_none() { for n in air::fly(&m, &r, &mut clip) { say!("  {n}"); } }
                 let told = fill::told(&keys, clip.frames.len());
                 feet::plant(&m, &r, &mut clip, &mo.contacts, &told, false);
                 let caps = cloth::body(&m, &r);

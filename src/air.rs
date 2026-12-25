@@ -1,0 +1,82 @@
+//! Flight: once both feet leave the ground, the centre of mass can only follow a parabola, whatever the limbs do.
+use crate::{feet, limb::World, model::{Clip, Model}, rig::Rig};
+use glam::Vec3;
+
+/// Share of the body's mass and the two joints it lies between.
+const MASS: [(&str, &str, f32); 14] = [
+    ("hips", "spine", 0.14), ("spine", "chest", 0.14), ("chest", "neck", 0.22), ("neck", "head", 0.08),
+    ("arm.l", "forearm.l", 0.027), ("arm.r", "forearm.r", 0.027), ("forearm.l", "hand.l", 0.022), ("forearm.r", "hand.r", 0.022),
+    ("thigh.l", "shin.l", 0.1), ("thigh.r", "shin.r", 0.1), ("shin.l", "foot.l", 0.046), ("shin.r", "foot.r", 0.046), ("foot.l", "toe.l", 0.015), ("foot.r", "toe.r", 0.015),
+];
+
+pub fn centre(r: &Rig, w: &World) -> Vec3 {
+    let (mut sum, mut mass) = (Vec3::ZERO, 0.0);
+    for (a, b, m) in MASS {
+        let Some(a) = r.get(a) else { continue };
+        let b = r.get(b).unwrap_or(a);
+        sum += w.at(a).lerp(w.at(b), 0.46) * m;
+        mass += m;
+    }
+    if mass > 0.0 { sum / mass } else { w.at(r.roles["hips"]) }
+}
+
+/// Start speed and gravity of a parabola that rises `h`, ends `d` above its start and lasts `t`.
+fn arc(h: f32, d: f32, t: f32) -> (f32, f32) {
+    let h = h.max(d.max(0.0) + 1e-4);
+    let v = (2.0 * h + 2.0 * (h * (h - d)).sqrt()) / t;
+    (v, v * v / (2.0 * h))
+}
+
+/// Returns a note for every flight that is far from what gravity allows.
+pub fn fly(m: &Model, r: &Rig, c: &mut Clip) -> Vec<String> {
+    let soles = feet::soles(m, r);
+    let n = c.frames.len();
+    if soles.len() < 2 || n < 6 { return Vec::new(); }
+    let hips = r.roles["hips"];
+    let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
+    let up: Vec<bool> = w.iter().map(|w| soles.iter().all(|s| s.lowest(w) > r.hip_height * 0.05)).collect();
+    let mut notes = Vec::new();
+    let mut f = 0;
+    while f < n {
+        if !up[f] { f += 1; continue; }
+        let a = f.saturating_sub(1);
+        while f + 1 < n && up[f + 1] { f += 1; }
+        let b = (f + 1).min(n - 1);
+        f += 1;
+        if b - a < 5 || a == 0 && up[0] || b == n - 1 && up[n - 1] { continue; }
+        let com: Vec<Vec3> = (a..=b).map(|k| centre(r, &w[k])).collect();
+        let (p, q) = (com[0], com[com.len() - 1]);
+        let t = (b - a) as f32 / c.fps;
+        let top = com.iter().map(|x| x.y).fold(f32::MIN, f32::max) - p.y;
+        let (v, g) = arc(top, q.y - p.y, t);
+        for k in a + 1..b {
+            let s = (k - a) as f32 / c.fps;
+            let flat = p.lerp(q, s / t);
+            let goal = Vec3::new(flat.x, p.y + v * s - g * s * s * 0.5, flat.z);
+            let d = goal - com[k - a];
+            let parent = m.nodes[hips].parent.map_or(glam::Mat4::IDENTITY, |i| w[k].m[i]);
+            c.frames[k].local[hips].t = parent.inverse().transform_point3(w[k].at(hips) + d);
+        }
+        // Metres of a real person: this body may be of any size.
+        let real = g / r.hip_height * 0.93 / 9.81;
+        if top > r.hip_height * 0.12 && !(0.7..=1.5).contains(&real) {
+            let want = t * real.sqrt();
+            notes.push(format!("the flight at {:.2} s falls {real:.1} times as fast as on Earth; for a real jump of this height make it {want:.2} s long", a as f32 / c.fps));
+        }
+    }
+    notes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::arc;
+    #[test]
+    fn a_parabola_meets_its_height_and_its_end() {
+        for (h, d, t) in [(0.5, 0.0, 0.64), (0.8, 0.3, 0.7), (0.3, -0.6, 0.6)] {
+            let (v, g) = arc(h, d, t);
+            assert!((v * t - g * t * t / 2.0 - d).abs() < 1e-4);
+            assert!((v * v / (2.0 * g) - h).abs() < 1e-4);
+        }
+        assert!((arc(0.5, 0.0, 0.6386).1 - 9.81).abs() < 0.02);
+    }
+}

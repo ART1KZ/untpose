@@ -65,6 +65,7 @@ Its code is Apache-2.0 and its weights have the NVIDIA Open Model License. Neith
 ## Limits
 
 - The brain knows people, not animals, and at most 10 seconds at a time. Animals walk by rules.
+- Jumps follow a real arc, but there is no simulation of balance or of hits.
 - `check` measures the body as capsules, so it can miss a finger and be too strict about thick clothes.
 - Speech is read from letters, not from sound.
 - Numbers cannot tell whether a motion is good. Look at it.
