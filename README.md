@@ -2,7 +2,7 @@
 
 **Your coding agent animates any rigged character.** It writes a few poses in plain numbers, or picks a person who was recorded; untpose makes the whole motion on *your* GLB or VRM, with hands, face, hair and cloth, and says what a viewer would find wrong with it.
 
-One program of 12 MB. No Blender, no Python, no graphics card, no account.
+One program, 8 MB to download. No Blender, no Python, no graphics card, no account.
 
 ![One character laughs, falls, lifts a box and walks](docs/media/hero.gif)
 
@@ -57,7 +57,7 @@ Thirty-nine recorded pieces are inside the program. Feelings: laughing, cheering
 | | untpose | an agent driving Blender | [Cascadeur](https://cascadeur.com) |
 |---|---|---|---|
 | Made for | agents | people | people |
-| Install | one program, about 12 MB | Blender and an add-on | a desktop program and an account |
+| Install | one program, 8 MB to download | Blender and an add-on | a desktop program and an account |
 | Motion between keys | recorded people or a motion net, on any processor | curves | physics and its own nets |
 | Finds hands in the chest, sliding feet, lost balance | tells you, with seconds and centimetres | you look | you look |
 | Hand polishing, a timeline, a window | no | yes | yes, and very good |
