@@ -123,6 +123,20 @@ pub fn steps(m: &Model, r: &Rig, c: &Clip, marks: &[usize], told: &mut [[bool; 2
     }
 }
 
+/// How the ground runs around a frame, where it runs evenly: both feet tell the same step within half a second, each at its own time,
+/// and it is more than half of all they tell. In a lunge, a roll or a stand there is no such step.
+fn even_step(low: &[[Option<Vec3>; 2]], f: usize, fps: f32, tiny: f32) -> Option<Vec3> {
+    let reach = (fps * 0.5).ceil() as usize;
+    let near = &low[f.saturating_sub(reach)..(f + reach + 1).min(low.len())];
+    let all = || near.iter().flatten().flatten().copied();
+    let same = |a: Vec3, b: Vec3| a.distance(b) < 0.2 * b.length() + tiny;
+    let v = all().map(|v| (v, all().filter(|x| same(*x, v)).count())).max_by_key(|x| x.1)?.0;
+    let by = [0, 1].map(|k| near.iter().filter(|x| x[k].is_some_and(|x| same(x, v))).count());
+    let many = (by[0] + by[1]) as f32;
+    let step = all().filter(|x| same(*x, v)).sum::<Vec3>() / many;
+    (by[0].min(by[1]) as f32 >= (fps * 0.05).max(2.0) && many * 2.0 > all().count() as f32 && step.length() > 3.0 * tiny).then_some(step)
+}
+
 /// Clips for games often run in place, as on a treadmill: the hips stay and the ground is meant to move.
 /// Tells how far the ground has gone by every frame, or nothing for a clip that travels by itself.
 pub fn treadmill(m: &Model, r: &Rig, c: &Clip) -> Option<Vec<Vec3>> {
@@ -131,27 +145,46 @@ pub fn treadmill(m: &Model, r: &Rig, c: &Clip) -> Option<Vec<Vec3>> {
     if soles.is_empty() || n < 6 { return None; }
     let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
     let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z);
-    let mut speed = vec![None; n];
-    for f in 1..n {
-        // The foot that carries the body moves with the ground; of two feet on the ground the slower one tells it.
-        let on: Vec<Vec3> = soles.iter().filter(|s| s.lowest(&w[f]) < r.hip_height * 0.035 && s.lowest(&w[f - 1]) < r.hip_height * 0.035).map(|s| flat(s.ball_at(&w[f]) - s.ball_at(&w[f - 1]))).collect();
-        if let [a, b] = on[..] { if a.distance(b) < 0.35 * (a.length() + b.length()) * 0.5 + r.hip_height * 0.0006 { speed[f] = Some((a + b) * 0.5); continue; } }
-        speed[f] = on.into_iter().min_by(|a, b| a.length().total_cmp(&b.length()));
+    // How far each foot that is low went since the frame before, and which of them are firmly down.
+    let (mut low, mut firm, mut swims) = (vec![[None; 2]; n], vec![[false; 2]; n], false);
+    for s in soles {
+        let high: Vec<f32> = w.iter().map(|w| s.lowest(w) / r.hip_height).collect();
+        for f in 1..n {
+            let top = high[f].max(high[f - 1]);
+            swims |= top < -0.2;
+            if top < 0.035 { low[f][s.side] = Some(flat(s.ball_at(&w[f]) - s.ball_at(&w[f - 1]))); firm[f][s.side] = top < 0.005; }
+        }
     }
-    // In the air the ground keeps the speed it had.
+    // Feet deep under the floor swim, there is no run to look for.
+    let even: Vec<Option<Vec3>> = (0..n).map(|f| if swims { None } else { even_step(&low, f, c.fps, r.hip_height * 0.1 / c.fps) }).collect();
+    // Feet that are seldom down tell nothing, unless they tell an even run every time: that is in the air for the most part.
+    let down: Vec<usize> = (1..n).filter(|f| low[*f] != [None; 2]).collect();
+    if down.len() * 3 < n && !down.iter().all(|f| even[*f].is_some()) { return None; }
+    let speed: Vec<Option<Vec3>> = (0..n).map(|f| {
+        // The foot that carries the body moves with the ground; of two feet on the ground the slower one tells it.
+        if let [Some(a), Some(b)] = low[f] && a.distance(b) < 0.35 * (a.length() + b.length()) * 0.5 + r.hip_height * 0.0006 { return Some((a + b) * 0.5); }
+        let slowest = |fits: &dyn Fn(usize, Vec3) -> bool| (0..2).filter_map(|k| low[f][k].filter(|v| fits(k, *v))).min_by(|a, b| a.length().total_cmp(&b.length()));
+        let Some(v) = even[f] else { return slowest(&|_, _| true) };
+        // While a run is in the air a foot swings low over the ground and lags behind it or goes against it. Such a foot is believed only if it is
+        // firmly down, as when somebody stops for a moment; otherwise the ground runs on as it did.
+        slowest(&|_, x| x.dot(v) > 0.8 * v.length_squared()).or_else(|| slowest(&|k, _| firm[f][k])).or(Some(v))
+    }).collect();
+    // Where nothing tells the ground it keeps the speed it had.
     let known: Vec<usize> = (1..n).filter(|f| speed[*f].is_some()).collect();
-    if known.len() * 3 < n { return None; }
-    let at = |f: usize| speed[*known.iter().min_by_key(|k| k.abs_diff(f)).unwrap_or(&known[0])].unwrap_or_default();
+    let at = |f: usize| known.iter().min_by_key(|k| k.abs_diff(f)).and_then(|k| speed[*k]).unwrap_or_default();
     let raw: Vec<Vec3> = (0..n).map(|f| if f == 0 { Vec3::ZERO } else { at(f) }).collect();
     let mut sum = Vec3::ZERO;
     let gone: Vec<Vec3> = raw.iter().map(|v| { sum -= *v; sum }).collect();
     let hips = r.roles["hips"];
     let ground = gone.iter().map(|v| v.length()).fold(0.0, f32::max);
+    let went = w.iter().map(|x| flat(x.at(hips) - w[0].at(hips)).length()).fold(0.0, f32::max);
     // A body that glides goes with its feet; on a treadmill the feet go and the body stays.
     let (mut with, mut all) = (0.0f32, 1e-9f32);
     for f in 1..n { let v = raw[f]; with += flat(w[f].at(hips) - w[f - 1].at(hips)).dot(v); all += v.length_squared(); }
+    // Feet of a body that travels roll and slip a little, which is no treadmill either. Of 14 clips made in place `with` is at most 0.03 in all but one,
+    // and that one, a fall, goes 2.7 times as far as its ground. Recorded people who walk give 0.33 and more, or go 3.7 times as far as their feet slip.
     // The way was read off a foot frame by frame; the body on it moves as evenly as any body.
-    (ground > r.hip_height * 0.06 && with / all < 0.45).then(|| crate::motion::even_path(&gone, crate::motion::HEAVY / c.fps))
+    (ground > r.hip_height * 0.06 && ground > 0.3 * went && with / all < 0.25).then(|| crate::motion::even_path(&gone, crate::motion::HEAVY / c.fps))
 }
 
 /// The clip with the given way added to its hips.
@@ -183,6 +216,64 @@ pub fn stands(m: &Model, r: &Rig, c: &Clip, contacts: &[[bool; 2]], told: &[[boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How far the hips are from the start in every frame.
+    fn way(m: &Model, r: &Rig, c: &Clip) -> Vec<Vec3> {
+        let at = |p: &crate::model::Pose| World::of(m, p).at(r.roles["hips"]);
+        c.frames.iter().map(|p| (at(p) - at(&c.frames[0])) * Vec3::new(1.0, 0.0, 1.0)).collect()
+    }
+
+    /// Somebody who was recorded, and the way they went.
+    fn person(name: &str) -> (Model, Rig, Clip, Vec<Vec3>) {
+        let mut m = Model::inside(crate::people::find(name).unwrap().glb).unwrap();
+        let (r, c) = (Rig::detect(&m).unwrap(), m.clips.remove(0));
+        let way = way(&m, &r, &c);
+        (m, r, c, way)
+    }
+
+    #[test]
+    fn people_who_go_somewhere_are_not_on_a_treadmill() {
+        for name in ["walking", "hurrying", "trudging", "limping", "swaying", "staggering"] {
+            let (m, r, mut c, _) = person(name);
+            assert!(treadmill(&m, &r, &c).is_none(), "{name}");
+            // There and back again: the body ends where it began, and still it went.
+            c.frames.extend(c.frames.clone().into_iter().rev());
+            assert!(treadmill(&m, &r, &c).is_none(), "{name} and back");
+        }
+    }
+
+    /// The same people with the way of the hips taken away: the ground has to go it instead.
+    fn on_the_spot(what: &str, m: &Model, r: &Rig, mut c: Clip, way: &[Vec3]) {
+        walk_along(m, r, &mut c, way, -1.0);
+        let ground = treadmill(m, r, &c).unwrap_or_else(|| panic!("{what}: no ground"));
+        let (is, was) = (ground[way.len() - 1], way[way.len() - 1]);
+        assert!(is.distance(was) < was.length() * 0.15, "{what}: the ground went to {is}, the hips to {was}");
+    }
+
+    #[test]
+    fn the_ground_goes_the_way_the_hips_went() {
+        for name in ["trudging", "swaying", "staggering"] {
+            let (m, r, c, way) = person(name);
+            on_the_spot(name, &m, &r, c, &way);
+        }
+        // An even walk, where the foot that lifts off lags behind the one that stands.
+        let m = Model::inside(include_bytes!("../assets/man.vrm")).unwrap();
+        let r = Rig::detect(&m).unwrap();
+        let c = crate::gait::walk(&m, &r, &crate::gait::Walk { gait: "walk".into(), speed: 1.0, time: 2.0, seed: 1 }).unwrap();
+        let way = way(&m, &r, &c);
+        on_the_spot("walk", &m, &r, c, &way);
+    }
+
+    /// Half a second of a walk between two long stands, as in a lunge: far more frames stand, and still the ground moves in the others.
+    #[test]
+    fn a_single_step_is_not_outvoted_by_standing() {
+        for (name, from) in [("swaying", 60), ("hurrying", 30)] {
+            let (m, r, c, _) = person(name);
+            let c = c.with((0..100).map(|f: usize| c.frames[from + f.clamp(40, 55) - 40].clone()).collect());
+            let way = way(&m, &r, &c);
+            on_the_spot(name, &m, &r, c, &way);
+        }
+    }
 
     #[test]
     fn neighbours_are_one_stretch() {

@@ -419,18 +419,19 @@ fn run() -> Res<()> {
             clip.origin.by = "fix".into();
             let looped = limb::is_loop(c);
             trace.step("load, check", &m, &r, Some(&clip));
+            // A clip that runs in place is cleaned on the ground that moves under it, then put back. The ground is told by the feet as they were:
+            // a run turns its ankles as fast as a glitch does, and softened feet stand for a frame or two less.
+            let mut way = feet::treadmill(&m, &r, c);
             arms::unsnap(&r, &mut clip);
             if shaking { motion::settle(&m, &r, &mut clip); }
             // Rhythm before contacts: feet and flight are cleaned for the time that will be seen.
-            if a.text("snap").is_some() { let whole = [0, clip.frames.len() - 1]; if let Some((_, n)) = style::act(&m, &r, &mut clip, &mut [], &whole, &[None, Some(1.0)], &style::Style::even(a.num("snap", 0.0))) { say!("  {n}"); } else { say!("  a clip of {} frames is too short for a rhythm", clip.frames.len()); } }
+            if a.text("snap").is_some() { let whole = [0, clip.frames.len() - 1]; if let Some((_, n)) = style::act(&m, &r, &mut clip, &mut [], &whole, &[None, Some(1.0)], &style::Style::even(a.num("snap", 0.0))) { say!("  {n}"); way = feet::treadmill(&m, &r, &clip); } else { say!("  a clip of {} frames is too short for a rhythm", clip.frames.len()); } }
             if let Some(shape) = a.text("hands") {
                 let k = solve::Key { grip_l: Some(shape.clone()), grip_r: Some(shape.clone()), ..Default::default() };
                 make::hands(&m, &r, &mut clip, &[k.clone(), solve::Key { t: 1e6, ..k }], false)?;
             }
             let fields = field::Fields::of(&m, &r, &body);
             trace.step("fields", &m, &r, None);
-            // A clip that runs in place is cleaned on the ground that moves under it, then put back.
-            let way = feet::treadmill(&m, &r, &clip);
             if let Some(w) = &way { feet::walk_along(&m, &r, &mut clip, w, 1.0); }
             for n in if looped { whole::solve_loop(&m, &r, &mut clip, &body, &fields) } else { whole::solve_long(&m, &r, &mut clip, &body, &fields) } { say!("  {n}"); }
             trace.step("whole", &m, &r, Some(&clip));

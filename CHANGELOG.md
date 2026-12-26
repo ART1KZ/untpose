@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3
+
+- A walk or a run in place: a foot that swings low, or lags behind while it lifts off, is no longer taken for the one that stands. The ground came out up to half as long as it is, and a run that is in the air most of the time had none; `check` and `fix` then complained about slides and pushes that were not there.
+- Somebody who walks over the ground is no longer taken for one who walks in place because the feet roll and slip a little.
+
 ## 0.1.2
 
 - plugins for Antigravity and Cursor, and the shared Agent Plugins format for the assistants that read it
