@@ -359,7 +359,7 @@ const MARGIN: f32 = 0.003;
 struct Felt { at: Vec<Vec3>, deep: Vec<(usize, Deep)> }
 
 /// The body at one moment. It is kept from round to round, for asking for memory all the time takes longer than the sums.
-struct Now<'a> { w: World, placed: Placed<'a>, felt: Vec<Felt> }
+struct Now<'a> { w: World, placed: Placed<'a>, felt: Vec<Felt>, /** What was in the way of every limb, and by which sides it was told to go around. */ hits: Vec<Vec<Hit>>, by: Vec<((usize, usize), Option<Vec3>)>, moved: bool }
 
 fn feel(b: &Body1, l: usize, w: &World, p: &Placed, Felt { at, deep }: &mut Felt) {
     let skin = &b.limbs[l].skin;
@@ -640,7 +640,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let mut swings: Vec<Swing> = Vec::new();
     let (mut system, mut next) = (Band::new(n, size), (0..n).map(|_| Next::default()).collect::<Vec<_>>());
     let fine = (n - 1) * FINE + 1;
-    let mut now: Vec<Now> = (0..fine).map(|_| Now { w: World::default(), placed: fields.place_by(&|_| glam::Mat4::IDENTITY), felt: b.limbs.iter().map(|_| Felt::default()).collect() }).collect();
+    let mut now: Vec<Now> = (0..fine).map(|_| Now { w: World::default(), placed: fields.place_by(&|_| glam::Mat4::IDENTITY), felt: b.limbs.iter().map(|_| Felt::default()).collect(), hits: Vec::new(), by: Vec::new(), moved: true }).collect();
     // How far every joint was turned from the source a round ago, and the step that was taken then.
     let (mut before, mut last): (Option<Vec<Vec<Vec3>>>, Vec<f64>) = (None, Vec::new());
     // Each arm goes at its own pace, and the rest of the body at another: a foot that rocks on the ground does not stop a hand on its way out of a thigh.
@@ -649,6 +649,19 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     // Who takes hold of a thing does it with the whole body, and the whole body keeps one pace then.
     let together: Vec<bool> = (0..n).map(|f| plan.lays.iter().any(|l| l.2.thing.is_some() && f + 8 >= l.0 && f <= l.1 + 8)).collect();
     let mut pace = vec![[1.0f64; 3]; n];
+    // An arm on a body thicker than that of the recorded person is pushed out here and let in there, and jumps in between. A viewer sees a jump sooner than a
+    // finger's breadth of cloth: how much harder than the source each arm is thrown about, frame by frame, and there it goes smoothly rather than clear.
+    let wings: Vec<[usize; 3]> = ["l", "r"].iter().filter_map(|s| Some([r.get(&format!("arm.{s}"))?, r.get(&format!("forearm.{s}"))?, r.get(&format!("hand.{s}"))?])).collect();
+    let wing: Vec<Option<usize>> = (0..m.nodes.len()).map(|i| wings.iter().position(|w| chain_up(m, i).any(|k| k == w[0]))).collect();
+    let fps = c.fps;
+    let thrown = |w: &[&World]| -> Vec<Vec<f32>> { wings.iter().map(|x| {
+        let way: Vec<[Vec3; 2]> = w.iter().map(|w| [(w.at(x[1]) - w.at(x[0])).normalize_or_zero(), (w.at(x[2]) - w.at(x[1])).normalize_or_zero()]).collect();
+        (0..way.len()).map(|f| if f == 0 || f + 1 >= way.len() { 0.0 } else { [0, 1].map(|k| (way[f + 1][k] - way[f][k] * 2.0 + way[f - 1][k]).length()).into_iter().fold(0.0, f32::max) * fps * fps }).collect()
+    }).collect() };
+    let calm_source: Vec<Vec<f32>> = { let w: Vec<World> = source.par_iter().map(|p| World::of(m, p)).collect(); thrown(&w.iter().collect::<Vec<_>>()).into_iter().map(|v| (0..n).map(|f| v[f.saturating_sub(3)..(f + 4).min(n)].iter().copied().fold(0.0, f32::max)).collect()).collect() };
+    let mut rough = vec![vec![0.0f32; n]; wings.len()];
+    // Frames that still go somewhere. The others are left alone for some rounds, for solving for them costs as much as for the rest.
+    let mut busy = vec![true; n];
     // How every frame stood when its skin was last felt, and the joints that tell whether it still does.
     let mut felt: Vec<Option<Pose>> = vec![None; n];
     let watched: Vec<usize> = std::iter::once(b.hips).chain(b.joints.iter().map(|j| j.node)).collect();
@@ -659,7 +672,8 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         now.par_iter_mut().enumerate().for_each(|(i, x)| {
             let (f, k) = (i / FINE, i % FINE);
             x.w.between(m, &c.frames[f], &c.frames[(f + 1).min(n - 1)], k as f32 / FINE as f32);
-            if !fresh[f] && (k == 0 || !fresh[(f + 1).min(n - 1)]) { return; }
+            x.moved = fresh[f] || k > 0 && fresh[(f + 1).min(n - 1)];
+            if !x.moved { return; }
             x.placed.stand(&|i| x.w.m[i]);
             for (l, felt) in x.felt.iter_mut().enumerate() { feel(&b, l, &x.w, &x.placed, felt); }
         });
@@ -709,6 +723,23 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 }
             }
         }
+        if round > 7 && !plan.apart {
+            let now: Vec<&World> = now.iter().step_by(FINE).map(|x| &x.w).collect();
+            for ((v, was), rough) in thrown(&now).iter().zip(&calm_source).zip(&mut rough) {
+                let more: Vec<f32> = (0..n).map(|f| ((v[f] - was[f] * 1.3 - ROUGH * 0.5) / ROUGH).clamp(0.0, 4.0)).collect();
+                for (f, x) in rough.iter_mut().enumerate() { *x = (*x * 0.8).max((0..n).skip(f.saturating_sub(4)).take(f + 5 - f.saturating_sub(4)).map(|k| more[k] * (1.0 - k.abs_diff(f) as f32 * 0.18)).fold(0.0, f32::max)); }
+            }
+        }
+        let rough_at = |bone: usize, f: usize| wing[bone].map_or(0.0, |s| rough[s][f]);
+        // Looking for the way out of a body costs more than all the sums together.
+        now.par_iter_mut().enumerate().for_each(|(i, x)| {
+            let mut by: Vec<((usize, usize), Option<Vec3>)> = sides.iter().map(|(k, v)| (*k, v[i])).collect();
+            by.sort_by_key(|x| x.0);
+            let same = |(a, b): (&((usize, usize), Option<Vec3>), &((usize, usize), Option<Vec3>))| a.0 == b.0 && match (a.1, b.1) { (Some(p), Some(q)) => p.distance_squared(q) < 1e-5, (None, None) => true, _ => false };
+            if !x.moved && by.len() == x.by.len() && by.iter().zip(&x.by).all(same) { return; }
+            x.hits = (0..b.limbs.len()).map(|l| hits(&b, l, &x.placed, &x.felt[l], &sides, i)).collect();
+            x.by = by;
+        });
         if matches!(round, 0 | 1 | 3 | 6) { if let Some(ribs) = ribs { swings = choose_elbows(&b, body, fields.shells, plan, ribs, &now, r, n); } }
         if round % 3 == 0 && round < ROUNDS - 3 && !plan.apart {
             // Where the weight has to be: on a parabola in the air, over the feet on the ground.
@@ -743,7 +774,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 let u = k as f32 / FINE as f32;
                 let w = &now[i].w;
                 let st = Stance::of(m, &b, w);
-                for l in 0..b.limbs.len() { for h in hits(&b, l, &now[i].placed, &now[i].felt[l], &sides, i) {
+                for h in now[i].hits.iter().flatten() {
                     let mut row = st.row();
                     // An arm gives way to the trunk and to the legs, whichever of the two noticed the other: they carry the body. Only
                     // what the arm does from its shoulder on counts, for the trunk takes the arm along wherever it goes.
@@ -755,8 +786,9 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                         st.point(&mut row, h.bone, h.x, h.n);
                         st.point(&mut row, h.other, h.x, -h.n);
                     }
-                    sum.add(&row, h.over, 22.0 / unit, u);
-                } }
+                    let soft = rough_at(h.bone, f).max(rough_at(h.other, f));
+                    sum.add(&row, h.over, 22.0 / (1.0 + 3.0 * soft * soft) / unit, u);
+                }
                 if k > 0 { continue; }
                 let pin = |sum: &mut Sum, bone: usize, at: Vec3, to: Vec3, weight: f32| {
                     let x = w.m[bone].transform_point3(at);
@@ -994,20 +1026,27 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
             for j in 0..=b.joints.len() {
                 let w = if j == 0 { Mat3::IDENTITY } else { b.joints[j - 1].stay };
                 let k = if j == 0 { root_stay } else { 1.0 };
+                let thrown = |f: usize| if j == 0 { 0.0 } else { rough_at(b.joints[j - 1].node, f) as f64 };
+                let long = |f: usize| long * (1.0 + 2.0 * thrown(f));
+                // What the recorded person did there was smooth, so the way back to it is the way out.
+                let home = 1.0 + 10.0 * thrown(f);
                 let mut put = |d: usize, x: f64| for p in 0..3 { for q in 0..3 { col[(d * size + j * 3 + p) * size + j * 3 + q] += w.col(q)[p] as f64 * k * x; } };
                 // Later rounds also stay near the round before: a wish that is just fulfilled does not let everything spring back.
-                put(0, 1.0 + near);
+                put(0, home + near);
                 // The bend around the frame before, around this one and around the next one.
-                if f > 0 && inner(f - 1) { put(0, long); }
-                if inner(f) { put(0, 4.0 * long); put(1, -2.0 * long); }
-                if inner(f + 1) { put(0, long); put(1, -2.0 * long); put(2, long); }
+                if f > 0 && inner(f - 1) { put(0, long(f - 1)); }
+                if inner(f) { put(0, 4.0 * long(f)); put(1, -2.0 * long(f)); }
+                if inner(f + 1) { put(0, long(f + 1)); put(1, -2.0 * long(f + 1)); put(2, long(f + 1)); }
                 let mut less = |v: Vec3, by: [f64; 2]| for p in 0..3 { g[j * 3 + p] -= v[p] as f64 * k * by[0] * by[1]; };
-                less(w * gone[f][j], [1.0, 1.0]);
+                less(w * gone[f][j], [home, 1.0]);
                 if let Some(on) = &on { less(w * on[f][j], [near, -1.0]); }
-                for (c, a) in [(f.wrapping_sub(1), 1.0), (f, -2.0), (f + 1, 1.0)] { if c < n && inner(c) { less(w * (gone[c - 1][j] - gone[c][j] * 2.0 + gone[c + 1][j]), [long, a]); } }
+                for (c, a) in [(f.wrapping_sub(1), 1.0), (f, -2.0), (f + 1, 1.0)] { if c < n && inner(c) { less(w * (gone[c - 1][j] - gone[c][j] * 2.0 + gone[c + 1][j]), [long(c), a]); } }
             }
         });
-        let Some(x) = system.solve() else { notes.push(format!("the calculation gave up in round {round}: the clip or the keys hold something impossible")); break };
+        // Every few rounds all of them are asked again.
+        let whole = round < 9 || round % 4 == 0 || !busy.contains(&true);
+        let runs = if whole { vec![(0, n - 1)] } else { feet::runs(&(0..n).map(|f| busy[f.saturating_sub(8)..(f + 9).min(n)].contains(&true)).collect::<Vec<_>>(), 2) };
+        let Some(x) = system.solve_only(&runs) else { notes.push(format!("the calculation gave up in round {round}: the clip or the keys hold something impossible")); break };
         // A step too long for the equations is made shorter as a whole: cut joint by joint, the shoulder would stop half way while the
         // elbow goes all of it, and the hand would land anywhere. Neighbours go together, or the motion would tear between them.
         let share: Vec<f64> = (0..n).map(|f| (STEP / x[f * size + 3..(f + 1) * size].chunks(3).map(|v| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()).fold(1e-9, f64::max)).min(1.0)).collect();
@@ -1043,10 +1082,11 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
             }
             big = big.max(most);
             moving += usize::from(most > 0.004);
+            if whole || busy[f] { busy[f] = most > 0.0015; }
         }
         for x in &carried { x.go(m, c, plan, unit, 0.5); }
         if let Some((bone, f)) = plan.why.filter(|x| x.1 < n) { notes_why.push(why(m, r, &b, fields, plan, &World::of(m, &c.frames[f]), &sides, (bone, f), round, &x[f * size..(f + 1) * size])); }
-        if (big < 0.004 && round > 6) || (moving * 50 < n && round > 12) { break; }
+        if whole && ((big < 0.004 && round > 6) || (moving * 50 < n && round > 12)) { break; }
     }
     for x in &carried { x.go(m, c, plan, unit, 1.0); }
     // Rounds that change nothing are left out, but the last one is always told.
@@ -1216,6 +1256,8 @@ fn why(m: &Model, r: &Rig, b: &Body1, fields: &Fields, plan: &Plan, w: &World, s
 /// It ends by itself when nothing moves any more, after 25 to 40 of them.
 const ROUNDS: usize = 40;
 const SWING: f32 = 0.7;
+/// So much harder than the recorded person an arm may be thrown about before that counts, per second and second: a lively gesture has as much.
+const ROUGH: f32 = 22.0;
 const CALM: f64 = 0.6;
 /// The most a joint turns in one round, in radians.
 const STEP: f64 = 0.6;

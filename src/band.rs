@@ -20,11 +20,33 @@ impl Band {
     pub fn columns(&mut self) -> impl IndexedParallelIterator<Item = (&mut [f64], &mut [f64])> { self.a.par_chunks_exact_mut(3 * self.b * self.b).zip(self.g.par_chunks_exact_mut(self.b)) }
 
     /// Cholesky in place, then both substitutions. `None` when the system is not positive. What was in the system is gone afterwards.
-    pub fn solve(&mut self) -> Option<&[f64]> {
-        let (n, b) = (self.n, self.b);
-        let s = b * b;
+    pub fn solve(&mut self) -> Option<&[f64]> { self.solve_only(&[(0, self.n - 1)]) }
+
+    /// The same for some stretches of frames, from the first to the last one of each, in their order and with a frame between them; everything
+    /// else stays where it is. Stretches know nothing of each other then, so they are done side by side.
+    pub fn solve_only(&mut self, runs: &[(usize, usize)]) -> Option<&[f64]> {
+        let (b, s) = (self.b, self.b * self.b);
+        let (mut a, mut g, mut at) = (&mut self.a[..], &mut self.g[..], 0);
+        let mut parts = Vec::new();
+        for &(from, to) in runs {
+            let (skip, rest) = std::mem::take(&mut g).split_at_mut((from - at) * b);
+            skip.fill(0.0);
+            let (mine, rest) = rest.split_at_mut((to + 1 - from) * b);
+            let (block, left) = std::mem::take(&mut a).split_at_mut((from - at) * 3 * s).1.split_at_mut((to + 1 - from) * 3 * s);
+            parts.push((block, mine));
+            (a, g, at) = (left, rest, to + 1);
+        }
+        g.fill(0.0);
+        if parts.into_par_iter().map(|(a, g)| stretch(a, g, b)).any(|x| x.is_none()) { return None; }
+        Some(&self.g)
+    }
+}
+
+/// One stretch of frames, `b` unknowns each.
+fn stretch(all: &mut [f64], x: &mut [f64], b: usize) -> Option<()> {
+        let (n, s) = (x.len() / b, b * b);
         for f in 0..n {
-            let (head, tail) = self.a.split_at_mut((f + 1) * 3 * s);
+            let (head, tail) = all.split_at_mut((f + 1) * 3 * s);
             let (d, e) = head[f * 3 * s..].split_at_mut(s);
             factor(d, b)?;
             let e = &mut e[..(n - 1 - f).min(2) * s];
@@ -36,8 +58,7 @@ impl Band {
             minus(&mut tail[s..2 * s], e2, e1, b, false);
             minus(&mut tail[3 * s..4 * s], e2, e2, b, true);
         }
-        let (a, x) = (&self.a, &mut self.g);
-        let block = |f: usize, d: usize| &a[(f * 3 + d) * s..(f * 3 + d + 1) * s];
+        let block = |f: usize, d: usize| &all[(f * 3 + d) * s..(f * 3 + d + 1) * s];
         for f in 0..n {
             let (done, rest) = x.split_at_mut(f * b);
             let y = &mut rest[..b];
@@ -58,8 +79,7 @@ impl Band {
                 for j in 0..i { y[j] -= k[i * b + j] * v; }
             }
         }
-        Some(&self.g)
-    }
+        Some(())
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -134,6 +154,16 @@ mod tests {
             assert!(got.len() == want.len());
             for (x, y) in got.iter().zip(&want) { assert!((x - y).abs() < 1e-9, "{n} frames of {b}: {x} {y}"); }
         }
+    }
+
+    #[test]
+    fn a_stretch_is_solved_as_if_it_were_alone() {
+        let (mut s, _) = some(20, 9);
+        let (a, g) = (s.a.clone(), s.g.clone());
+        let got = s.solve_only(&[(2, 6), (11, 19)]).unwrap().to_vec();
+        for (f, x) in got.chunks_exact(9).enumerate() { assert_eq!(x.iter().all(|x| *x == 0.0), f < 2 || (7..11).contains(&f), "frame {f}"); }
+        let mut alone = Band { n: 5, b: 9, a: a[2 * 243..7 * 243].to_vec(), g: g[18..63].to_vec() };
+        assert_eq!(alone.solve().unwrap(), &got[18..63]);
     }
 
     #[test]
