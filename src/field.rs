@@ -172,6 +172,9 @@ impl Fields {
     /// The bones that carry something of a body.
     pub fn bones(&self) -> impl Iterator<Item = usize> + '_ { self.grids.iter().map(|g| g.bone).chain(self.balls.iter().map(|b| b.0)) }
 
+    /// The bones that carry these parts.
+    pub fn carriers(&self, parts: u128) -> Vec<usize> { self.grids.iter().filter(|g| parts & bit(g.part) != 0).map(|g| g.bone).collect() }
+
     pub fn place(&self, w: &World) -> Placed<'_> { self.place_by(&|i| w.m[i]) }
 
     /// For a moment between two frames only the bones that carry a grid are asked for.
@@ -289,8 +292,6 @@ impl Placed<'_> {
 pub struct Near<'a> { all: &'a Placed<'a>, grids: Vec<u32>, balls: Vec<u32> }
 
 impl Near<'_> {
-    pub fn is_empty(&self) -> bool { self.grids.is_empty() && self.balls.is_empty() }
-
     pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> { self.all.pick(x, self.grids.iter().map(|k| *k as usize), self.balls.iter().map(|k| *k as usize), skip, 0.0, free) }
 
     /// The same for something that keeps a distance: `free` may be less than nothing, but not less than `-air`, and the way out is told outside too.
@@ -316,6 +317,15 @@ impl Near<'_> {
         self.all.pick(x, here().filter_map(|w| w.0.ok()), here().filter_map(|w| w.0.err()), 0, 0.0, free)
     }
 
+    /// Is the point deeper in any of them than it may be, or, where that is less than nothing, closer to its skin? The first
+    /// one is enough. How far away the skin is, is known for the first centimetre.
+    pub fn holds(&self, x: Vec3, free: impl Fn(usize) -> f32) -> bool {
+        self.grids.iter().any(|k| {
+            let k = *k as usize;
+            let g = &self.all.of.grids[k];
+            !self.all.beyond(k, x) && g.at(self.all.to[k].transform_point3(x)).is_some_and(|(d, _)| -d > free(g.part))
+        }) || self.balls.iter().any(|k| { let (_, part, r) = self.all.of.balls[*k as usize]; let d = r - self.all.balls[*k as usize].distance(x); d > free(part) })
+    }
 }
 
 /// Grids (`Ok`) and balls (`Err`) on a straight way, each with the stretch where it is met.

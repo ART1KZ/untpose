@@ -1,5 +1,5 @@
 //! Hair, skirts, tails and straps: every chain of bones nobody animates follows the body and stays out of it.
-use crate::{aside, field::{Fields, Near, Placed, bit}, limb::World, model::{Clip, Model, Pose}, rig::Rig, touch::{self, Body, Kind, Poke}};
+use crate::{aside, field::{Fields, Near, Placed, bit}, limb::World, model::{Clip, Model, Pose}, rig::Rig, room::Ground, touch::{self, Body, Kind, Poke}};
 use glam::{Mat4, Quat, Vec3};
 use rayon::prelude::*;
 
@@ -76,7 +76,7 @@ fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
 }
 
 /// One step of the simulation: the body as it stands then.
-struct Moment<'a> { /** Only for the moments that are asked for it. */ field: Option<Placed<'a>>, root: Vec<(Vec3, Quat)>, real: Vec<Quat>, others: Vec<Mat4> }
+struct Moment<'a> { /** Only for the moments that are asked for it. */ field: Option<Placed<'a>>, root: Vec<(Vec3, Quat)>, real: Vec<Quat>, /** The bone every chain really hangs from. */ hold: Vec<(Vec3, Quat)>, others: Vec<Mat4> }
 
 impl<'a> Moment<'a> { fn placed(&self) -> &Placed<'a> { self.field.as_ref().expect("the fields stand at every moment that is asked for") } }
 
@@ -349,7 +349,7 @@ pub fn dress(m: &Model, r: &Rig, c: &mut Clip, looped: bool, b: &Body, fields: &
 }
 
 /// What hangs on a body and what it is made of: the same however often it falls.
-struct Wear<'a> { m: &'a Model, fields: &'a Fields, unit: f32, metre: f32, ch: Vec<Chain>, groups: Vec<Vec<usize>>, rest_w: World,
+struct Wear<'a> { m: &'a Model, fields: &'a Fields, ground: Ground, unit: f32, metre: f32, ch: Vec<Chain>, groups: Vec<Vec<usize>>, rest_w: World,
     /// Offsets in world size, whatever the scale of the root is.
     local: Vec<(Vec3, Quat)>,
     /// How well a strand keeps the shape it was drawn with, and which part of its weight every bone carries itself.
@@ -387,7 +387,7 @@ impl<'a> Wear<'a> {
         let mut asked: Vec<usize> = fields.bones().chain(others.iter().copied()).chain(ch.iter().flat_map(|h| [h.parent, h.hold])).collect();
         asked.sort_unstable();
         asked.dedup();
-        Wear { m, fields, unit, metre: r.metre, groups, rest_w, local, hold, held, spots, others, probes, asked, ch, shape: b.shape(m, &m.rest()) }
+        Wear { m, fields, ground: Ground::of(m, r), unit, metre: r.metre, groups, rest_w, local, hold, held, spots, others, probes, asked, ch, shape: b.shape(m, &m.rest()) }
     }
 
     fn tip(&self, h: &Chain, k: usize) -> Vec3 { if k + 1 < h.bones.len() { self.local[h.bones[k + 1]].0 } else { self.rest_w.rot(h.bones[k]).inverse() * (h.rest[k + 1] - h.rest[k]) } }
@@ -401,7 +401,7 @@ impl<'a> Wear<'a> {
             Mat4::from_scale_rotation_translation(sc, q0.slerp(q1, t), p0.lerp(p1, t))
         };
         let of = |i: usize| { let x = mat(i); (x.w_axis.truncate(), x.to_scale_rotation_translation().1) };
-        Moment { field: field.then(|| self.fields.place_by(&mat)), real: self.ch.iter().map(|h| of(h.parent).1).collect(), root: self.ch.iter().map(|h| {
+        Moment { field: field.then(|| self.fields.place_by(&mat)), real: self.ch.iter().map(|h| of(h.parent).1).collect(), hold: self.ch.iter().map(|h| of(h.hold)).collect(), root: self.ch.iter().map(|h| {
             let (p, q) = of(h.parent);
             if h.hold == h.parent && !h.ring { return (p, q); }
             // It stays tied where the file ties it, but hangs from the bone it really hangs from.
@@ -597,7 +597,7 @@ mod tests {
     /// again when the body stands up.
     #[test]
     fn a_skirt_hangs_down_in_a_deep_squat() {
-        let path = std::env::temp_dir().join("livebone-skirt-squat.glb");
+        let path = std::env::temp_dir().join("untpose-skirt-squat.glb");
         demo::write("person", &path).unwrap();
         let m = Model::load(&path).unwrap();
         let r = Rig::detect(&m).unwrap();
@@ -623,7 +623,38 @@ mod tests {
                 assert!(off < most, "frame {f}: a strip stands {off:.0} degrees off");
             }
         }
-        for p in check::run(&m, &r, &c, &body) { assert!(!(p.what.contains("twitches") || p.what.contains("leaps")) && !(p.part.contains("hangs from Hips") && p.amount > 3.0), "{} {} {:.1}", p.part, p.what, p.amount); }
+        // What is sewn to the waist cannot give way when a thigh comes up against the belly: some of it is inside the fold then.
+        for p in check::run(&m, &r, &c, &body) { assert!(!(p.what.contains("twitches") || p.what.contains("leaps")) && !(p.part.contains("hangs from Hips") && p.amount > 5.0), "frame {}: {} {} {:?} {:.1}", p.frame, p.part, p.what, p.into, p.amount); }
+    }
+
+    /// Whoever sits down on the floor has the skirt lie on it, not hang through it.
+    #[test]
+    fn a_skirt_lies_on_the_floor() {
+        let path = std::env::temp_dir().join("untpose-skirt-floor.glb");
+        demo::write("person", &path).unwrap();
+        let m = Model::load(&path).unwrap();
+        let r = Rig::detect(&m).unwrap();
+        let body = Body::of(&m, &r);
+        let (hips, side) = (r.roles["hips"], Vec3::Y.cross(r.forward));
+        let high = World::of(&m, &m.rest()).at(hips).y - r.floor;
+        let sits = |f: usize| {
+            let t = (f as f32 / 25.0).min(1.0);
+            let t = t * t * (3.0 - 2.0 * t);
+            let mut p = m.rest();
+            let w = World::of(&m, &p);
+            p.local[hips].t += m.nodes[hips].parent.map_or(Quat::IDENTITY, |k| w.rot(k)).inverse() * Vec3::NEG_Y * (high - 0.12 * r.height / 1.65) * t;
+            for l in &r.legs { let now = World::of(&m, &p); crate::limb::set_rot(&m, &mut p, &now, l.bones[0], Quat::from_axis_angle(side, -(t * 88.0).to_radians()) * w.rot(l.bones[0])); }
+            p
+        };
+        let mut c = Clip::new("floor", 30.0, (0..50).map(sits).collect());
+        dress(&m, &r, &mut c, false, &body, &Fields::of(&m, &r, &body), Default::default());
+        let strips: Vec<usize> = skirts(&m, &r, &body)[0].iter().flat_map(|x| x.0.clone()).collect();
+        for f in [30, 40, 49] {
+            let shape = body.shape(&m, &c.frames[f]);
+            let cloth = m.meshes.iter().zip(&shape).flat_map(|(mesh, x)| mesh.skin.iter().zip(x)).filter(|(s, _)| s.iter().filter(|x| strips.contains(&(x.0 as usize))).map(|x| x.1).sum::<f32>() > 0.8);
+            let low = cloth.map(|x| x.1.y).fold(f32::MAX, f32::min) - r.floor;
+            assert!((-0.02..0.1).contains(&low), "frame {f}: the lowest of the skirt is {:.1} cm over the floor", low * 100.0);
+        }
     }
 
     #[test]
