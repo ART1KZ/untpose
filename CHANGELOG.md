@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- What 0.1.3 fixed, now with downloads: 0.1.3 never came out, no machine turned up to build it for Macs with Apple chips.
+
 ## 0.1.3
 
 - A walk or a run in place: a foot that swings low, or lags behind while it lifts off, is no longer taken for the one that stands. The ground came out up to half as long as it is, and a run that is in the air most of the time had none; `check` and `fix` then complained about slides and pushes that were not there.
