@@ -1,0 +1,28 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "untpose",
+  "displayName": "untpose",
+  "version": "0.1.1",
+  "description": "Animate any rigged 3D character (GLB, VRM) from your agent: a few poses or a recorded person in, a whole checked motion out",
+  "author": {
+    "name": "ART1KZ",
+    "url": "https://github.com/ART1KZ"
+  },
+  "homepage": "https://github.com/ART1KZ/untpose",
+  "repository": "https://github.com/ART1KZ/untpose",
+  "license": "MIT",
+  "keywords": [
+    "animation",
+    "3d",
+    "character",
+    "glb",
+    "vrm",
+    "mocap",
+    "gamedev"
+  ],
+  "suggestedPrompts": [
+    "Set up untpose and show me what it can do on the demo man",
+    "Animate my character: she waits for a bus in the cold and is tired of it",
+    "Check this animation and repair what a viewer would notice"
+  ]
+}

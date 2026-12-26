@@ -2,6 +2,7 @@
 
 ## 0.1.1
 
+- plugins for Antigravity and Cursor, and the shared Agent Plugins format for the assistants that read it
 - `untpose brain get` links to the agreement of NVIDIA and asks for your yes, no long flag to remember; an agent is told what to show its person
 - the page, the skill and the setup guide speak to people who never animated
 

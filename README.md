@@ -90,12 +90,21 @@ Your assistant can install it for you, but it cannot agree for you. Say: "Set up
 
 **For those who want the details**
 
-<details><summary>Install in other ways, plugin for Claude Code, MCP</summary>
+<details><summary>Plugins for Claude Code, Antigravity, Cursor and others, other ways to install</summary>
 <br>
 
 With Node: `npm i -g https://github.com/ART1KZ/untpose/releases/latest/download/untpose-npm-package.tar.gz`. With Rust: `cargo install --git https://github.com/ART1KZ/untpose`. Or take the program itself from the [releases](https://github.com/ART1KZ/untpose/releases).
 
-Claude Code: `/plugin install untpose --marketplace ART1KZ/untpose`. Other agents: `npx skills add ART1KZ/untpose`. Over MCP: `untpose mcp <folder>`. Step by step: [docs/agent-setup.md](docs/agent-setup.md).
+The skill teaches your assistant to use untpose well. How to add it:
+
+| Your assistant | How |
+|---|---|
+| Claude Code | `/plugin install untpose --marketplace ART1KZ/untpose` |
+| Antigravity | `agy plugin install https://github.com/ART1KZ/untpose` |
+| Codex, Cursor, VS Code with Copilot, Kiro, OpenCode and most others | `npx skills add ART1KZ/untpose -g` (needs Node 22.20 or newer; if it asks which assistant, pick yours) |
+| Anything else that speaks MCP | the command `untpose`, the arguments `mcp` and one folder |
+
+Step by step: [docs/agent-setup.md](docs/agent-setup.md).
 </details>
 
 <details><summary>Make a motion by hand, all commands</summary>
