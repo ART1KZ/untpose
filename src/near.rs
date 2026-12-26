@@ -26,6 +26,11 @@ const TOUCH: f32 = 0.015;
 const MOST: f32 = 0.16;
 const SIDES: [&str; 2] = ["l", "r"];
 
+impl Near {
+    /// Whose turn `way` is told in: of the head, the hips or the chest.
+    pub fn seen_from(&self, head: usize, hips: usize, chest: usize) -> usize { match self.to { Part::Head => head, Part::Thigh(_) => hips, _ => chest } }
+}
+
 impl Part {
     fn all(hand: usize) -> [Part; 7] { let o = 1 - hand; [Part::Head, Part::Trunk, Part::Thigh(0), Part::Thigh(1), Part::Upper(o), Part::Fore(o), Part::Hand] }
     /// The other way round: what a mirror makes of it.
@@ -62,10 +67,10 @@ impl Stand<'_> {
 }
 
 /// What the hands are near to in every frame of a recording.
-pub fn seen(m: &Model, r: &Rig, worlds: &[World]) -> Vec<Vec<Near>> {
+pub fn seen(m: &Model, r: &Rig, worlds: &[World], fps: f32) -> Vec<Vec<Near>> {
     let rest = World::of(m, &m.rest());
     let face = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
-    worlds.par_iter().map(|w| {
+    let mut all: Vec<Vec<Near>> = worlds.par_iter().map(|w| {
         let s = Stand { w, rest: &rest, r, face, k: r.hip_height, skull: SKULL };
         let mut out = Vec::new();
         for hand in 0..2 { for tip in [false, true] {
@@ -97,7 +102,43 @@ pub fn seen(m: &Model, r: &Rig, worlds: &[World]) -> Vec<Vec<Near>> {
             push(&mut out, Near { hand, tip: false, arm: true, to, along, way: off.normalize_or(Vec3::Z), gap: off.length(), weight: 0.0 });
         } }
         out
-    }).collect()
+    }).collect();
+    rested(r, worlds, &mut all, fps);
+    all
+}
+
+/// Nobody holds a hand still a finger's breadth away from the own cheek or hip: it lies there, and what is between them is the flesh nobody has measured.
+fn rested(r: &Rig, worlds: &[World], all: &mut [Vec<Near>], fps: f32) {
+    let n = all.len();
+    for hand in 0..2 {
+        let g = |x: &str| r.get(&format!("{x}.{}", SIDES[hand]));
+        let (Some(a), Some(b), Some(c)) = (g("arm"), g("forearm"), g("hand")) else { continue };
+        // An arm that hangs is near to the hip all the time and means nothing by it.
+        let bent: Vec<bool> = worlds.iter().map(|w| (w.at(b) - w.at(a)).angle_between(w.at(c) - w.at(b)) > 0.6).collect();
+        // Where the other arm is depends on how long both are: two short arms would pull each other about.
+        let own = || [Part::Head, Part::Trunk, Part::Thigh(0), Part::Thigh(1)];
+        for to in own() { for tip in [false, true] {
+            let at = |l: &[Near]| l.iter().position(|x| x.hand == hand && x.tip == tip && !x.arm && x.to == to);
+            // On the side of the hips a hand has a whole waist between itself and the bones.
+            let most = |x: &Near| match to { Part::Head => 0.1, Part::Trunk if x.along < 0.4 && x.way.x.abs() > 0.6 => 0.13, Part::Trunk => 0.07, _ => to.far() };
+            let place: Vec<Option<(Vec3, f32)>> = all.iter().zip(&bent).map(|(l, bent)| { let x = &l[at(l)?]; (*bent && x.gap < most(x)).then(|| (x.way * (x.gap + 1.0 / (x.way / to.thick()).length()), x.along)) }).collect();
+            let still: Vec<bool> = (0..n).map(|f| { let (p, q) = (f.saturating_sub(3), (f + 3).min(n - 1)); place[f].is_some() && place[p].zip(place[q]).is_some_and(|(x, y)| (x.0.distance(y.0) + (x.1 - y.1).abs() * 0.5) * fps / (q - p).max(1) as f32 <= 0.12) }).collect();
+            for (from, last) in crate::feet::runs(&still, (fps * 0.15) as usize).into_iter().filter(|x| (x.1 - x.0) as f32 > fps * 0.4) {
+                for (f, l) in all.iter_mut().enumerate().take(last + 1).skip(from) {
+                    let Some(i) = at(l) else { continue };
+                    let u = ((f - from).min(last - f) as f32 / (fps * 0.35)).min(1.0);
+                    let u = u * u * (3.0 - 2.0 * u);
+                    l[i].gap *= 1.0 - u;
+                    l[i].weight += (1.0 - l[i].weight) * u;
+                }
+            }
+        } }
+        // Of the palm and the finger tips the nearer one lies there, and takes the other one along.
+        for l in all.iter_mut() { for to in own() {
+            let gap = |tip: bool| l.iter().find(|x| x.hand == hand && x.tip == tip && !x.arm && x.to == to).map(|x| x.gap);
+            if let (Some(p), Some(t)) = (gap(false), gap(true)) { let far = p <= t; if (p - t).abs() > 0.05 { for x in l.iter_mut().filter(|x| x.hand == hand && x.tip == far && !x.arm && x.to == to) { x.weight *= 0.3; } } }
+        } }
+    }
 }
 
 fn near(gap: f32, to: Part) -> f32 { let u = ((to.far() - gap) / (to.far() - TOUCH)).clamp(0.0, 1.0); u * u * (3.0 - 2.0 * u) }
@@ -143,9 +184,9 @@ pub fn keep(m: &Model, r: &Rig, c: &mut Clip, all: &[Vec<Near>], body: &Body, fi
                     // From outside in, to where the skin of this body begins.
                     let skin = placed.near(from, 0.45 * s.k, !bit(k));
                     let far = (0..90).rev().map(|i| i as f32 * 0.005 * s.k).find(|d| skin.holds(from + way * *d, |_| 0.0)).unwrap_or(0.0);
-                    // A hand on a head lies on the hair and presses it down, it does not go through it.
+                    // A hand on a head lies on the hair: drawn hair is stiff, and what sinks into it comes out again as single fingers.
                     let locks = if n.to == Part::Head && hair != 0 { let hair = placed.near(from, 0.45 * s.k, !hair); (0..90).rev().map(|i| i as f32 * 0.005 * s.k).find(|d| hair.holds(from + way * *d, |_| 0.0)).unwrap_or(0.0) } else { 0.0 };
-                    let far = far + ((locks - far).max(0.0) * 0.6).min(0.05 * s.k);
+                    let far = far + (locks - far).clamp(0.0, 0.08 * s.k);
                     from + way * (far + n.gap * s.k)
                 };
                 let weight = n.weight * n.weight;

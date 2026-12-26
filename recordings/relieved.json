@@ -1,6 +1,41 @@
 {
-  "recording": {"file": "people:relieved"},
-  "face": {"moods": [{"t": 0, "mood": "relief", "strength": 0.8}, {"t": 2.8, "mood": "smile", "strength": 0.8}]},
-  "breath": [{"t": 0, "breath": "deep", "strength": 0.8}, {"t": 1.2, "breath": "sigh", "strength": 1}],
-  "keys": []
+  "recording": {
+    "file": "people:relieved"
+  },
+  "face": {
+    "moods": [
+      {
+        "t": 0,
+        "mood": "relief",
+        "strength": 0.8
+      },
+      {
+        "t": 2.8,
+        "mood": "smile",
+        "strength": 0.8
+      }
+    ]
+  },
+  "breath": [
+    {
+      "t": 0,
+      "breath": "deep",
+      "strength": 0.8
+    },
+    {
+      "t": 1.2,
+      "breath": "sigh",
+      "strength": 1
+    }
+  ],
+  "keys": [
+    {
+      "t": 0,
+      "touch.l": "hip"
+    },
+    {
+      "t": 5.8,
+      "touch.l": "hip"
+    }
+  ]
 }

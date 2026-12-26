@@ -74,8 +74,8 @@ fn skirts(m: &Model, r: &Rig, b: &Body) -> Vec<Skirt> {
     }).collect()
 }
 
-/// The skirts of a body, and for each arm its upper bone and some spots of the skin from the elbow to the finger tips, each on the bone that carries it.
-pub struct Room { skirts: Vec<Skirt>, arms: Vec<(usize, Vec<(usize, Vec3)>)>, unit: f32 }
+/// The skirts of a body, and for each arm its side, its upper bone and some spots of the skin from the elbow to the finger tips, each on the bone that carries it.
+pub struct Room { skirts: Vec<Skirt>, arms: Vec<(char, usize, Vec<(usize, Vec3)>)>, unit: f32 }
 
 impl Room {
     pub fn of(m: &Model, r: &Rig, b: &Body) -> Room {
@@ -83,7 +83,7 @@ impl Room {
         if skirts.is_empty() { return Room { skirts, arms: Vec::new(), unit }; }
         let rest = World::of(m, &m.rest());
         let shape = b.shape(m, &m.rest());
-        let arms = ["l", "r"].iter().filter_map(|side| {
+        let arms = ['l', 'r'].into_iter().filter_map(|side| {
             let (arm, fore) = (r.get(&format!("arm.{side}"))?, r.get(&format!("forearm.{side}"))?);
             let under = |mut i: usize| loop { if i == fore { return true; } match m.nodes[i].parent { Some(p) => i = p, None => return false } };
             let mut seen = std::collections::HashSet::new();
@@ -94,7 +94,7 @@ impl Room {
                 let k = (x / (0.012 * unit)).floor().as_ivec3();
                 if under(bone) && seen.insert((k.x, k.y, k.z)) { skin.push((bone, rest.m[bone].inverse().transform_point3(x))); }
             } }
-            Some((arm, skin))
+            Some((side, arm, skin))
         }).collect();
         Room { skirts, arms, unit }
     }
@@ -108,14 +108,17 @@ pub fn make_room(m: &Model, room: &Room, c: &mut Clip, looped: bool) -> bool {
     let worlds: Vec<World> = c.frames.par_iter().map(|p| World::of(m, p)).collect();
     let pieces: Vec<Vec<Vec<Piece>>> = worlds.par_iter().map(|w| skirts.iter().map(|s| s.pieces(w)).collect()).collect();
     let mut moved = false;
-    for (arm, skin) in arms {
+    for (side, arm, skin) in arms {
         let arm = *arm;
+        // A hand that carries a thing stays on it, there the cloth gives way.
+        let busy: Vec<bool> = (0..n).map(|f| { let t = f as f32 / c.fps; c.origin.room.iter().any(|b| !b.path.is_empty() && b.held.iter().any(|h| h.2 == *side && h.0 - 0.1 <= t && t <= h.1 + 0.1)) }).collect();
         let mut turn = vec![Vec3::ZERO; n];
         const ROUNDS: usize = 14;
         // With which turn nothing was in the way. As long as that stays, there is nothing to look for again.
         let mut calm: Vec<Option<Vec3>> = vec![None; n];
         for round in 0..ROUNDS {
             turn.par_iter_mut().zip(&mut calm).enumerate().for_each(|(f, (t, calm))| {
+                if busy[f] { *t = Vec3::ZERO; return; }
                 if *calm == Some(*t) { return; }
                 let root = worlds[f].at(arm);
                 for _ in 0..4 {
@@ -132,6 +135,10 @@ pub fn make_room(m: &Model, room: &Room, c: &mut Clip, looped: bool) -> bool {
             for (f, t) in turn.iter_mut().enumerate() { *t = was[f] * 0.5 + (was[near(f, -1)] + was[near(f, 1)]) * 0.25; }
         }
         if turn.iter().all(|t| t.length() < 0.01) { continue; }
+        // An arm that has come around the skirt does not fall back at once: it goes aside before it has to, and comes back as slowly.
+        let long = (0.25 * c.fps) as usize;
+        turn = if looped { let round: Vec<Vec3> = turn.iter().cycle().skip(n - long.min(n)).take(n + 2 * long.min(n)).copied().collect(); crate::arms::ease(&round, &|v| v.length(), Vec3::ZERO, long)[long.min(n)..][..n].to_vec() } else { crate::arms::ease(&turn, &|v| v.length(), Vec3::ZERO, long) };
+        for f in 0..n { if let Some(d) = (0..n).filter(|k| busy[*k]).map(|k| k.abs_diff(f)).min() { turn[f] = turn[f] * (d as f32 / long.max(1) as f32).min(1.0); } }
         moved = true;
         for (f, t) in turn.iter().enumerate() { let w = &worlds[f]; limb::set_rot(m, &mut c.frames[f], w, arm, Quat::from_scaled_axis(*t) * w.rot(arm)); }
     }

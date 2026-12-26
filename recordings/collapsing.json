@@ -1,0 +1,42 @@
+{
+  "recording": {
+    "file": "people:collapsing"
+  },
+  "face": {
+    "moods": [
+      {
+        "t": 0,
+        "mood": "pain",
+        "strength": 0.6
+      },
+      {
+        "t": 1.4,
+        "mood": "pain",
+        "strength": 1
+      },
+      {
+        "t": 4.5,
+        "mood": "tired",
+        "strength": 1
+      },
+      {
+        "t": 6,
+        "mood": "tired",
+        "strength": 0.6
+      }
+    ]
+  },
+  "breath": [
+    {
+      "t": 0,
+      "breath": "fast",
+      "strength": 0.8
+    },
+    {
+      "t": 5.2,
+      "breath": "sigh",
+      "strength": 1
+    }
+  ],
+  "keys": []
+}

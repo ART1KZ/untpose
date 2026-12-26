@@ -9,7 +9,7 @@ pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
                                              embarrassed surprised worried afraid cowering hurt crying grieving angry
                                              Women and men move differently: laughing-woman cheering-woman stretching-woman
                                              angry-woman, greeting-man thinking-man presenting-man embarrassed-man
-                                             On the floor: slipping (and falling on the back) lying-down sitting-down getting-up crawling; and limping
+                                             On the floor: falling (backwards) collapsing (on the knees, then down) landing (after a jump) lying-down sitting-down getting-up crawling; and limping
   untpose move hero.glb my.json out.glb --show out.jpg
                                              three takes, the best one saved, one picture that shows it all
   Read the report, look at the picture, change the keys, run again. Keys seen before need no new thinking.

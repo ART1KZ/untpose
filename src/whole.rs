@@ -498,6 +498,11 @@ fn choose_sides(b: &Body1, now: &[Now], fps: f32, old: &Sides) -> Sides {
     out
 }
 
+/// Whether a pose is the same for the skin: less than half a millimetre at the end of a stretched arm.
+fn still(p: &Pose, q: &Pose, joints: &[usize], unit: f32) -> bool {
+    joints.iter().all(|&i| p.local[i].t.distance_squared(q.local[i].t) < (2e-4 * unit).powi(2) && { let (x, y) = (glam::Vec4::from(p.local[i].r), glam::Vec4::from(q.local[i].r)); x.distance_squared(y).min(x.distance_squared(-y)) < 2.9e-4f32.powi(2) })
+}
+
 fn turned(p: &Pose, q: &Pose, i: usize) -> Vec3 { let d = (p.local[i].r * q.local[i].r.inverse()).normalize(); if d.w < 0.0 { -d } else { d }.to_scaled_axis() }
 
 /// A loop has no first and no last frame: it is solved with a piece of itself on both sides, so its ends meet by themselves.
@@ -615,6 +620,8 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     // A body whose soles are far from the ground climbs, swims, sits or hangs: it is not pulled down. One that lies or kneels is.
     let skins = rest::skins(m, r);
     let stands: Vec<bool> = source.iter().map(|p| { let w = World::of(m, p); b.soles.iter().any(|s| s.lowest(&w) < r.hip_height * 0.1) || skins.iter().any(|s| s.may(&w, r) && s.low(&w).first().is_some_and(|x| x.0 < r.hip_height * 0.1)) }).collect();
+    // A palm that carries lies as flat as that of the recorded person, whatever this arm has to do to get there.
+    let flat: Vec<Vec<(usize, Quat, f32)>> = plan.rests.iter().zip(&source).map(|(l, p)| { let on: Vec<&rest::Lies> = l.iter().filter(|x| skins[x.skin].hand() && x.weight > 0.2).collect(); if on.is_empty() { return Vec::new(); } let w = World::of(m, p); on.iter().map(|x| (skins[x.skin].bone, w.rot(skins[x.skin].bone), x.weight)).collect() }).collect();
     let rest = World::of(m, &m.rest());
     let height: Vec<(f32, f32)> = b.soles.iter().map(|s| (s.ball_at(&rest).y, s.heel_at(&rest).y)).collect();
     // A correction spreads over about a third of a second.
@@ -642,10 +649,17 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     // Who takes hold of a thing does it with the whole body, and the whole body keeps one pace then.
     let together: Vec<bool> = (0..n).map(|f| plan.lays.iter().any(|l| l.2.thing.is_some() && f + 8 >= l.0 && f <= l.1 + 8)).collect();
     let mut pace = vec![[1.0f64; 3]; n];
+    // How every frame stood when its skin was last felt, and the joints that tell whether it still does.
+    let mut felt: Vec<Option<Pose>> = vec![None; n];
+    let watched: Vec<usize> = std::iter::once(b.hips).chain(b.joints.iter().map(|j| j.node)).collect();
     for round in 0..ROUNDS {
+        // Most of the time goes into feeling every point of the skin. Where nothing has moved by more than a hair since that was last done, it still holds.
+        let fresh: Vec<bool> = c.frames.par_iter().zip(&felt).map(|(p, was)| was.as_ref().is_none_or(|q: &Pose| !still(p, q, &watched, unit))).collect();
+        for (f, x) in fresh.iter().enumerate() { if *x { felt[f] = Some(c.frames[f].clone()); } }
         now.par_iter_mut().enumerate().for_each(|(i, x)| {
             let (f, k) = (i / FINE, i % FINE);
             x.w.between(m, &c.frames[f], &c.frames[(f + 1).min(n - 1)], k as f32 / FINE as f32);
+            if !fresh[f] && (k == 0 || !fresh[(f + 1).min(n - 1)]) { return; }
             x.placed.stand(&|i| x.w.m[i]);
             for (l, felt) in x.felt.iter_mut().enumerate() { feel(&b, l, &x.w, &x.placed, felt); }
         });
@@ -837,6 +851,10 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     if over > 0.0 { let mut row = st.row(); st.point(&mut row, first.1, first.2, Vec3::Y); sum.add(&row, -over, 14.0 * on.weight / unit, 0.0); }
                     if let Some(spot) = on.spot { let x = w.at(s.bone); for a in [Vec3::X, Vec3::Z] { let mut row = st.row(); st.point(&mut row, s.bone, x, a); sum.add(&row, (spot - x).dot(a), 8.0 * on.weight / unit, 0.0); } }
                 }
+                for (bone, was, weight) in flat.get(f).into_iter().flatten() { for axis in [Vec3::Y, Vec3::Z] {
+                    let (v, to) = (w.rot(*bone) * axis, *was * axis);
+                    for a in AXES { let mut row = st.row(); st.turn(&mut row, *bone, v, a, 99); sum.add(&row, (to - v).dot(a), 3.0 * weight, 0.0); }
+                } }
                 if !flies[f] && stands[f] && !plan.stands.iter().any(|x| f >= x.from && f <= x.to) && !told.iter().any(|x| x.weight > 0.5) {
                     let sole = b.soles.iter().enumerate().filter(|(k, _)| carry[*k][f] <= 0.0).flat_map(|(_, s)| s.points()).map(|(bone, p)| { let x = w.m[bone].transform_point3(p); (x.y - b.ground.at(x), bone, x) }).min_by(|a, b| a.0.total_cmp(&b.0));
                     if let Some((y, bone, x)) = sole.into_iter().chain(lowest).min_by(|a, b| a.0.total_cmp(&b.0)) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, -y, 12.0 / unit, 0.0); }

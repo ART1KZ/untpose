@@ -18,5 +18,14 @@
       "strength": 0.6
     }
   ],
-  "keys": []
+  "keys": [
+    {
+      "t": 0,
+      "touch.r": "thigh"
+    },
+    {
+      "t": 5.0,
+      "touch.r": "thigh"
+    }
+  ]
 }

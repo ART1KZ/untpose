@@ -48,6 +48,7 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
     crate::memory::frames(to - w.from, fps, m.nodes.len())?;
     let mut mo = of(&m, &r, c, w.from, to, fps);
     steady(&mut mo);
+    palms(&mut mo);
     if w.mirror { mirror(&mut mo); }
     if !w.head { own_head(&mut mo); }
     Ok(mo)
@@ -75,6 +76,62 @@ fn steady(mo: &mut Motion) {
             for k in 0..3 { mo.root[f][k] = (root[f - 1][k] + root[f][k] * 2.0 + root[f + 1][k]) * 0.25; }
         }
     }
+}
+
+/// How far a forearm turns the palm out and in, counted from the palm that looks along the axis of the elbow, in degrees.
+const ROLL: (f32, f32) = (-65.0, 95.0);
+
+/// Where no finger was recorded, the hand hung on a marker or two, and which way the palm looked is half a guess: it may turn over from one frame to the
+/// next. What the hand lies on tells it better. In between the palm goes the way it was measured, as far as a forearm can.
+fn palms(mo: &mut Motion) {
+    let find = |x: &str| mo.roles.iter().position(|r| r == x);
+    if mo.roles.iter().any(|x| x.starts_with("index")) { return; }
+    let n = mo.rotations.len();
+    let q = |f: usize, j: usize| Quat::from_array(mo.rotations[f][j]);
+    let (Some(chest), Some(hips)) = (find("upperchest").or(find("chest")), find("hips")) else { return };
+    let head = find("head").unwrap_or(chest);
+    let mut done: Vec<(usize, Vec<Quat>)> = Vec::new();
+    for (side, s) in ["l", "r"].into_iter().enumerate() {
+        let (Some(arm), Some(fore), Some(hand)) = (find(&format!("arm.{s}")), find(&format!("forearm.{s}")), find(&format!("hand.{s}"))) else { continue };
+        let out = if side == 0 { Vec3::X } else { Vec3::NEG_X };
+        // The hand goes on from the forearm, bent as far as wrists bend.
+        let way: Vec<Vec3> = (0..n).map(|f| { let (a, b) = (q(f, fore) * out, q(f, hand) * out); let over = a.angle_between(b) - 1.2; if over > 0.0 { Quat::from_axis_angle(b.cross(a).normalize_or(Vec3::Y), over) * b } else { b } }).collect();
+        // The palm of an arm that is neither turned in nor out looks along the axis its elbow bends around.
+        let zero: Vec<Vec3> = (0..n).map(|f| {
+            let (u, d) = (q(f, arm) * out, q(f, fore) * out);
+            let bend = u.cross(d) * out.x;
+            let sure = ((bend.length() - 0.25) / 0.3).clamp(0.0, 1.0);
+            let axis = (q(f, arm) * Vec3::NEG_Y).lerp(bend.normalize_or_zero(), sure).normalize_or(Vec3::NEG_Y);
+            (axis - way[f] * axis.dot(way[f])).normalize_or(way[f].any_orthonormal_vector())
+        }).collect();
+        let roll = |f: usize, palm: Vec3| { let p = (palm - way[f] * palm.dot(way[f])).normalize_or_zero(); (zero[f].cross(p).dot(way[f]) * out.x).atan2(zero[f].dot(p)).to_degrees() };
+        let (low, high) = ROLL;
+        // What is measured, less what jumps: the middle one of a third of a second.
+        let raw: Vec<f32> = (0..n).map(|f| { let x = roll(f, q(f, hand) * Vec3::NEG_Y); if (low - 30.0..high + 30.0).contains(&x) { x.clamp(low, high) } else { f32::NAN } }).collect();
+        let wide = (mo.fps * 0.17) as usize;
+        let calm: Vec<f32> = (0..n).map(|f| { let mut v: Vec<f32> = raw[f.saturating_sub(wide)..(f + wide + 1).min(n)].iter().copied().filter(|x| !x.is_nan()).collect(); v.sort_by(f32::total_cmp); v.get(v.len() / 2).copied().unwrap_or(30.0) }).collect();
+        let mut turn: Vec<f32> = (0..n).map(|f| {
+            let (mut to, mut much, mut most) = (Vec3::ZERO, 0.0f32, 0.0f32);
+            for x in mo.near.get(f).into_iter().flatten().filter(|x| x.hand == side && !x.arm && x.weight > 0.01) { to -= q(f, x.seen_from(head, hips, chest)) * x.way * x.weight; most = most.max(x.weight); }
+            let floor = mo.down.get(f).map_or(0.0, |l| crate::rest::palm(l, side));
+            to = to * (1.0 - floor) + Vec3::NEG_Y * floor;
+            much += most.max(floor);
+            // A palm cannot look along its own fingers.
+            let flat = (to - way[f] * to.dot(way[f])).length() / to.length().max(1e-6);
+            let much = much * ((flat - 0.3) / 0.3).clamp(0.0, 1.0);
+            let there = if much > 0.0 { roll(f, to) } else { 0.0 };
+            // Out of reach of the forearm the nearer end of its range does; the back of the hand lies there as well as the palm.
+            let there = if there < low - 40.0 || there > high + 40.0 { calm[f] } else { there.clamp(low, high) };
+            calm[f] + (there - calm[f]) * much
+        }).collect();
+        for _ in 0..6 { let was = turn.clone(); for f in 1..n.saturating_sub(1) { turn[f] = (was[f - 1] + was[f] * 2.0 + was[f + 1]) * 0.25; } }
+        done.push((hand, (0..n).map(|f| {
+            let palm = Quat::from_axis_angle(way[f], (turn[f] * out.x).to_radians()) * zero[f];
+            // From fingers along `out` and the palm down to where they are now.
+            Quat::from_mat3(&glam::Mat3::from_cols(way[f] * out.x, -palm, (way[f] * out.x).cross(-palm))).normalize()
+        }).collect()));
+    }
+    for (hand, all) in done { for (f, q) in all.into_iter().enumerate() { mo.rotations[f][hand] = q.to_array(); } }
 }
 
 /// How a clip moves its body, told for a body that faces +Z.
@@ -105,7 +162,7 @@ pub fn of(m: &Model, r: &Rig, c: &Clip, from: f32, to: f32, fps: f32) -> Motion 
             roles.iter().map(|x| neck.filter(|_| x.0 == "neck").unwrap_or_else(|| of(x.1)).to_array()).collect()
         }).collect(),
         contacts: standing(r, &worlds, &ground, fps),
-        near: crate::near::seen(m, r, &worlds),
+        near: crate::near::seen(m, r, &worlds, fps),
         down: crate::rest::seen(r, &people, &ground, fps),
         roles: roles.into_iter().map(|x| x.0).collect(),
     }

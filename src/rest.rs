@@ -64,6 +64,9 @@ pub fn seen(r: &Rig, all: &[Stand], ground: &[f32], fps: f32) -> Vec<Vec<Down>> 
     }).collect()).collect()
 }
 
+/// How much a hand lies on the ground.
+pub fn palm(all: &[Down], side: usize) -> f32 { all.iter().find(|d| d.part == side).map_or(0.0, |d| d.weight) }
+
 pub fn mirror(all: &mut [Vec<Down>]) { for x in all.iter_mut().flatten() { if x.part >= FEET { x.part = 2 * FEET + 1 - x.part; } else if !TRUNK.contains(&x.part) { x.part ^= 1; } } }
 
 /// The skin of one part of this body that may come to lie on the ground.
@@ -108,6 +111,7 @@ fn find(m: &Model, r: &Rig) -> Vec<Skin> {
 }
 
 impl Skin {
+    pub fn hand(&self) -> bool { self.part < 2 }
     /// Standing feet are told elsewhere.
     pub fn foot(&self) -> Option<usize> { self.part.checked_sub(FEET) }
     /// Whether it can be near the ground at all: a look at one joint spares a look at two hundred points.

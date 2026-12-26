@@ -1,6 +1,6 @@
 {
   "recording": {
-    "file": "people:slipping"
+    "file": "people:falling"
   },
   "face": {
     "moods": [
@@ -10,22 +10,22 @@
         "strength": 1
       },
       {
-        "t": 0.45,
+        "t": 0.2,
         "mood": "flinch",
         "strength": 1
       },
       {
-        "t": 0.75,
+        "t": 0.6,
         "mood": "scared",
         "strength": 1
       },
       {
-        "t": 1.1,
+        "t": 1.5,
         "mood": "pain",
         "strength": 1
       },
       {
-        "t": 2.2,
+        "t": 3.4,
         "mood": "pain",
         "strength": 0.6
       }
@@ -38,13 +38,18 @@
       "strength": 1
     },
     {
-      "t": 0.45,
+      "t": 0.25,
       "breath": "gasp",
       "strength": 1
     },
     {
-      "t": 1.1,
+      "t": 1.4,
       "breath": "hold",
+      "strength": 1
+    },
+    {
+      "t": 2.2,
+      "breath": "sigh",
       "strength": 1
     }
   ],
