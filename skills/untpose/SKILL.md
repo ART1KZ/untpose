@@ -8,7 +8,7 @@ description: Animates any rigged 3D character (GLB or VRM) from the command line
 1. Is it there? `untpose --version`. If not, install it as docs/agent-setup.md of https://github.com/ART1KZ/untpose says.
 2. Run `untpose guide` and read it to the end. It belongs to the installed version; do not work from memory.
 3. `untpose rig hero.glb` and `untpose look hero.glb look.png`: what the bones are called, which moods the face can show.
-4. A feeling or an everyday gesture: start from a recorded person, `untpose example laughing > my.json`; `guide` lists them. Anything else: `untpose example punch > my.json` and change the keys.
+4. A feeling or an everyday gesture: start from a recorded person, `untpose example laughing > my.json`; `guide` lists them. Anything else: `untpose example punch > my.json` and change the keys. `untpose brain` tells whether the motion net is here; without it the keys have to say every step and shift of weight.
 5. `untpose move hero.glb my.json out.glb --show out.jpg`. `--draft` first, to see whether the keys are right.
 6. Read every line of the report and **look at out.jpg** as a stranger would: feet, hands, neck, back, what goes through what. Then change the keys and run again. Numbers cannot tell whether it plays the right feeling.
 7. `untpose sheet out.glb close.jpg --at hand.r --span 0.2 --from 0.5 --to 1.0 --count 15` for anything fast or small.

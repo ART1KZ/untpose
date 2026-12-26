@@ -183,12 +183,12 @@ fn pace(mood: &str) -> f32 {
     match mood { "flinch" => 0.09, "shout" | "effort" | "pain" => 0.14, "laugh" => 0.18, "surprised" | "scared" => 0.22, "smile" | "smirk" | "disgust" => 0.32, "calm" | "shy" | "brave" | "serious" => 0.45, "angry" => 0.6, _ => 0.85 }
 }
 
-/// Attack with a small overshoot, then a weaker hold that keeps drifting.
-fn life(t: f32, rise: f32, anime: f32, seed: f32) -> f32 {
+/// Attack with a small overshoot, then a hold that keeps drifting, weaker by `rest`.
+fn life(t: f32, rise: f32, anime: f32, seed: f32, rest: f32) -> f32 {
     if t <= 0.0 { return 0.0; }
     let up = ease(t / rise);
     let peak = 1.0 + 0.12 * (1.0 - (t / rise - 1.0).abs()).max(0.0);
-    let hold = 1.0 - (0.22 - 0.14 * anime) * ease((t - rise * 2.0) / 0.9);
+    let hold = 1.0 - rest * (1.0 - 0.6 * anime) * ease((t - rise * 2.0) / 0.9);
     let drift = 1.0 + (1.0 - anime * 0.7) * 0.05 * ((t * 1.7 + seed).sin() + (t * 2.9 + seed * 2.0).sin());
     up * peak * hold * drift
 }
@@ -221,7 +221,7 @@ pub fn shows(m: &Model) -> String {
     let s = Shapes::of(m);
     if s.none() { return "has no shapes to move: no moods, no lips, no blinking".into(); }
     let own: Vec<&str> = MOODS.iter().enumerate().filter(|(k, _)| !s.moods[*k].is_empty()).map(|x| x.1.0).collect();
-    let made: Vec<&str> = MOODS.iter().enumerate().filter(|(k, q)| s.moods[*k].is_empty() && s.feel(q.0).is_some_and(|f| f.lids > 0.0 || !f.vowels.is_empty() || f.parts.iter().any(|p| !s.moods[p.0].is_empty()))).map(|x| x.1.0).collect();
+    let made: Vec<&str> = MIXED.iter().map(|q| q.0).filter(|q| s.feel(q).is_some_and(|f| !f.parts.is_empty() && f.parts.iter().all(|p| !s.moods[p.0].is_empty()))).chain(MOODS.iter().enumerate().filter(|(k, q)| s.moods[*k].is_empty() && s.feel(q.0).is_some_and(|f| f.lids > 0.0 || !f.vowels.is_empty() || f.parts.iter().any(|p| !s.moods[p.0].is_empty()))).map(|x| x.1.0)).collect();
     format!("shows {}{}; {}; {}", if own.is_empty() { "nothing of its own".to_owned() } else { own.join(" ") }, if made.is_empty() { String::new() } else { format!(" (and, put together from these: {})", made.join(" ")) }, if s.vowels.iter().all(Vec::is_empty) { "cannot speak" } else { "speaks" }, if s.blink.is_empty() && s.left.is_empty() { "cannot blink" } else { "blinks" })
 }
 
@@ -300,7 +300,8 @@ pub fn act(m: &Model, r: &Rig, c: &mut Clip, f: &Face, lips: &[[f32; 2]], seen: 
             let fall = (rise * 1.5).max(0.3 * soon).min(next_rise.max(0.08) * 1.6);
             let force = |mouth: bool| {
                 let lag = if mouth { 0.07 * (1.0 - 0.5 * f.anime) } else { 0.0 };
-                let on = life(t - x.0 - lag, rise, f.anime, n as f32 * 2.3 + if mouth { 1.0 } else { 0.0 });
+                // A mouth grows a little tired of it. Eyes that laughter has closed do not open by a fifth: that looks like pain.
+                let on = life(t - x.0 - lag, rise, f.anime, n as f32 * 2.3 + if mouth { 1.0 } else { 0.0 }, if mouth { 0.15 } else { 0.0 });
                 on * (1.0 - ease((t - next - lag) / fall)) * x.2 * big * if mouth && talk { 0.45 } else if mouth { 1.0 - 0.8 * gulp.max(blow) } else { 1.0 }
             };
             let (eyes, mouth) = (force(false), force(true));
@@ -412,8 +413,9 @@ mod tests {
 
     #[test]
     fn a_mood_grows_and_then_settles() {
-        assert_eq!(life(0.0, 0.2, 0.0, 0.0), 0.0);
-        assert!(life(0.2, 0.2, 0.0, 0.0) > life(0.08, 0.2, 0.0, 0.0));
-        assert!(life(2.5, 0.2, 0.0, 0.0) < 0.95);
+        assert_eq!(life(0.0, 0.2, 0.0, 0.0, 0.2), 0.0);
+        assert!(life(0.2, 0.2, 0.0, 0.0, 0.2) > life(0.08, 0.2, 0.0, 0.0, 0.2));
+        assert!(life(2.5, 0.2, 0.0, 0.0, 0.2) < 0.95);
+        assert!((0..60).all(|k| life(0.5 + k as f32 * 0.1, 0.2, 0.0, 0.0, 0.0) > 0.88));
     }
 }

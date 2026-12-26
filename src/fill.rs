@@ -29,6 +29,65 @@ pub fn ground(k: &mut Key) {
     }
 }
 
+/// Is there nobody here who thinks up what is between the keys?
+pub fn alone(b: &Brain) -> bool { matches!(b, Brain::Nobody) || matches!(b, Brain::Here) && crate::brain::sum().is_none() }
+
+/// The keys before and after key `i` that speak about something this key is silent about, and how far it is from one to the other.
+fn around<T>(keys: &[Key], i: usize, of: impl Fn(&Key) -> Option<T>) -> Option<(usize, T, usize, T, f32)> {
+    if of(&keys[i]).is_some() { return None; }
+    let (a, x) = (0..i).rev().find_map(|k| Some((k, of(&keys[k])?)))?;
+    let (b, y) = (i + 1..keys.len()).find_map(|k| Some((k, of(&keys[k])?)))?;
+    Some((a, x, b, y, (keys[i].t - keys[a].t) / (keys[b].t - keys[a].t)))
+}
+
+/// Without a net nobody invents what a key leaves out. A foot it is silent about stays where it stood, or is on its way to where it stands next.
+pub fn keep_feet(keys: &mut [Key]) {
+    let was = keys.to_vec();
+    let hips = hips_of(&was);
+    for i in 0..was.len() { for side in 0..2 {
+        let of = |k: &Key| if side == 0 { k.foot_l } else { k.foot_r };
+        let new = if let Some((_, a, _, b, u)) = around(&was, i, of) {
+            let same = (a.at[0] - b.at[0]).hypot(a.at[1] - b.at[1]) < 0.06 && (a.up - b.up).abs() < 0.04;
+            let other = if side == 0 { was[i].foot_r } else { was[i].foot_l };
+            let mix = |x: f32, y: f32| x + (y - x) * u;
+            if same { Some(a) } else if other.is_some_and(|f| f.stands()) { Some(solve::Foot { at: [mix(a.at[0], b.at[0]), mix(a.at[1], b.at[1])], yaw: mix(a.yaw, b.yaw), heel: mix(a.heel, b.heel), up: mix(a.up, b.up).max(mix(a.on, b.on) + 0.05), on: mix(a.on, b.on) }) } else { None }
+        } else if of(&was[i]).is_none() {
+            // Behind the last word about it, as long as the body has not gone away from it or left the ground.
+            (0..i).rev().find_map(|k| Some((k, of(&was[k])?))).filter(|(k, f)| f.stands() && match (hips[*k], hips[i]) { (Some(a), Some(b)) => (a[0] - b[0]).hypot(a[2] - b[2]) < 0.15 && b[1] < 1.05, _ => true }).map(|x| x.1)
+        } else { None };
+        if let Some(f) = new { if side == 0 { keys[i].foot_l = Some(f); } else { keys[i].foot_r = Some(f); } }
+    } }
+}
+
+/// The poses of keys nobody thinks about: what a key is silent about goes straight on from the key before that speaks of it to the one after.
+fn whole_keys(keys: &[Key]) -> Vec<Solved> {
+    let mut full = keys.to_vec();
+    for i in 0..keys.len() {
+        let mix = |a: Option<f32>, b: Option<f32>, u: f32| (a.is_some() || b.is_some()).then(|| { let (a, b) = (a.unwrap_or(0.0), b.unwrap_or(0.0)); a + (b - a) * u });
+        if let Some((_, a, _, b, u)) = around(keys, i, |k| k.trunk().then_some([k.chest_yaw, k.chest_lean, k.chest_side])) { [full[i].chest_yaw, full[i].chest_lean, full[i].chest_side] = [mix(a[0], b[0], u), mix(a[1], b[1], u), mix(a[2], b[2], u)]; }
+        if let Some((_, a, _, b, u)) = around(keys, i, |k| (k.hips_yaw.is_some() || k.hips_lean.is_some()).then_some([k.hips_yaw, k.hips_lean])) { [full[i].hips_yaw, full[i].hips_lean] = [mix(a[0], b[0], u), mix(a[1], b[1], u)]; }
+    }
+    let mut out = solve_keys(&full);
+    for (s, k) in out.iter_mut().zip(keys) { (s.points, s.turns) = solve::asked(k); }
+    let roles = solve::roles();
+    let find = |x: &str| roles.iter().position(|r| r == x);
+    let drawn = out.clone();
+    let arm = |k: &Key, left: bool| if left { k.hand_l.is_some() || k.touch_l.is_some() || k.elbow_l.is_some() || k.fingers_l.is_some() || k.palm_l.is_some() || k.blade.is_some() && k.left_blade }
+        else { k.hand_r.is_some() || k.touch_r.is_some() || k.elbow_r.is_some() || k.fingers_r.is_some() || k.palm_r.is_some() || k.blade.is_some() && !k.left_blade };
+    for i in 0..keys.len() {
+        // From the joint nearest to the trunk outwards, each as it is turned on the one before.
+        let mut go = |parts: &[&str], a: usize, b: usize, u: f32| for p in parts.iter().filter_map(|p| find(p)) {
+            let up = solve::parent(p);
+            let on = |k: usize| drawn[k].world[up].inverse() * drawn[k].world[p];
+            out[i].world[p] = (out[i].world[up] * on(a).slerp(on(b), u)).normalize();
+        };
+        if let Some((a, _, b, _, u)) = around(keys, i, |k| arm(k, true).then_some(())) { go(&["clavicle.l", "arm.l", "forearm.l", "hand.l"], a, b, u); }
+        if let Some((a, _, b, _, u)) = around(keys, i, |k| arm(k, false).then_some(())) { go(&["clavicle.r", "arm.r", "forearm.r", "hand.r"], a, b, u); }
+        if let Some((a, _, b, _, u)) = around(keys, i, |k| (k.look.is_some() || k.head.is_some()).then_some(())) { go(&["neck", "head"], a, b, u); }
+    }
+    out
+}
+
 /// Feet put under the body by `ground` only help to draw the pose; nobody asked for them, so the brain does not hear of them.
 pub fn solve_keys(keys: &[Key]) -> Vec<Solved> {
     let hips = hips_of(keys);
@@ -81,7 +140,11 @@ pub fn fill(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>,
     if let Brain::Given(mo) = &o.brain { return Ok((vec![mo.as_ref().clone()], "from a recording".into())); }
     const REST: usize = 9;
     let n = keys.len();
-    if matches!(o.brain, Brain::Nobody) || n < 2 || (keys[n - 1].t - keys[0].t) * FPS + 2.0 * REST as f32 > 299.0 { return through(keys, poses, o); }
+    if alone(&o.brain) {
+        let (at, frames) = frames_of(keys)?;
+        return Ok((vec![curves(&whole_keys(keys), &at, frames, o.round)], format!("no motion net{}: smooth curves from key to key, so every step, turn and shift of weight has to be in the keys; or start from a recorded person", if matches!(o.brain, Brain::Nobody) { "" } else { " here (untpose brain)" })));
+    }
+    if n < 2 || (keys[n - 1].t - keys[0].t) * FPS + 2.0 * REST as f32 > 299.0 { return through(keys, poses, o); }
     let at = hips_of(keys);
     let still = |a: usize, b: usize| match (at[a], at[b]) { (Some(p), Some(q)) => (p[0] - q[0]).hypot(p[2] - q[2]) < 0.4 * (keys[b].t - keys[a].t).abs(), _ => true };
     let long = REST as f32 / FPS;
@@ -119,7 +182,8 @@ fn cut(mo: &mut Motion, from: usize, shown: usize) {
     if mo.contacts.len() >= to { mo.contacts = mo.contacts[from..to].to_vec(); }
 }
 
-fn through(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>, String), Box<dyn std::error::Error>> {
+/// The frame of every key, counted from the first, and how many frames there are.
+fn frames_of(keys: &[Key]) -> Result<(Vec<usize>, usize), Box<dyn std::error::Error>> {
     if keys.len() < 2 { return Err("a motion needs at least two keys".into()); }
     if keys.windows(2).any(|w| w[1].t <= w[0].t) { return Err("key times must grow".into()); }
     if keys.iter().any(|k| !k.t.is_finite()) { return Err("a key time is not a number".into()); }
@@ -127,15 +191,19 @@ fn through(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>, 
     let at: Vec<usize> = keys.iter().map(|k| ((k.t - keys[0].t) * FPS).round() as usize).collect();
     let n = at[at.len() - 1] + 1;
     if at.windows(2).any(|w| w[1] == w[0]) { return Err("two keys fall on one frame, move them at least 0.034 s apart".into()); }
-    let mut why = String::new();
-    if !matches!(o.brain, Brain::Nobody) {
+    Ok((at, n))
+}
+
+fn through(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>, String), Box<dyn std::error::Error>> {
+    let (at, n) = frames_of(keys)?;
+    {
         if n > 301 { return Err(format!("{:.1} s is too long for the motion brain: at most 10 s at a time", n as f32 / FPS).into()); }
         let start = std::time::Instant::now();
         let mut asked = false;
         let mut think = |poses: &[Solved], whole: bool, takes: usize| -> Result<Vec<Motion>, Box<dyn std::error::Error>> {
             // The weights are opened once; without them there is nothing to remember either.
             let known = if matches!(o.brain, Brain::Here) { crate::brain::sum() } else { None };
-            let here = if matches!(o.brain, Brain::Here) && known.is_none() { match crate::brain::here()? { Some(m) => Some(m), None => { why = "it is not installed: untpose brain get".to_owned(); return Err(why.clone().into()); } } } else { None };
+            let here = if matches!(o.brain, Brain::Here) && known.is_none() { Some(crate::brain::here()?.ok_or("the motion net is not installed: untpose brain get")?) } else { None };
             let mut job = json!({"frames": n, "roles": solve::roles(), "seed": o.seed, "takes": takes, "steps": o.steps, "follow": o.follow, "brain": 4, "keys":
                 poses.iter().zip(&at).map(|(p, f)| json!({"frame": f, "root": p.root.to_array(), "rotations": p.world.iter().map(|q| q.to_array()).collect::<Vec<_>>(),
                     "points": p.points, "turns": p.turns, "heading": p.heading, "whole": whole})).collect::<Vec<_>>()});
@@ -169,26 +237,60 @@ fn through(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>, 
         let done = if keys.iter().any(Key::whole) {
             think(poses, false, 1).and_then(|d| think(&redraw(keys, &at, &d[0]), true, o.takes))
         } else { think(poses, false, o.takes) };
-        return match done {
-            Err(_) if !why.is_empty() => Ok((vec![splines(poses, &at, n)], format!("no motion brain ({why}): plain curves between the keys, which look like a puppet"))),
+        match done {
             Err(e) => Err(e),
             Ok(takes) => Ok((takes, if asked { format!("motion brain took {:.1} s", start.elapsed().as_secs_f32()) } else { "same idea as before, the motion brain was not needed".to_owned() })),
-        };
+        }
     }
-    Ok((vec![splines(poses, &at, n)], "plain curves between the keys".to_owned()))
 }
 
 fn empty() -> Motion { Motion { fps: FPS, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0, root: Vec::new(), rotations: Vec::new(), contacts: Vec::new(), near: Vec::new(), down: Vec::new() } }
 
-/// The motion of somebody who has no idea what happens between two poses.
-fn splines(poses: &[Solved], at: &[usize], n: usize) -> Motion {
+/// How fast a number passes through each of its keys. Where it turns back or stays it comes to rest, elsewhere it goes on without stopping and never
+/// beyond the next key: an animator calls such a curve auto clamped. `ends` is what it does at the first and the last key.
+fn slopes(v: &[f32], at: &[usize], ends: Ends) -> Vec<f32> {
+    let n = v.len();
+    let step = |i: usize| (at[i + 1] - at[i]) as f32;
+    let way = |i: usize| (v[i + 1] - v[i]) / step(i);
+    let through = |(a, x): (f32, f32), (b, y): (f32, f32)| if x * y <= 0.0 { 0.0 } else { 3.0 * (a + b) / ((2.0 * b + a) / x + (b + 2.0 * a) / y) };
+    let mut out: Vec<f32> = (0..n).map(|i| if i == 0 || i == n - 1 { 0.0 } else { through((step(i - 1), way(i - 1)), (step(i), way(i))) }).collect();
+    match ends {
+        Ends::Rest => {}
+        Ends::Round => { let s = through((step(n - 2), way(n - 2)), (step(0), way(0))); (out[0], out[n - 1]) = (s, s); }
+        Ends::Run(first, last) => { if first { out[0] = way(0); } if last { out[n - 1] = way(n - 2); } }
+    }
+    out
+}
+#[derive(Clone, Copy)]
+enum Ends { Rest, /** The last key is the first one. */ Round, /** Who comes running into the picture or runs out of it. */ Run(bool, bool) }
+
+/// The motion of somebody who has no idea what happens between two poses, but does not stop at each of them either.
+fn curves(poses: &[Solved], at: &[usize], n: usize, round: bool) -> Motion {
     let mut mo = empty();
+    let last = at.len() - 1;
+    let fast = |a: usize, b: usize| (poses[a].root - poses[b].root).with_y(0.0).length() * FPS / (at[b] - at[a]) as f32 > 0.4;
+    let root_ends = if round { Ends::Round } else { Ends::Run(fast(0, 1), fast(last - 1, last)) };
+    let ends = if round { Ends::Round } else { Ends::Rest };
+    let of = |v: Vec<f32>, e: Ends| { let s = slopes(&v, at, e); (v, s) };
+    let root: Vec<_> = (0..3).map(|k| of(poses.iter().map(|p| p.root[k]).collect(), root_ends)).collect();
+    let limb: Vec<bool> = mo.roles.iter().map(|r| ["clavicle.", "arm.", "forearm.", "hand.", "thigh.", "shin."].iter().any(|x| r.starts_with(x))).collect();
+    let turns: Vec<Vec<_>> = (0..mo.roles.len()).map(|b| {
+        // The short way round from each key to the next. An arm and a leg turn in their joints: an elbow is a hinge, and a hand that goes to the neck
+        // does not go there through the back.
+        let mut q: Vec<Quat> = poses.iter().map(|p| if limb[b] { p.world[solve::parent(b)].inverse() * p.world[b] } else { p.world[b] }).collect();
+        for i in 1..q.len() { if q[i].dot(q[i - 1]) < 0.0 { q[i] = -q[i]; } }
+        (0..4).map(|k| of(q.iter().map(|q| q.to_array()[k]).collect(), ends)).collect()
+    }).collect();
     for f in 0..n {
-        let i = at.partition_point(|x| *x <= f).clamp(1, at.len() - 1) - 1;
-        let u = (f - at[i]) as f32 / (at[i + 1] - at[i]) as f32;
-        let s = u * u * (3.0 - 2.0 * u);
-        mo.root.push(poses[i].root.lerp(poses[i + 1].root, s).to_array());
-        mo.rotations.push(poses[i].world.iter().zip(&poses[i + 1].world).map(|(a, b)| a.slerp(*b, s).to_array()).collect());
+        let i = at.partition_point(|x| *x <= f).clamp(1, last) - 1;
+        let h = (at[i + 1] - at[i]) as f32;
+        let u = (f - at[i]) as f32 / h;
+        let (u2, u3) = (u * u, u * u * u);
+        let get = |(v, s): &(Vec<f32>, Vec<f32>)| v[i] * (2.0 * u3 - 3.0 * u2 + 1.0) + s[i] * h * (u3 - 2.0 * u2 + u) + v[i + 1] * (3.0 * u2 - 2.0 * u3) + s[i + 1] * h * (u3 - u2);
+        mo.root.push([get(&root[0]), get(&root[1]), get(&root[2])]);
+        let mut world: Vec<Quat> = Vec::with_capacity(turns.len());
+        for (b, t) in turns.iter().enumerate() { let q = Quat::from_xyzw(get(&t[0]), get(&t[1]), get(&t[2]), get(&t[3])).normalize(); world.push(if limb[b] { (world[solve::parent(b)] * q).normalize() } else { q }); }
+        mo.rotations.push(world.iter().map(|q| q.to_array()).collect());
     }
     mo
 }
@@ -252,5 +354,27 @@ mod tests {
         for (f, p) in [(0, 0), (15, 1), (30, 2)] {
             for (a, b) in mo[0].rotations[f].iter().zip(&poses[p].world) { assert!(Quat::from_array(*a).angle_between(*b) < 2e-3); }
         }
+    }
+
+    /// A key that speaks of one arm says nothing about the other one: it does not drop and come back, and the foot stays where it stood.
+    #[test]
+    fn a_limb_left_out_goes_on_from_key_to_key() {
+        let mut keys: Vec<Key> = serde_json::from_str(r#"[{"t":0,"hand.l":[0.2,1.5,0.4],"hand.r":[-0.2,1.2,0.3],"foot.l":{"at":[0.2,0.3],"yaw":10},"foot.r":{"at":[-0.2,0]}},{"t":0.5,"hand.r":[-0.1,1.4,0.6]},{"t":1,"hand.l":[0.2,1.5,0.4],"hand.r":[-0.2,1.2,0.3],"foot.l":{"at":[0.2,0.3],"yaw":10}},{"t":1.4}]"#).unwrap();
+        keep_feet(&mut keys);
+        assert_eq!(keys[1].foot_l.unwrap().at, [0.2, 0.3]);
+        assert_eq!(keys[3].foot_r.unwrap().at, [-0.2, 0.0]);
+        let (mo, _) = fill(&keys, &solve_keys(&keys), &Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain: Brain::Nobody, round: false }).unwrap();
+        let (chest, arm) = (mo[0].roles.iter().position(|r| r == "chest").unwrap(), mo[0].roles.iter().position(|r| r == "forearm.l").unwrap());
+        let on = |f: usize| Quat::from_array(mo[0].rotations[f][chest]).inverse() * Quat::from_array(mo[0].rotations[f][arm]);
+        for f in 0..30 { assert!(on(f).angle_between(on(0)).to_degrees() < 12.0, "the arm goes {:.0} degrees away in frame {f}", on(f).angle_between(on(0)).to_degrees()); }
+    }
+
+    #[test]
+    fn a_curve_does_not_stop_at_every_key_and_never_goes_beyond_one() {
+        let at = [0, 10, 20, 30, 40];
+        let s = slopes(&[0.0, 1.0, 2.0, 2.0, 1.0], &at, Ends::Rest);
+        assert!((s[1] - 0.1).abs() < 1e-4 && s[0] == 0.0 && s[2] == 0.0 && s[3] == 0.0, "{s:?}");
+        let r = slopes(&[1.0, 2.0, 1.0, 0.0, 1.0], &at, Ends::Round);
+        assert!((r[0] - 0.1).abs() < 1e-4 && r[0] == r[4], "{r:?}");
     }
 }

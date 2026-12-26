@@ -262,7 +262,7 @@ fn reach(m: &Model, r: &Rig, p: &mut crate::model::Pose, w: &World, limb: [usize
 }
 
 /// Where the finished motion has left the recorded person: the check knows what a body can do, but only the person knows what they did.
-/// `person` is the recording on this body with its hands where they belong; `free` tells whether the keys ask nothing else of a side there.
+/// `person` is the recording on this body with its hands where they belong; `free` tells whether the keys ask nothing else there of a side, or, with 2, of the head.
 pub fn astray(m: &Model, r: &Rig, c: &Clip, person: &Clip, free: &dyn Fn(usize, usize) -> bool) -> Vec<Problem> {
     let n = c.frames.len().min(person.frames.len());
     if n < 5 { return Vec::new(); }
@@ -273,7 +273,7 @@ pub fn astray(m: &Model, r: &Rig, c: &Clip, person: &Clip, free: &dyn Fn(usize, 
         let (Some(a), Some(b)) = (r.get(a), r.get(b)) else { continue };
         let way = |w: &World| (w.at(b) - w.at(a)).normalize_or(Vec3::Y);
         let (x, y): (Vec<Vec3>, Vec<Vec3>) = (now.iter().map(&way).collect(), was.iter().map(&way).collect());
-        let mine = |f: usize| side == 2 || free(side, f);
+        let mine = |f: usize| free(side, f);
         let mut tell = |what: &'static str, v: Vec<f32>, most: f32, unit: &'static str, hint: &str| {
             let Some((f, d)) = v.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)) else { return };
             let frames = v.iter().filter(|x| **x > most).count();

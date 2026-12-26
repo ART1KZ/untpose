@@ -454,6 +454,12 @@ impl Body {
                     }
                 }
             } }
+            // An arm whose bones run inside a body is gone in there, and only a hand is left that grows out of a belly: how deep the skin of the hand is says nothing of it.
+            for a in (0..n).filter(|a| self.parts[*a].kind == Kind::Solid && (self.parts[*a].name.ends_with("forearm") || self.parts[*a].name.ends_with("hand"))) { for b in (0..n).filter(|b| self.trunk(*b) && !self.joined[a][*b] && !self.forgiven(a, *b)) {
+                let Some(solid) = solids[b].as_ref().filter(|x| x.min.cmple(boxes[a].1).all() && x.max.cmpge(boxes[a].0).all()) else { continue };
+                let deepest = lines[a].windows(2).flat_map(|k| (0..4).map(|i| k[0].lerp(k[1], (i as f32 + 0.5) / 4.0))).filter(|x| solid.holds(*x)).map(|x| (solid.depth(x), x)).max_by(|x, y| x.0.total_cmp(&y.0));
+                if let Some((d, at)) = deepest.filter(|x| x.0 > 0.02 * unit + self.gives(a, b) * 0.5) { found.push(Hit { a, b, frame: f, depth: d, frames: 1, seen: vec![f], at, how: INSIDE, bone: self.parts[a].bones[0] }); }
+            } }
             // A palm may press on a thing it holds, but no finger goes through it: its bones stay outside.
             for (b, thing) in solids.iter().enumerate().filter(|x| self.parts[x.0].carried).filter_map(|(b, s)| Some((b, s.as_ref()?))) {
                 for side in ["l", "r"] {
@@ -496,6 +502,7 @@ impl Body {
             let s = self.shape(m, &c.frames[l[0].frame]);
             let all: Vec<Balls> = (0..n).map(|p| self.balls(p, &s)).collect();
             l.into_iter().filter(|h| {
+                if h.how == INSIDE { return true; }
                 let Some(solid) = (self.parts[h.b].kind == Kind::Solid).then(|| Solid::of(&self.parts[h.b], &s)) else { return true };
                 let (_, skin) = solid.nearest(h.at);
                 let out = (skin - h.at).normalize_or(Vec3::Y);
@@ -642,6 +649,9 @@ fn sort(tris: &mut [(u32, [u32; 3])], s: &[Vec<Vec3>]) {
     let size = (max - min).max_element().max(1e-6);
     tris.sort_by_cached_key(|t| { let c = (mid(t) - min) / size * 31.99; let (x, y, z) = (c.x as u32, c.y as u32, c.z as u32); (0..5).fold(0, |k, b| k | (x >> b & 1) << (3 * b) | (y >> b & 1) << (3 * b + 1) | (z >> b & 1) << (3 * b + 2)) });
 }
+
+/// A limb that is not just touched by a body but in it with its bones.
+const INSIDE: &str = "is inside";
 
 impl Solid {
     pub fn of(p: &Part, s: &[Vec<Vec3>]) -> Solid { Solid::from(p.tris.iter().map(|(m, t)| t.map(|i| s[*m as usize][i as usize])).collect()) }

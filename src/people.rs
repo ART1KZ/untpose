@@ -9,7 +9,7 @@ pub const PIECES: &[Piece] = pieces!["laughing", "cheering", "greeting", "reliev
     // The same feeling played by a woman where the one above is a man, and the other way round.
     "laughing-woman", "cheering-woman", "stretching-woman", "angry-woman",
     "greeting-man", "thinking-man", "presenting-man", "embarrassed-man",
-    "falling", "collapsing", "landing", "lying-down", "sitting-down", "getting-up", "crawling", "limping",
+    "falling", "collapsing", "landing", "lying-down", "sitting-on-the-floor", "getting-up", "crawling", "limping",
     "walking", "hurrying", "trudging", "swaying", "staggering"];
 
 /// What stands before the name of a piece where the keys name a file.
@@ -28,6 +28,8 @@ mod tests {
         for p in PIECES {
             let s = crate::make::Script::parse(p.keys.as_bytes()).unwrap_or_else(|e| panic!("{}: {e}", p.name));
             if let Some(f) = &s.mood { assert!(f.moods.iter().all(|x| crate::face::known(&x.mood)), "{}: no such mood", p.name); }
+            let mut told = crate::make::Script::parse(p.keys.as_bytes()).unwrap();
+            told.record("").unwrap_or_else(|e| panic!("{}: {e}", p.name));
             let w = s.recording.unwrap_or_else(|| panic!("{} plays nobody", p.name));
             assert_eq!(w.file, format!("{INSIDE}{}", p.name));
             let mo = crate::record::read(&w, 30.0).unwrap_or_else(|e| panic!("{}: {e}", p.name));

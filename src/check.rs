@@ -243,8 +243,25 @@ fn touching(m: &Model, r: &Rig) -> Vec<(String, Vec<(usize, Vec3)>)> {
 
 #[cfg(test)]
 mod tests {
-    use super::shaking;
+    use super::*;
     use glam::Vec3;
+    /// A forearm inside a belly shows nothing of itself: that is no reason to be silent about it.
+    #[test]
+    fn an_arm_that_is_gone_in_the_body_is_named() {
+        let path = std::env::temp_dir().join("untpose-check-inside.glb");
+        crate::demo::write("person", &path).unwrap();
+        let m = Model::load(&path).unwrap();
+        let r = Rig::detect(&m).unwrap();
+        let body = Body::of(&m, &r);
+        let mut p = m.rest();
+        let w = World::of(&m, &p);
+        let arm = [r.roles["arm.l"], r.roles["forearm.l"], r.roles["hand.l"]];
+        let belly = w.at(r.roles["spine"]) - Vec3::X * 0.04 * r.height;
+        crate::limb::reach(&m, &r, &mut p, arm, belly, w.rot(arm[2]));
+        let found = run(&m, &r, &Clip::new("in", 30.0, vec![p; 12]), &body);
+        assert!(found.iter().any(|x| x.what == "is inside" && x.part.contains("left")), "{:?}", found.iter().map(|x| format!("{} {}", x.part, x.what)).collect::<Vec<_>>());
+    }
+
     #[test]
     fn a_hop_is_no_tremble() {
         let up = |y: &[f32]| y.iter().map(|y| Vec3::Y * *y * 0.01).collect::<Vec<_>>();

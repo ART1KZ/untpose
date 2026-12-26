@@ -27,7 +27,7 @@ pub struct Wish {
 }
 
 /// Where the thing ended up, in words for the one who asked.
-pub struct Done { pub long: f32, pub moved: f32, pub deep: f32 }
+pub struct Done { pub long: f32, pub moved: f32, pub deep: f32, /** From the palm of the hand it hangs on. */ pub apart: Option<f32> }
 
 pub fn carry(body_file: &Path, thing_file: &Path, out: &Path, m: &Model, r: &Rig, w: &Wish) -> Res<Done> {
     let t = Model::load(thing_file).map_err(|e| format!("{}: {e}", thing_file.display()))?;
@@ -43,12 +43,17 @@ pub fn carry(body_file: &Path, thing_file: &Path, out: &Path, m: &Model, r: &Rig
 
     // How it lies: without a word as in its file, where things look at +Z just as people do.
     let turn = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
-    let lies = if w.along.is_none() && w.face.is_none() { turn } else {
+    // In a hand it lies across the palm, its top at the thumb and its front away from the palm, as a phone or a cup does.
+    let palm = ['l', 'r'].into_iter().find(|s| r.get(&format!("hand.{s}")) == Some(w.on)).and_then(|s| crate::hand::Hand::of(m, r, s));
+    let basis = |a: Vec3, b: Vec3| Quat::from_mat3(&Mat3::from_cols(a, b, a.cross(b)));
+    let lies = if let (Some(h), None, None) = (&palm, w.along, w.face) {
+        let up = if axis.y < -0.1 { -axis } else { axis } * if w.flip { -1.0 } else { 1.0 };
+        basis(h.side, h.palm) * basis(up, broad_side(&points, axis)).inverse()
+    } else if w.along.is_none() && w.face.is_none() { turn } else {
         let broad = broad_side(&points, axis) * if w.flip { -1.0 } else { 1.0 };
         let along = turn * w.along.unwrap_or(axis).normalize_or(axis);
         let wish = turn * w.face.unwrap_or(if along.dot(r.forward).abs() > 0.8 { Vec3::Y } else { Vec3::Z });
         let face = (wish - along * wish.dot(along)).try_normalize().ok_or("--along and --face point the same way: nothing can lie like that")?;
-        let basis = |a: Vec3, b: Vec3| Quat::from_mat3(&Mat3::from_cols(a, b, a.cross(b)));
         basis(along, face) * basis(axis, broad).inverse()
     };
     let metre = if (1.2..=2.6).contains(&(r.height / r.metre)) { r.metre } else { r.height / 1.65 };
@@ -59,7 +64,9 @@ pub fn carry(body_file: &Path, thing_file: &Path, out: &Path, m: &Model, r: &Rig
     let hips = r.roles["hips"];
     let place = |p: Vec3| turn * (Vec3::new(p.x, 0.0, p.z) * r.hip_height) + Vec3::new(still.at(hips).x, r.floor + p.y * r.hip_height, still.at(hips).z);
     let hand = r.roles.iter().any(|(k, b)| *b == w.on && k.starts_with("hand"));
-    let mut at = w.at.map_or(still.at(w.on) + if hand { Vec3::ZERO } else { r.forward * 0.15 * r.hip_height }, place) - (lo + hi) * 0.5;
+    // Without a word a hand has it in the palm, and the fingers can close around it.
+    let own = match &palm { Some(h) => { let half = (hi - lo) * 0.5; let deep = shape.iter().map(|p| (*p - (lo + hi) * 0.5).dot(h.palm).abs()).fold(0.0, f32::max); still.at(w.on) + h.handle(deep.min(half.max_element())) }, None if hand => still.at(w.on), None => still.at(w.on) + r.forward * 0.15 * r.hip_height };
+    let mut at = w.at.map_or(own, place) - (lo + hi) * 0.5;
 
     // Out of the body, the way it already stands off: to the front, to the back or to a side. A hand closes around what it holds.
     let (mut moved, mut deep) = (0.0, 0.0);
@@ -82,7 +89,9 @@ pub fn carry(body_file: &Path, thing_file: &Path, out: &Path, m: &Model, r: &Rig
     }
     let local = still.m[w.on].inverse() * Mat4::from_scale_rotation_translation(Vec3::splat(size), lies, at);
     join(body_file, thing_file, out, w, Trs::of(local))?;
-    Ok(Done { long: long * size / metre, moved: moved / metre, deep: deep / metre })
+    // How far it is from where a hand would hold it: what floats behind the fingertips is held by nobody.
+    let apart = palm.map(|h| { let grip = still.at(w.on) + h.handle(0.0); shape.iter().map(|p| (*p + at).distance(grip)).fold(f32::MAX, f32::min) / metre });
+    Ok(Done { long: long * size / metre, moved: moved / metre, deep: deep / metre, apart })
 }
 
 /// Across its long way a guitar, a bag or a shield is thinnest from front to back.

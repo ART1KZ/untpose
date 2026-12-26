@@ -1,5 +1,5 @@
 //! From keys to a finished motion on one model: the brain invents, one calculation fits it to the body, hair and cloth follow, the check chooses.
-use crate::{arms, check, cloth, face, feet, field::Fields, fill, hand::Hand, life, model::{Clip, Model, Origin, Pose}, motion, places, prop, rig::Rig, solve::Key, style::{self, Style}, touch::Body, whole, Res, Trace};
+use crate::{arms, balance, check, cloth, face, feet, field::Fields, fill, hand::Hand, life, model::{Clip, Model, Origin, Pose}, motion, places, prop, rig::Rig, solve::Key, style::{self, Style}, touch::Body, whole, Res, Trace};
 use glam::Vec3;
 use rayon::prelude::*;
 
@@ -118,7 +118,7 @@ impl Script {
         let mo = crate::record::read(w, fill::FPS)?;
         let end = (mo.root.len() - 1) as f32 / fill::FPS;
         // The keys lie on the time of the piece that was taken; its first and its last moment are keys that say nothing.
-        self.keys.retain(|k| k.t >= 0.0 && k.t <= end + 0.02);
+        if let Some(k) = self.keys.iter().find(|k| k.t < 0.0 || k.t > end + 0.05) { return Err(format!("there is a key at {:.2} s, and this recording is {end:.2} s long: one clip has one recording, and no key lies behind its end", k.t).into()); }
         for (t, first) in [(0.0, true), (end, false)] {
             let there = if first { self.keys.first() } else { self.keys.last() }.is_some_and(|k| (k.t - t).abs() < 0.04);
             if !there { let k = Key { t, ..Default::default() }; if first { self.keys.insert(0, k); } else { self.keys.push(k); } }
@@ -161,7 +161,10 @@ pub struct Wish { pub fill: fill::Options, pub style: Style,
     pub why: Option<(usize, f32)> }
 
 pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body: &Body, fields: &Fields, trace: &Trace) -> Res<Made> {
-    let keys = &s.keys;
+    let mut kept = s.keys.clone();
+    let alone = fill::alone(&w.fill.brain);
+    if alone { fill::keep_feet(&mut kept); }
+    let keys = &kept;
     let poses = fill::solve_keys(keys);
     let (takes, source) = fill::fill(keys, &poses, &w.fill)?;
     trace.step("brain", m, r, None);
@@ -191,9 +194,9 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         let keys = &moved;
         clip.origin = Origin { by: "move".into(), both_hands: s.thing.as_ref().is_some_and(|p| p.second.is_some()), room: m.room.clone() };
         arms::unsnap(r, &mut clip);
-        // Fingers that were recorded stay, as long as no key says anything about hands.
+        // Fingers that were recorded stay, as long as no key says anything about that hand.
         let recorded = mo.roles.iter().any(|x| x.starts_with("index"));
-        if !recorded || keys.iter().any(|k| k.grip_l.is_some() || k.grip_r.is_some()) { hands(m, r, &mut clip, keys).map_err(|e| e.to_string())?; }
+        hands(m, r, &mut clip, keys, recorded).map_err(|e| e.to_string())?;
         let mut told = fill::told(keys, clip.frames.len());
         feet::steps(m, r, &clip, &marks, &mut told);
         if let (Some(p), Some(node)) = (&s.thing, held) { prop::second_hand(m, r, &mut clip, p, node).map_err(|e| e.to_string())?; }
@@ -203,6 +206,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         let chest = life::act(m, r, &mut clip, &breath, &shoulders);
         let lips = life::lips(&breath, clip.frames.len(), clip.fps);
         let mut plan = whole::plan(m, r, keys, &marks, start.map_or(Vec3::from(mo.root[0]), |s| Vec3::new(s[0], 0.0, s[1])), held, false);
+        if person.is_some() { plan.set_down(m, r, &mut clip, &marks); }
         if let (Some(p), Some(node)) = (&s.thing, held) { plan.second = whole::Second::of(m, r, p, node); }
         for a in plan.axes.iter_mut().filter(|a| Some(a.bone) == r.get("chest")) { if let Some(q) = chest.get(a.frame) { a.to = *q * a.to; } }
         plan.lays = whole::lays(m, r, body, keys, &marks);
@@ -221,15 +225,19 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
             plan.sway.push((hand, off.into_iter().map(|v| (v.with_y(0.0) * 0.6).clamp_length_max(0.06 * unit)).collect()));
         }
         plan.why = w.why.map(|(bone, t)| (bone, ((t * clip.fps).round() as usize).min(clip.frames.len() - 1)));
+        if person.is_some() { plan.goes_on(m, &clip, &marks, r); }
+        if alone { plan.step(keys, &marks, clip.fps, r.hip_height, &balance::flies(m, r, &clip)); }
         plan.within_reach(m, r, &clip, body, fields);
         plan.stand(feet::stands(m, r, &clip, &contacts, &told), &crate::room::Ground::of(m, r), r.height / 1.65);
         trace.step("plan", m, r, Some(&clip));
+        let walks = alone.then(|| keys.windows(2).filter_map(|w| { let (a, b) = (w[0].hips?, w[1].hips?); let far = (a[0] - b[0]).hypot(a[2] - b[2]); (far > 0.35 && w[1].foot_l.is_none() && w[1].foot_r.is_none() && a[1].max(b[1]) < 1.05).then(|| format!("from {:.2} to {:.2} s the body goes {far:.1} m and no key says where the feet step; without the motion net nobody makes the steps: say \"foot.l\" and \"foot.r\" in keys on the way, or take a recorded person (untpose example walking)", w[0].t, w[1].t)) }).next()).flatten();
         let mut notes = if s.round { whole::solve_round(m, r, &mut clip, body, fields, &plan) } else { whole::solve(m, r, &mut clip, body, fields, &plan) };
         let holds = |side: char, _f: usize| s.thing.as_ref().is_some_and(|p| p.second.is_some() || p.hand == side);
         let hangs = |side: char, f: usize| keys.iter().zip(&marks).any(|(k, at)| at.abs_diff(f) < 3 && if side == 'l' { &k.touch_l } else { &k.touch_r }.as_deref() == Some(places::REST));
         if !s.off.wrists { life::supple(m, r, &mut clip, keys, &marks, &|side, f| holds(side, f) || !hangs(side, f) && plan.lays.iter().any(|l| f + 2 >= l.0 && f <= l.1 + 2 && Some(l.2.hand) == r.get(&format!("hand.{side}")))); }
         crate::fingers::give_way(m, r, &mut clip, body, fields, &plan.lays);
         trace.step("whole", m, r, Some(&clip));
+        notes.extend(walks);
         notes.extend(whole::unturned(m, r, &clip, &plan));
         if w.style.plain() && keys.iter().any(|k| k.accent.is_some()) { notes.push("an accent does nothing without a style: say \"style\": \"anime\" or your own".into()); }
         // The second hand on a handle goes where the thing is.
@@ -253,11 +261,14 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         if clip.frames.iter().any(|p| p.local.iter().any(|x| !(x.t.is_finite() && x.r.is_finite()))) { return Err("these keys lead to no motion at all: something in them contradicts itself".into()); }
         trace.step("face, cloth", m, r, Some(&clip));
         let mut found = check::run(m, r, &clip, body);
-        if let Some(p) = person.as_ref().filter(|_| styled_same) { found.extend(crate::near::astray(m, r, &clip, p, &|side, f| !plan.lays.iter().any(|l| f + 10 >= l.0 && f <= l.1 + 10 && Some(l.2.hand) == r.get(["hand.l", "hand.r"][side])) && !plan.points.iter().any(|x| x.frame.abs_diff(f) < 10 && x.name.contains([".l", ".r"][side])))); }
+        if let Some(p) = person.as_ref().filter(|_| styled_same) { found.extend(crate::near::astray(m, r, &clip, p, &|side, f| if side == 2 { keys.iter().all(|k| k.look.is_none() && k.head.is_none()) } else { !plan.lays.iter().any(|l| f + 10 >= l.0 && f <= l.1 + 10 && Some(l.2.hand) == r.get(["hand.l", "hand.r"][side])) && !plan.points.iter().any(|x| x.frame.abs_diff(f) < 10 && x.name.contains([".l", ".r"][side])) })); }
         // Which key that is, instead of leaving it to the reader to count.
         for p in &mut found {
             let t = p.frame as f32 / clip.fps;
-            if let Some((i, at)) = when.iter().enumerate().min_by(|a, b| (a.1 - t).abs().total_cmp(&(b.1 - t).abs())) { p.hint = p.hint.replace("the nearest key", &format!("key {i} at {:.2} s", at + keys[0].t)); }
+            // One idea, one take: another number to start from gives the same again.
+            if alone || person.is_some() { p.hint = p.hint.replace(", or take another --seed", "").replace(" or take another --seed", ""); }
+            // A style moves the keys; the one meant is found by the time that was written.
+            if let Some((i, at)) = when.iter().enumerate().min_by(|a, b| (a.1 - t).abs().total_cmp(&(b.1 - t).abs())) { p.hint = p.hint.replace("the nearest key", &if (at - t).abs() < 0.6 { format!("the key at {:.2} s", s.keys.get(i).map_or(at + keys[0].t, |k| k.t)) } else { format!("a key of its own at {:.2} s", t + keys[0].t) }); }
         }
         trace.step("check", m, r, None);
         let score = strange + found.iter().map(|p| p.weight()).sum::<f32>();
@@ -274,9 +285,10 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
     Ok(best)
 }
 
-/// Hand shapes named in the keys, blended in between. Unnamed hands stay relaxed.
-pub fn hands(m: &Model, r: &Rig, c: &mut Clip, keys: &[Key]) -> Res<()> {
+/// Hand shapes named in the keys, blended in between. Unnamed hands stay relaxed, or as they were recorded.
+pub fn hands(m: &Model, r: &Rig, c: &mut Clip, keys: &[Key], recorded: bool) -> Res<()> {
     for s in ['l', 'r'] {
+        if recorded && keys.iter().all(|k| if s == 'l' { &k.grip_l } else { &k.grip_r }.is_none()) { continue; }
         let Some(h) = Hand::of(m, r, s) else { continue };
         let mut last = if r.things.iter().any(|t| t.side == s) { "as drawn" } else { "relaxed" }.to_owned();
         let mut shapes: Vec<Pose> = Vec::new();
@@ -309,6 +321,47 @@ pub fn hands(m: &Model, r: &Rig, c: &mut Clip, keys: &[Key]) -> Res<()> {
 mod tests {
     use super::*;
     use crate::{demo, limb::World};
+
+    /// The whole way from keys to a motion, on the plain body and without a net.
+    fn played(name: &str, text: &str) -> (Model, Rig, Made) {
+        let path = std::env::temp_dir().join(format!("untpose-make-{name}.glb"));
+        demo::write("person", &path).unwrap();
+        let mut m = Model::load(&path).unwrap();
+        let r = Rig::detect(&m).unwrap();
+        let mut s = Script::parse(text.as_bytes()).unwrap();
+        let brain = s.record("keys.json").unwrap().unwrap_or(fill::Brain::Nobody);
+        s.furnish(&mut m, &r).unwrap();
+        let body = Body::of(&m, &r);
+        let fields = Fields::of(&m, &r, &body);
+        places::find(&m, &r, &mut s.keys).unwrap();
+        let wish = Wish { style: Style::default(), why: None, take: None, fill: fill::Options { seed: 1, takes: 1, steps: 1, follow: 1.0, brain, round: false } };
+        let made = make(&m, &r, &s, None, &wish, &body, &fields, &Trace { on: false, at: std::sync::Mutex::new(std::time::Instant::now()) }).unwrap();
+        (m, r, made)
+    }
+
+    /// Without a net a foot still walks: it leaves the ground, goes over it and is set down, while the other one stands.
+    #[test]
+    fn a_foot_is_set_down_and_not_dragged() {
+        let (m, r, made) = played("step", r#"{"keys":[{"t":0,"hips":[0,0.98,0],"foot.l":{"at":[0.1,0.02]},"foot.r":{"at":[-0.1,0.02]}},{"t":0.8,"hips":[0,0.96,0.25],"foot.l":{"at":[0.1,0.02]},"foot.r":{"at":[-0.1,0.5]}},{"t":1.4,"hips":[0,0.96,0.28],"foot.l":{"at":[0.1,0.02]},"foot.r":{"at":[-0.1,0.5]}}]}"#);
+        let foot = |f: usize, s: &str| World::of(&m, &made.clip.frames[f]).at(r.roles[s]) / r.hip_height;
+        let high = (4..22).map(|f| foot(f, "foot.r").y - foot(0, "foot.r").y).fold(0.0, f32::max);
+        assert!((0.05..0.3).contains(&high), "the foot goes {high:.2} up");
+        assert!((foot(24, "foot.r").z - foot(0, "foot.r").z - 0.48).abs() < 0.05 && (foot(24, "foot.r").y - foot(0, "foot.r").y).abs() < 0.03, "{:?}", foot(24, "foot.r"));
+        for f in 0..42 { assert!((foot(f, "foot.l") - foot(0, "foot.l")).with_y(0.0).length() < 0.03, "the other foot slips in frame {f}"); }
+    }
+
+    /// Who is set down on a bench over a recording that stands bends the knees on the way and stays there from key to key.
+    #[test]
+    fn who_is_told_to_sit_does_not_stand_up_between_the_keys() {
+        let feet = r#""foot.l":{"at":[0.12,0.1]},"foot.r":{"at":[-0.12,0.1]}"#;
+        let (m, r, made) = played("sit", &format!(r#"{{"recording":{{"file":"people:thinking","from":0,"to":3}},"room":[{{"name":"Bench","size":[1.4,0.45,0.42],"at":[0,-0.42]}}],"keys":[{{"t":0.3,"hips":[0,0.98,0],{feet}}},{{"t":1.3,"hips":[0,0.57,-0.34],{feet}}},{{"t":2.9,"hips":[0.03,0.57,-0.32],{feet}}}]}}"#));
+        let at = |f: usize, s: &str| World::of(&m, &made.clip.frames[f]).at(r.roles[s]) / r.hip_height;
+        for f in 39..88 { assert!(at(f, "hips").y < 0.68, "the pelvis is at {:.2} in frame {f}", at(f, "hips").y); }
+        // Half way down the knee is well in front of the line from the hip to the ankle.
+        let (hip, knee, ankle) = (at(24, "thigh.l"), at(24, "shin.l"), at(24, "foot.l"));
+        let bent = (knee - hip).angle_between(ankle - knee).to_degrees();
+        assert!(bent > 35.0, "the knee is bent by {bent:.0} degrees only");
+    }
 
     /// A box stays where it stands until hands are on it, and then it goes where they go: never up by itself, and never through the belly.
     #[test]

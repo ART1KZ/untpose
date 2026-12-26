@@ -103,6 +103,8 @@ pub struct Solved { pub root: Vec3, pub world: [Quat; N], #[cfg_attr(not(test), 
 
 fn id(role: &str) -> usize { BODY.iter().position(|b| b.0 == role).expect("known role") }
 pub fn roles() -> Vec<String> { BODY.iter().map(|b| b.0.to_owned()).collect() }
+/// The joint a bone hangs on; the pelvis hangs on itself.
+pub fn parent(i: usize) -> usize { BODY[i].1 }
 pub fn rest() -> Vec<[f32; 3]> { BODY.iter().map(|b| b.2).collect() }
 
 fn aim(yaw: f32, lean: f32) -> Vec3 {
@@ -218,7 +220,12 @@ pub fn solve(k: &Key, from: Option<(Vec3, &[Quat])>) -> Solved {
             // Only the hand turns to fit: nobody twists the head to suit a palm.
             goals.push(Goal::Turn(h, Vec3::NEG_Y, w[j] * palm, 0.7));
             // The elbow hangs as low as the place allows: held up it is work for the shoulder.
-            if (if s == 'l' { k.elbow_l } else { k.elbow_r }).is_none() { goals.push(Goal::Lay(h - 1, p[h - 1] - Vec3::Y * 0.1, 1.2)); }
+            if (if s == 'l' { k.elbow_l } else { k.elbow_r }).is_none() {
+                // To the back of the neck a hand goes past the ear, with the elbow up in front; from behind the back nobody gets there.
+                let over = if s == 'l' { &k.touch_l } else { &k.touch_r }.as_deref() == Some("nape");
+                let out = if s == 'l' { 0.1 } else { -0.1 };
+                goals.push(if over { Goal::Lay(h - 1, p[h - 2] + w[id("chest")] * Vec3::new(out, 0.1, 0.24), 2.0) } else { Goal::Lay(h - 1, p[h - 1] - Vec3::Y * 0.1, 1.2) });
+            }
             goals.push(Goal::Turn(h, if s == 'l' { Vec3::X } else { Vec3::NEG_X }, w[j] * fingers, 0.2));
         }
         let mut a = vec![0.0f32; DOF * DOF];

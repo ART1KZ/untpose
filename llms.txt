@@ -12,5 +12,5 @@ The manual is inside the program: `untpose guide`.
 - [Design](https://github.com/ART1KZ/untpose/blob/master/docs/design.md): how it is built and why
 
 ## Examples
-- [Keys](https://github.com/ART1KZ/untpose/tree/master/examples): punch, kick, cut, jump, wave, walk and more
+- [Keys](https://github.com/ART1KZ/untpose/tree/master/examples): punch, kick, cut, jump, wave, sit, lift and more
 - [Recorded people](https://github.com/ART1KZ/untpose/blob/master/recordings/NOTICE.md): what is inside and on what terms

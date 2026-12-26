@@ -144,7 +144,9 @@ pub fn supple(m: &Model, r: &Rig, c: &mut Clip, keys: &[Key], marks: &[usize], b
             let i = marks.iter().rposition(|k| *k <= f).unwrap_or(0);
             let grip = keys[..=i].iter().rev().find_map(|k| if s == 'l' { k.grip_l.as_deref() } else { k.grip_r.as_deref() });
             // A key that says where the palm or the fingers point means it.
-            let shown = keys.iter().zip(marks).any(|(k, at)| at.abs_diff(f) < 3 && if s == 'l' { k.palm_l.is_some() || k.fingers_l.is_some() } else { k.palm_r.is_some() || k.fingers_r.is_some() });
+            let shows = |k: &Key| if s == 'l' { k.palm_l.is_some() || k.fingers_l.is_some() } else { k.palm_r.is_some() || k.fingers_r.is_some() };
+            // So do two in a row that say it: a phone does not tilt away from the ear in between.
+            let shown = keys.iter().zip(marks).any(|(k, at)| at.abs_diff(f) < 3 && shows(k)) || keys.get(i + 1).is_some_and(|k| shows(k) && shows(&keys[i]));
             (loose(grip), shown)
         };
         let raw: Vec<f32> = (0..n).map(|f| { let (l, shown) = told(f); if busy(s, f) || shown { 0.0 } else { l } }).collect();

@@ -168,6 +168,19 @@ fn report(p: &[check::Problem], fps: f32) {
     for (i, x) in p.iter().enumerate() { say!("  {}. {:.2} s, frame {}: {} {}{} {:.1} {}{}  ({})", i + 1, x.frame as f32 / fps, x.frame, x.part, x.what, x.into.as_ref().map_or(String::new(), |b| format!(" {b}")), x.amount, x.unit, if x.frames > 1 { format!(", {} frames", x.frames) } else { String::new() }, x.hint); }
 }
 
+/// Where a cleaned clip is another motion than before, the largest difference first.
+fn moved(m: &model::Model, r: &rig::Rig, was: &model::Clip, now: &model::Clip) -> Vec<String> {
+    let world = |c: &model::Clip| -> Vec<limb::World> { c.frames.par_iter().map(|p| limb::World::of(m, p)).collect() };
+    let (a, b) = (world(was), world(now));
+    let mut all: Vec<(f32, usize, &str)> = [("hips", "the pelvis"), ("head", "the head"), ("forearm.l", "the left elbow"), ("forearm.r", "the right elbow"), ("hand.l", "the left hand"), ("hand.r", "the right hand"), ("shin.l", "the left knee"), ("shin.r", "the right knee"), ("foot.l", "the left foot"), ("foot.r", "the right foot")].iter().filter_map(|(role, name)| {
+        let bone = r.get(role)?;
+        let (f, d) = a.iter().zip(&b).map(|(x, y)| x.at(bone).distance(y.at(bone)) * 100.0 / r.metre).enumerate().max_by(|x, y| x.1.total_cmp(&y.1))?;
+        (d > 3.0).then_some((d, f, *name))
+    }).collect();
+    all.sort_by(|x, y| y.0.total_cmp(&x.0));
+    all.iter().take(4).map(|(d, f, name)| format!("{name} by {d:.0} cm at {:.2} s", *f as f32 / now.fps)).collect()
+}
+
 /// A part of the body by the word a person would use for it.
 fn part(m: &model::Model, r: &rig::Rig, n: &str) -> Res<usize> {
     let (word, side) = n.split_once('.').unwrap_or((n, ""));
@@ -252,7 +265,7 @@ fn run() -> Res<()> {
             let name = a.text("name").cloned().unwrap_or_else(|| thing.file_stem().map_or("Thing".into(), |s| s.to_string_lossy().replace([':', '/', ' '], "_")));
             let on = part(&m, &r, a.text("on").map_or("hips", String::as_str))?;
             let done = carry::carry(model, thing, Path::new(file(2)), &m, &r, &carry::Wish { on, at: three("at")?, along: three("along")?, face: three("face")?, flip: a.on("flip"), long: a.text("long").map(|_| a.num("long", 1.0)), name: name.clone() })?;
-            say!("{}: {name}, {:.2} m long, hangs on {}{}", file(2), done.long, m.nodes[on].name, if done.moved > 0.004 { format!("; it was moved {:.0} cm away so that it does not go into the body", done.moved * 100.0) } else { ", exactly where you said: nothing of the body is in the way there while it stands still".into() });
+            say!("{}: {name}, {:.2} m long, hangs on {}{}", file(2), done.long, m.nodes[on].name, if done.moved > 0.004 { format!("; it was moved {:.0} cm away so that it does not go into the body", done.moved * 100.0) } else if let Some(d) = done.apart { if a.text("at").is_none() { ", in the palm: grip.l or grip.r in the keys closes the fingers around it".into() } else if d > 0.04 { format!(", where you said, and that is {:.0} cm away from the palm: nobody holds it there. Leave --at out and it lies in the palm", d * 100.0) } else { ", where you said, in the palm".into() } } else if a.text("at").is_some() { ", exactly where you said: nothing of the body is in the way there while it stands still".into() } else { ", in front of it; --at says where else".into() });
             if done.deep > 0.0 { say!("  it is still {:.0} cm inside: say another --at", done.deep * 100.0); }
             say!("  in the keys, for either hand: \"touch.l\": \"{name}:0.7:under\" closes around it, \"touch.r\": \"{name}:0.3:front\" lies on it; look at it with `untpose look {}`", file(2));
         }
@@ -285,7 +298,7 @@ fn run() -> Res<()> {
             clip.origin = model::Origin { by: "pose".into(), both_hands: thing.as_ref().is_some_and(|p| p.second.is_some()), room: m.room.clone() };
             let mut timed = keys.clone();
             for (i, k) in timed.iter_mut().enumerate() { k.t = i as f32; fill::ground(k); }
-            make::hands(&m, &r, &mut clip, &timed)?;
+            make::hands(&m, &r, &mut clip, &timed, false)?;
             if let (Some(p), Some(node)) = (&thing, held) { prop::second_hand(&m, &r, &mut clip, p, node)?; }
             let body = touch::Body::of(&m, &r);
             let fields = field::Fields::of(&m, &r, &body);
@@ -361,7 +374,7 @@ fn run() -> Res<()> {
             say!("{out}: {:.2} s, {} frames; {}; {} chains of hair and cloth; {} ms in all", made.clip.frames.len() as f32 / made.clip.fps, made.clip.frames.len(), made.source, made.chains, t.elapsed().as_millis());
             if made.takes.len() > 1 { say!("  take {} of {} kept; flaws in each, less is better: {}{}", made.take, made.takes.len(), made.takes.iter().map(|s| format!("{s:.1}")).collect::<Vec<_>>().join(", "), if made.notes.iter().any(|n| n.contains("by itself, perhaps")) { "; a hand that went up by itself counts 12" } else { "" }); }
             report(&made.found, made.clip.fps);
-            if !made.found.is_empty() { say!("  {} left that a viewer may see. Change what they name and run again, or try --seed {}; hair by a centimetre or two is hardly seen", if made.found.len() == 1 { "1 flaw is".to_owned() } else { format!("{} flaws are", made.found.len()) }, a.num("seed", 1.0) as u64 + 1); }
+            if !made.found.is_empty() { say!("  {} left that a viewer may see. Change what they name and run again{}; hair by a centimetre or two is hardly seen", if made.found.len() == 1 { "1 flaw is".to_owned() } else { format!("{} flaws are", made.found.len()) }, if made.takes.len() > 1 { format!(", or try --seed {}", a.num("seed", 1.0) as u64 + 1) } else { String::new() }); }
             if let Some(p) = a.text("show") {
                 overview(&m, &r, &made.clip, &made.keys, &made.found, Path::new(p))?;
                 say!("{p}: frames of the motion, red time = a key; then the keys from the front; then the worst places from two sides, numbered as above");
@@ -411,7 +424,7 @@ fn run() -> Res<()> {
             if a.text("snap").is_some() { let whole = [0, clip.frames.len() - 1]; if let Some((_, n)) = style::act(&m, &r, &mut clip, &mut [], &whole, &[None, Some(1.0)], &style::Style::even(a.num("snap", 0.0))) { say!("  {n}"); } else { say!("  a clip of {} frames is too short for a rhythm", clip.frames.len()); } }
             if let Some(shape) = a.text("hands") {
                 let k = solve::Key { grip_l: Some(shape.clone()), grip_r: Some(shape.clone()), ..Default::default() };
-                make::hands(&m, &r, &mut clip, &[k.clone(), solve::Key { t: 1e6, ..k }])?;
+                make::hands(&m, &r, &mut clip, &[k.clone(), solve::Key { t: 1e6, ..k }], false)?;
             }
             let fields = field::Fields::of(&m, &r, &body);
             trace.step("fields", &m, &r, None);
@@ -437,6 +450,12 @@ fn run() -> Res<()> {
                 clip.frames.clone_from(&c.frames);
                 found = check::run(&m, &r, &clip, &body);
             }
+            // Clean is not the same as better: where it is another motion now is said too.
+            else if a.text("snap").is_none() {
+                let far = moved(&m, &r, c, &clip);
+                say!("  it changed {}; look at both there", if far.is_empty() { "nothing by more than 3 cm".to_owned() } else { far.join(", ") });
+                found.extend(near::astray(&m, &r, &clip, c, &|_, _| true).into_iter().filter(|p| p.what.starts_with("jerks")).map(|mut p| { p.what = "jerks where it did not before"; p.hint = "take the clip as the recording of a new motion and say where this hand should be: untpose guide, A CLIP YOU ALREADY HAVE".into(); p }));
+            }
             export::save(model, Path::new(out), &m, std::slice::from_ref(&clip))?;
             say!("{out}: {before} problems before, {} after, {} ms{}", found.len(), t.elapsed().as_millis(), if looped { "; kept as a loop" } else { "" });
             report(&found, clip.fps);
@@ -445,7 +464,9 @@ fn run() -> Res<()> {
             let chosen: Vec<&model::Clip> = match a.text("clip") { Some(n) => vec![pick(&m, Some(n))?], None => { pick(&m, None)?; m.clips.iter().collect() } };
             let body = touch::Body::of(&m, &r);
             for (at, c) in chosen.iter().enumerate() {
-                let h = check::run(&m, &r, c, &body);
+                let mut h = check::run(&m, &r, c, &body);
+                // A finished clip has no keys; taken as a recording it can have some.
+                for p in &mut h { p.hint = p.hint.replace("in the nearest key", "in a key there, with this clip as the recording"); }
                 if a.on("json") { say!("{}", serde_json::json!({"clip": c.name, "problems": h})); }
                 else { say!("{} ({} frames): {} problems", c.name, c.frames.len(), h.len()); report(&h, c.fps); }
                 if let Some(out) = a.text("show") {

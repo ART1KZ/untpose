@@ -29,7 +29,7 @@ const TRACE: Opt = opt("trace", Flag, "how long every step takes");
 
 pub const COMMANDS: &[Command] = &[
     Command { name: "guide", files: &[], about: "how to write a motion: read this first", opts: &[] },
-    Command { name: "example", files: &["name"], about: "keys of a motion that works, to start from: punch, kick, cut, jump, wave, laugh, startle, tired, bow, walk, lift, sit, step, hug, wait; or a recorded person: laughing, crying, angry, falling, walking and more, all of them in the guide", opts: &[] },
+    Command { name: "example", files: &["[name]"], about: "keys of a motion that works, to start from: punch, kick, cut, jump, wave, laugh, startle, tired, bow, lift, sit, step, hug, wait; or a recorded person: laughing, crying, angry, falling, walking and more, all of them in the guide", opts: &[] },
     Command { name: "look", files: &["model.glb", "[out.png]"], about: "four views of the rest pose", opts: &[] },
     Command { name: "rig", files: &["model.glb"], about: "what every bone is for", opts: &[] },
     Command { name: "carry", files: &["model.glb", "thing.glb", "out.glb"], about: "put a thing on a body: a guitar, a bag, a shield, a sword; then hands can touch it by its name", opts: &[&[
@@ -45,7 +45,7 @@ pub const COMMANDS: &[Command] = &[
         SEED,
         opt("takes", Number(1.0, 12.0), "variants to choose from; 3 by default"),
         opt("take", Number(1.0, 12.0), "this one of them, not the cleanest: to compare styles or faces on the same motion"),
-        opt("draft", Flag, "one take thought up quickly, to see whether the keys are right; a few seconds"),
+        opt("draft", Flag, "to see whether the keys are right: one take instead of three, thought up in 4 steps instead of 10. Without the motion net it changes nothing"),
         opt("natural", Flag, "give every stretch the time a body needs for it"),
         OFF,
         SNAP,

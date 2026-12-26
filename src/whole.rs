@@ -47,6 +47,101 @@ impl Plan {
     }
     /// The numbers of the keys are those of an average person. Where the arm of this body is shorter, the hand goes as far
     /// as it goes in that direction; the trunk does not bend double for a few centimetres nobody meant.
+    /// Without a net nobody knows how a foot gets from one key to the next: it stands, comes off with the heel first, goes in an arc over what lies in between
+    /// and is set down. When both feet have to go, the one that is behind goes first. A foot that is up in one of the two keys kicks or is held there on purpose.
+    pub fn step(&mut self, keys: &[Key], marks: &[usize], fps: f32, k: f32, flies: &[bool]) {
+        let mut more = Vec::new();
+        for (x, w) in keys.windows(2).zip(marks.windows(2)) {
+            let (a, b) = (w[0], w[1]);
+            let stands = |name: &str| x.iter().all(|k| if name == "foot.l" { k.foot_l } else { k.foot_r }.is_some_and(|f| f.stands()));
+            if b - a < 4 || flies.get(a..=b).is_none_or(|x| x.iter().any(|x| *x)) { continue; }
+            // Ball and heel of a foot in a key.
+            let foot = |f: usize, name: &str| { let i = self.points.iter().position(|p| p.frame == f && p.name == name)?; Some((&self.points[i], self.points.get(i + 1).filter(|p| p.frame == f && p.bone == self.points[i].bone)?)) };
+            let mut go: Vec<(&Point, &Point, Vec3, Vec3)> = ["foot.l", "foot.r"].iter().filter(|n| stands(n)).filter_map(|n| { let ((p, h), (q, g)) = (foot(a, n)?, foot(b, n)?); (p.to.distance(q.to) > 0.06 * k).then_some((p, h, q.to, g.to)) }).collect();
+            let pelvis = |f: usize| self.points.iter().find(|p| p.frame == f && p.name == "hips").map(|p| p.to);
+            let way = pelvis(a).zip(pelvis(b)).map_or(Vec3::ZERO, |(p, q)| (q - p).with_y(0.0));
+            go.sort_by(|x, y| x.0.to.dot(way).total_cmp(&y.0.to.dot(way)));
+            let both = go.len() > 1;
+            for (i, (ball, heel, ball_to, heel_to)) in go.into_iter().enumerate() {
+                let far = (ball_to - ball.to).with_y(0.0).length() / k;
+                let (from, to) = match (both, i) { (false, _) => (0.06, 0.94), (true, 0) => (0.02, 0.52), _ => (0.48, 0.98) };
+                let (from, to) = (a as f32 + (b - a) as f32 * from, a as f32 + (b - a) as f32 * to);
+                // A step takes as long as a step does, whatever time there is.
+                let long = (to - from).min((0.4 + 0.4 * far) * fps);
+                let from = (from + to - long) * 0.5;
+                let lift = (0.05 + 0.08 * far.min(1.0)) * k;
+                let sole = heel.to.with_y(0.0).distance(ball.to.with_y(0.0));
+                for f in a + 1..b {
+                    let u = ((f as f32 - from) / long).clamp(0.0, 1.0);
+                    let s = u * u * (3.0 - 2.0 * u);
+                    // Up before it goes over an edge, and down only behind it.
+                    let rise = ball_to.y - ball.to.y;
+                    let h = if rise > 0.0 { (s * 2.0).min(1.0) } else { ((s - 0.5) * 2.0).max(0.0) };
+                    let y = ball.to.y + rise * h * h * (3.0 - 2.0 * h) + lift * (std::f32::consts::PI * u).sin();
+                    let at = ball.to.lerp(ball_to, s).with_y(y);
+                    // The heel comes off first and is set down first when the step goes forward.
+                    let tilt = if u <= 0.0 || u >= 1.0 { 0.0 } else { 0.5 * (std::f32::consts::PI * (u * 1.6).min(1.0)).sin() - 0.15 * (std::f32::consts::PI * ((u - 0.6) / 0.4).clamp(0.0, 1.0)).sin() };
+                    let back = (heel.to - ball.to).lerp(heel_to - ball_to, s);
+                    let stands = u <= 0.0 || u >= 1.0;
+                    more.push(Point { frame: f, bone: ball.bone, at: ball.at, to: at, weight: if stands { 30.0 } else { 14.0 }, slack: 0.0, name: String::new() });
+                    more.push(Point { frame: f, bone: heel.bone, at: heel.at, to: at + back + Vec3::Y * sole * tilt, weight: if stands { 15.0 } else { 7.0 }, slack: 0.0, name: String::new() });
+                }
+            }
+        }
+        self.points.extend(more);
+    }
+
+    /// Takes the pelvis of a recorded person where the keys want it and bends the legs under it, with the feet where they were. Who is set down on a bench
+    /// bends the knees from the start then; left to the calculation, which likes the straight legs of the recording, the body tips over like a plank.
+    pub fn set_down(&self, m: &Model, r: &Rig, c: &mut Clip, marks: &[usize]) {
+        let hips = r.roles["hips"];
+        let at: Vec<Vec3> = c.frames.iter().map(|p| World::of(m, p).at(hips)).collect();
+        let told: Vec<(usize, Vec3)> = self.points.iter().filter(|p| p.bone == hips && p.name == "hips").map(|p| (p.frame, p.to - at[p.frame])).collect();
+        if told.iter().all(|x| x.1.length() < 0.04 * r.hip_height) { return; }
+        let smooth = |u: f32| { let u = u.clamp(0.0, 1.0); u * u * (3.0 - 2.0 * u) };
+        let fade = |x: &(usize, Vec3), f: usize| x.1 * (1.0 - smooth(x.0.abs_diff(f) as f32 / (0.33 * c.fps)));
+        let next = |f: usize| marks.iter().find(|k| **k > f).copied();
+        let off: Vec<Vec3> = (0..c.frames.len()).map(|f| match (told.iter().rev().find(|x| x.0 <= f), told.iter().find(|x| x.0 > f)) {
+            (Some(a), Some(b)) if next(a.0) == Some(b.0) => a.1.lerp(b.1, smooth((f - a.0) as f32 / (b.0 - a.0) as f32)),
+            (a, b) => a.map_or(Vec3::ZERO, |x| fade(x, f)) + b.map_or(Vec3::ZERO, |x| fade(x, f)),
+        }).collect();
+        let legs: Vec<[usize; 3]> = feet::soles(m, r).iter().map(|s| s.limb).collect();
+        c.frames.par_iter_mut().zip(off).for_each(|(p, d)| {
+            if d.length() < 1e-5 { return; }
+            let w = World::of(m, p);
+            let up = m.nodes[hips].parent.map_or(glam::Mat4::IDENTITY, |k| w.m[k]);
+            p.local[hips].t = up.inverse().transform_point3(w.at(hips) + d);
+            for l in &legs { crate::limb::reach(m, r, p, *l, w.at(l[2]), w.rot(l[2])); }
+        });
+    }
+
+    /// Over a recorded person a key is a difference. Between two keys in a row that speak of the same part the difference goes on, from the one to the other;
+    /// else somebody who was set down on a bench stands up again between the two keys that say so.
+    pub fn goes_on(&mut self, m: &Model, c: &Clip, marks: &[usize], r: &Rig) {
+        let worlds: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
+        let (mut points, mut axes) = (Vec::new(), Vec::new());
+        for w in marks.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let ease = |f: usize| { let u = (f - a) as f32 / (b - a) as f32; u * u * (3.0 - 2.0 * u) };
+            for (role, weight) in [("hips", 12.0), ("hand.l", 10.0), ("hand.r", 10.0), ("head", 6.0)] {
+                let Some(bone) = r.get(role) else { continue };
+                let at = |f: usize| self.points.iter().find(|p| p.frame == f && p.bone == bone && p.name == role).map(|p| p.to - worlds[f].at(bone));
+                let (Some(x), Some(y)) = (at(a), at(b)) else { continue };
+                // The same place in both keeps it there already.
+                if self.points.iter().any(|p| p.frame == a + 1 && p.bone == bone) { continue; }
+                points.extend((a + 1..b).map(|f| Point { frame: f, bone, at: Vec3::ZERO, to: worlds[f].at(bone) + x.lerp(y, ease(f)), weight, slack: 0.0, name: String::new() }));
+            }
+            for x in self.axes.iter().filter(|x| x.frame == a && (Some(x.bone) == r.get("chest") || Some(x.bone) == r.get("hips"))) {
+                let Some(y) = self.axes.iter().find(|y| y.frame == b && y.bone == x.bone && y.at.distance(x.at) < 1e-3) else { continue };
+                let off = |x: &Axis| Quat::from_rotation_arc((worlds[x.frame].rot(x.bone) * x.at).normalize_or(x.to), x.to);
+                let (p, q) = (off(x), off(y));
+                axes.extend((a + 1..b).map(|f| Axis { frame: f, bone: x.bone, at: x.at, to: p.slerp(q, ease(f)) * (worlds[f].rot(x.bone) * x.at), weight: 2.0 }));
+            }
+        }
+        self.points.extend(points);
+        self.axes.extend(axes);
+    }
+
     pub fn within_reach(&mut self, m: &Model, r: &Rig, c: &Clip, body: &Body, fields: &Fields) {
         let (rest, unit) = (World::of(m, &m.rest()), r.height / 1.65);
         let limbs: Vec<[usize; 3]> = [["arm.l", "forearm.l", "hand.l"], ["arm.r", "forearm.r", "hand.r"], ["thigh.l", "shin.l", "foot.l"], ["thigh.r", "shin.r", "foot.r"]].iter()
@@ -1390,6 +1485,13 @@ pub fn lays(m: &Model, r: &Rig, body: &Body, keys: &[Key], marks: &[usize]) -> V
                         l.soft = !l.around && l.hangs.is_none() && if s == 'l' { &k.grip_l } else { &k.grip_r }.as_deref() == Some("soft");
                         // Curled fingers touch first: then the palm stands off, as over the strings of a guitar.
                         if let (false, Some(g), Some(h)) = (l.around || l.hangs.is_some(), if s == 'l' { &k.grip_l } else { &k.grip_r }, &hand) { l.at += rest.m[h.bone].inverse().transform_vector3(h.palm * h.stands_off(m, g, r.metre)); }
+                        // A hand that holds something touches with it: a phone lies on the ear, the palm does not go through both.
+                        if let (None, None, Some(h)) = (l.thing, l.hangs, &hand) {
+                            let palm = rest.m[h.bone].transform_point3(l.at);
+                            let near = 0.055 * r.height;
+                            let far = m.meshes.iter().filter(|x| x.skin.is_empty() && chain_up(m, x.node).any(|b| b == h.bone)).flat_map(|x| x.pos.iter().map(move |p| (x.node, *p))).filter_map(|(n, p)| { let d = rest.m[n].transform_point3(p) - palm; let up = d.dot(h.palm); ((d - h.palm * up).length() < near && up < near).then_some(up) }).fold(0.0, f32::max);
+                            l.at += rest.m[h.bone].inverse().transform_vector3(h.palm * far);
+                        }
                         // From one place of a thing to the next the hand slides along it.
                         if let Some((_, end, was)) = out.last().filter(|o| o.2.hand == l.hand && last.is_some_and(|x| x.split(':').next() == n.split(':').next() && n.contains(':') || k.slid[usize::from(s == 'r')] && o.2.bone == l.bone)).cloned() {
                             for g in end + 1..*f { let u = (g - end) as f32 / (*f - end) as f32; out.push((g, g, was.toward(&l, u * u * (3.0 - 2.0 * u)))); }
@@ -1468,6 +1570,18 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
         if Vec3::from(a).distance(b.into()) > if still { 0.025 } else { 0.05 } { continue; }
         for frame in at[0] + 1..at[1] { let u = (frame - at[0]) as f32 / (at[1] - at[0]) as f32; p.points.push(Point { frame, bone, at: Vec3::ZERO, to: place(a).lerp(place(b), u), weight: if still { 16.0 } else { 10.0 }, slack: if still { 0.015 * k } else { 0.0 }, name: String::new() }); }
     } } }
+    // And it goes on pointing where both say it points.
+    let mut plan_axes: Vec<Axis> = Vec::new();
+    if !apart { for (x, at) in keys.windows(2).zip(marks.windows(2)) { for (s, a, b, ways) in [('l', x[0].hand_l, x[1].hand_l, [(x[0].fingers_l, x[1].fingers_l), (x[0].palm_l, x[1].palm_l)]), ('r', x[0].hand_r, x[1].hand_r, [(x[0].fingers_r, x[1].fingers_r), (x[0].palm_r, x[1].palm_r)])] {
+        let (Some(a), Some(b), Some(h)) = (a, b, Hand::of(m, r, s)) else { continue };
+        if Vec3::from(a).distance(b.into()) > 0.05 { continue; }
+        for ((p, q), v) in ways.into_iter().zip([h.along, h.palm]) {
+            let (Some(p), Some(q)) = (p, q) else { continue };
+            let (p, q) = (Vec3::from(p).normalize_or(Vec3::Y), Vec3::from(q).normalize_or(Vec3::Y));
+            for frame in at[0] + 1..at[1] { plan_axes.push(Axis { frame, bone: h.bone, at: local(h.bone, v), to: turn * p.slerp(q, (frame - at[0]) as f32 / (at[1] - at[0]) as f32), weight: 4.0 }); }
+        }
+    } } }
+    p.axes.extend(plan_axes);
     if let (Some(node), false) = (thing, apart) {
         let told: Vec<(usize, Vec3)> = keys.iter().zip(marks).filter_map(|(k, f)| Some((*f, turn * Vec3::from(k.blade?).normalize_or_zero()))).collect();
         for x in told.windows(2) { for f in x[0].0 + 1..x[1].0 {
