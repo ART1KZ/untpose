@@ -6,7 +6,9 @@ The first public version.
 
 - `move`: a whole motion through a few keys, over a recorded person, or thought up by a motion net on the processor
 - thirty-nine recorded pieces inside: feelings, falls and getting up again, ways to walk
+- without the net too a body walks, sits and reaches: what a key leaves out goes on from key to key, feet step, elbows and knees turn as joints do
 - things in the room to sit on, step on, lean on and lift; things on the body to hold
+- skirts as one sheet of cloth that lies on thighs, seats and the floor
 - `fix` and `check` for clips that exist, `pose`, `face`, `walk`, `carry`, pictures and films of everything
 - an MCP server that keeps to one folder
 

@@ -43,7 +43,8 @@ pub const COMMANDS: &[Command] = &[
     Command { name: "move", files: &["model.glb", "keys.json", "out.glb"], about: "a full motion through a few keys", opts: &[&[
         opt("show", Text("out.jpg"), "frames of the motion and the worst places close up"),
         SEED,
-        opt("takes", Number(1.0, 12.0), "variants to choose from; 3 by default"),
+        opt("takes", Number(1.0, 12.0), "variants of the motion net to choose from; 3 by default, without the net there is only one"),
+        opt("name", Text("clip"), "what the motion is called inside the file; the name of the file by default"),
         opt("take", Number(1.0, 12.0), "this one of them, not the cleanest: to compare styles or faces on the same motion"),
         opt("draft", Flag, "to see whether the keys are right: one take instead of three, thought up in 4 steps instead of 10. Without the motion net it changes nothing"),
         opt("natural", Flag, "give every stretch the time a body needs for it"),

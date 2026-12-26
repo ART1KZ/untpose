@@ -12,9 +12,9 @@ pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
                                              On the floor: falling (backwards) collapsing (on the knees, then down) landing (after a jump) lying-down sitting-on-the-floor getting-up crawling
                                              On the way: walking hurrying trudging (sad, tired) swaying (with the hips) staggering (drunk) limping
   untpose move hero.glb my.json out.glb --show out.jpg
-                                             three takes, the best one saved, one picture that shows it all
+                                             three takes with the motion net, one without it; the best one saved, one picture that shows it all
   Read the report, look at the picture, change the keys, run again. Keys seen before need no new thinking.
-  First whether the keys are right: --draft takes a few seconds, one take instead of three. What stands in "room" is drawn half transparent, so that hands behind it are seen. untpose rig hero.glb tells which moods this face can show.
+  First whether the keys are right: --draft takes a few seconds, one take instead of three (without the net every run is that quick). What stands in "room" is drawn half transparent, so that hands behind it are seen. untpose rig hero.glb tells which moods this face can show.
   Unsure about a pose? untpose pose hero.glb my.json p.glb --show p.jpg draws every key by itself, key number n at second n.
 
 KEYS   {"keys": [...], "prop": {...}, "face": {...}, "breath": [...], "style": "anime"}
@@ -48,7 +48,8 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "breath": [...], "style": "
   foot.l foot.r          {"at":[x,z], "yaw":deg, "heel":deg, "up":height}. "at" is the middle of the sole. heel + lifts the heel,
                          - lifts the toes; up lifts the whole foot. The same spot in two keys keeps the foot planted, two spots
                          make a step. Let one foot stand while the other steps. In the air leave both out
-  fingers.l/r palm.l/r   directions [x,y,z], for a hand that must show something
+  fingers.l/r palm.l/r   directions [x,y,z], for a hand that must show something, and for a fast arm that swings over the head: said in every key of the swing, or the forearm
+                         turns over on the way. Two wrists 0.07 apart with palms towards each other are palm on palm
   elbow.l/r knee.l/r     a point on the side where it bends; only when the side matters.    head: the point of the head joint
   grip.l grip.r          fist, flat, soft, relaxed, spread, claw, point, grip:<radius in cm>; stays until changed. A hand that touches is soft
                          by itself: its fingers close until they lie on the skin, around a neck for example. Single fingers after
@@ -107,6 +108,7 @@ WHAT MAKES IT GOOD
 THE PICTURE   frames in reading order, a red time is a key; the keys from the front; the worst places from two sides, numbered as in the report
 THE REPORT    "flaws in each take, less is better", then every flaw with its second, its size and what to change. A few centimetres of hair, cloth or strings are hardly seen; what goes through a face or a hand is.
               A clean report does not mean a good motion: look at it, best as a film.
+IN A GAME     the clip is called as its file, --name says otherwise. The body really goes where the keys send it: in most engines that is root motion, on the pelvis
 NEXT          --seed 2 another idea   --takes 6 more to choose from   --take 2 the same one again, with another face or style   --style anime sharp and then calm   untpose move --help   all options
 
 LOOK CLOSER

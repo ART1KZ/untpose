@@ -64,6 +64,8 @@ Thirty-nine recorded pieces are inside the program. Feelings: laughing, cheering
 
 A good animator with Cascadeur makes better motion than this. An agent cannot hold a mouse, and this is for agents.
 
+A small trial of ours against another program for agents, [BoneDry](https://github.com/wrong-nebula/bonedry) 0.2.0: the same three wishes that neither program had been tuned for (shoved in the chest, throwing a stone, waiting for a bus in the cold), one agent each, the manuals of the programs and nothing else, no motion net. Two judges saw both on the same grey mannequin without knowing whose was whose. They took untpose six times out of six and found it 7.0 alive out of 10 against 5.5. That is one agent, three scenes and judges that are models themselves: a hint, not a proof. Cascadeur was not in it.
+
 ## Commands
 
 | Command | Result |

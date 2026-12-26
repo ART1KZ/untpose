@@ -544,7 +544,9 @@ impl Body {
                 let (s0, g0, in0) = side(a0, b0);
                 let (s1, g1, in1) = side(a1, b1);
                 let moved = a0.0.distance(a1.0).max(a0.1.distance(a1.1)) + b0.0.distance(b1.0).max(b0.1.distance(b1.1));
-                if s0 * s1 < 0.0 && in0 && in1 && g0 + g1 < moved { out.push(Hit { a: thin[i], b: thin[j], frame: f, depth: 0.03 * unit, frames: 1, seen: vec![f], at: (a1.0 + a1.1) * 0.5, how: "jumps through", bone: self.parts[thin[i]].bones[0] }); }
+                // Palms that rub each other lie side by side: which one is in front is no news as long as they stay together.
+                let palms = self.parts[thin[i]].name.ends_with("hand") && self.parts[thin[j]].name.ends_with("hand");
+                if s0 * s1 < 0.0 && in0 && in1 && g0 + g1 < moved && (!palms || g0 + g1 > 0.025 * unit) { out.push(Hit { a: thin[i], b: thin[j], frame: f, depth: (g0 + g1).max(0.015 * unit), frames: 1, seen: vec![f], at: (a1.0 + a1.1) * 0.5, how: "jumps through", bone: self.parts[thin[i]].bones[0] }); }
             }
         } }
         out

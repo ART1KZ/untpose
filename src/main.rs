@@ -370,6 +370,7 @@ fn run() -> Res<()> {
                 made = make::make(&m, &r, &script, held, &wish, &body, &fields, &trace)?;
             }
             for n in &made.notes { say!("  {n}"); }
+            made.clip.name = a.text("name").cloned().unwrap_or_else(|| Path::new(out).file_stem().map_or("move".into(), |s| s.to_string_lossy().into_owned()));
             export::save(model, Path::new(out), &m, std::slice::from_ref(&made.clip))?;
             say!("{out}: {:.2} s, {} frames; {}; {} chains of hair and cloth; {} ms in all", made.clip.frames.len() as f32 / made.clip.fps, made.clip.frames.len(), made.source, made.chains, t.elapsed().as_millis());
             if made.takes.len() > 1 { say!("  take {} of {} kept; flaws in each, less is better: {}{}", made.take, made.takes.len(), made.takes.iter().map(|s| format!("{s:.1}")).collect::<Vec<_>>().join(", "), if made.notes.iter().any(|n| n.contains("by itself, perhaps")) { "; a hand that went up by itself counts 12" } else { "" }); }

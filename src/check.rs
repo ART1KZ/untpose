@@ -140,7 +140,7 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
         let turn: Vec<f32> = w.windows(2).map(|x| x[0].rot(b).angle_between(x[1].rot(b)).to_degrees()).collect();
         for f in 0..turn.len() {
             let near = if f > 0 { turn[f - 1] } else { 0.0 }.max(*turn.get(f + 1).unwrap_or(&0.0));
-            if turn[f] > 55.0 * fast && turn[f] > near * 2.5 + 10.0 || turn[f] > 100.0 * fast { add(&mut out, "jumps", role.clone(), f + 1, turn[f], "deg in a frame", "the joint flips: give the elbow or knee a place in the keys around it", w[f + 1].at(b)); break; }
+            if turn[f] > 55.0 * fast && turn[f] > near * 2.5 + 10.0 || turn[f] > 100.0 * fast { add(&mut out, "jumps", role.clone(), f + 1, turn[f], "deg in a frame", "the joint flips: say palm and fingers in the keys around it, or give the elbow or knee a place there", w[f + 1].at(b)); break; }
         }
     }
 
