@@ -6,7 +6,7 @@ use rayon::prelude::*;
 
 /// One point of a hand at one moment and the part of the body it is near to. Lengths are shares of the height of the pelvis.
 #[derive(Clone, Debug)]
-pub struct Near { /** 0 is the left hand. */ pub hand: usize, /** The palm, or the ends of the fingers. */ pub tip: bool, pub to: Part,
+pub struct Near { /** 0 is the left hand. */ pub hand: usize, /** The palm, or the ends of the fingers. */ pub tip: bool, /** No hand at all but the middle of its forearm: that only tells on which side it is. */ pub arm: bool, pub to: Part,
     /// How far along the part, and the way out of it, seen from the part: left, up, forward.
     pub along: f32, pub way: Vec3,
     /// How far from the skin, and how much that matters: a hand a span away from the face is only on its way.
@@ -75,7 +75,7 @@ pub fn seen(m: &Model, r: &Rig, worlds: &[World]) -> Vec<Vec<Near>> {
                     let Some((other, chest)) = s.hand(1 - hand, tip).zip(s.part(Part::Trunk)) else { continue };
                     let way = chest.2.inverse() * (x - other) / s.k;
                     let gap = (way.length() - 0.05).max(0.0);
-                    push(&mut out, Near { hand, tip, to, along: 0.0, way, gap, weight: near(gap, to) });
+                    push(&mut out, Near { hand, tip, arm: false, to, along: 0.0, way, gap, weight: near(gap, to) });
                     continue;
                 }
                 let Some((a, b, q)) = s.part(to) else { continue };
@@ -85,8 +85,16 @@ pub fn seen(m: &Model, r: &Rig, worlds: &[World]) -> Vec<Vec<Near>> {
                 let way = off.normalize_or(Vec3::Z);
                 // How thick the hair of a recorded person is and where the skull begins nobody has measured: so close to a head means on it.
                 let gap = (off.length() - 1.0 / (way / to.thick()).length() - if to == Part::Head { 0.03 } else { 0.0 }).max(0.0);
-                push(&mut out, Near { hand, tip, to, along, way, gap, weight: near(gap, to) });
+                push(&mut out, Near { hand, tip, arm: false, to, along, way, gap, weight: near(gap, to) });
             }
+        } }
+        for hand in 0..2 { for to in [Part::Head, Part::Trunk] {
+            let at = |x: &str| r.get(&format!("{x}.{}", SIDES[hand])).map(|b| w.at(b));
+            let (Some(x), Some((a, b, q))) = (at("forearm").zip(at("hand")).map(|(a, b)| (a + b) * 0.5), s.part(to)) else { continue };
+            let line = b - a;
+            let along = if line == Vec3::ZERO { 0.0 } else { ((x - a).dot(line) / line.length_squared()).clamp(0.0, 1.0) };
+            let off = q.inverse() * (x - a - line * along) / s.k;
+            push(&mut out, Near { hand, tip: false, arm: true, to, along, way: off.normalize_or(Vec3::Z), gap: off.length(), weight: 0.0 });
         } }
         out
     }).collect()
@@ -170,10 +178,10 @@ pub fn sides(m: &Model, r: &Rig, all: &[Vec<Near>]) -> Vec<(usize, usize, usize,
     let rest = World::of(m, &m.rest());
     let face = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
     let mut out = Vec::new();
-    for hand in 0..2 { for part in [Part::Trunk, Part::Head] {
+    for hand in 0..2 { for part in [Part::Trunk, Part::Head] { for (bone, arm) in [("hand", false), ("forearm", true)] {
         let to = match part { Part::Head => r.get("head"), _ => r.get("upperchest").or(r.get("chest")) };
         let Some(to) = to else { continue };
-        let mut way: Vec<Option<Vec3>> = all.iter().map(|l| l.iter().find(|n| n.hand == hand && !n.tip && n.to == part).map(|n| {
+        let mut way: Vec<Option<Vec3>> = all.iter().map(|l| l.iter().find(|n| n.hand == hand && !n.tip && n.arm == arm && n.to == part).map(|n| {
             // Across the front of a trunk goes the whole forearm, whatever side of it the hand has reached. An arm that hangs is beside it.
             let front = if part == Part::Trunk { ((n.way.z - 0.35) / 0.35).clamp(0.0, 1.0) } else { 0.0 };
             n.way.lerp(Vec3::new(n.way.x * 0.3, 0.0, 1.0).normalize(), front).normalize_or(n.way)
@@ -181,9 +189,9 @@ pub fn sides(m: &Model, r: &Rig, all: &[Vec<Near>]) -> Vec<(usize, usize, usize,
         // A hand goes around a body, it does not change sides from one moment to the next.
         for _ in 0..6 { let was = way.clone(); for f in 1..was.len().saturating_sub(1) { if let (Some(a), Some(b), Some(c)) = (was[f - 1], was[f], was[f + 1]) { way[f] = Some((a + b * 2.0 + c).normalize_or(b)); } } }
         let turn = rest.rot(to).inverse() * face;
-        // Beside a head there is a hand; its forearm may come from anywhere.
-        for (f, v) in way.into_iter().enumerate() { if let Some(v) = v { for b in if part == Part::Head { &["hand"][..] } else { &["hand", "forearm"][..] } { if let Some(b) = r.get(&format!("{b}.{}", SIDES[hand])) { out.push((f, b, to, turn * v)); } } } }
-    } }
+        let Some(bone) = r.get(&format!("{bone}.{}", SIDES[hand])) else { continue };
+        for (f, v) in way.into_iter().enumerate() { if let Some(v) = v { out.push((f, bone, to, turn * v)); } }
+    } } }
     out
 }
 
