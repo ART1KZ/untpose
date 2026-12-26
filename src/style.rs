@@ -159,7 +159,9 @@ pub fn act(m: &Model, r: &Rig, c: &mut Clip, contacts: &mut [[bool; 2]], at: &[u
     let up: Vec<bool> = (0..n).map(|f| !legs.is_empty() && legs.iter().all(|l| l.1[f] > 0.0)).collect();
     let flying: Vec<bool> = (0..n - 1).map(|f| up[f] || up[f + 1]).collect();
     let told = accents.iter().any(|a| a.is_some());
-    let all: Vec<f32> = if told { accents.iter().map(|a| a.unwrap_or(0.0).clamp(0.0, 1.0)).collect() } else { guess(&speed, &flying, at) };
+    let all: Vec<f32> = if told { accents.iter().map(|a| a.unwrap_or(0.0).clamp(0.0, 1.0)).collect() }
+        // A style without a burst of its own gets none: who sits down gently does not drop onto the bench.
+        else if s.burst.snap - s.rest.snap < 0.2 { vec![0.0; at.len()] } else { guess(&speed, &flying, at) };
     let keys = at;
     // What stays where it is: the ends and the accents.
     let stay: Vec<usize> = (0..at.len()).filter(|i| *i == 0 || *i == at.len() - 1 || all[*i] > 0.05).collect();

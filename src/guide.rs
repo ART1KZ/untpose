@@ -85,7 +85,7 @@ SOFT   "soft": 0..1    chest, belly and seat swing a little after the body and s
 STYLE  "anime" | "heavy" | "gentle" | your own numbers, here or in a file for --style:
        {"burst": {"snap":0.7, "windup":0.5, "overshoot":0.5, "hold":0.2}, "rest": {"drag":0.4}}
        A style is a contrast: burst is for the moments that matter, rest for everything else. "accent": 0..1 in a key says how much
-       of a burst its arrival is; without any accent the fastest arrival gets one. Accents, the first and
+       of a burst its arrival is; without any accent the fastest arrival gets one, but not with "gentle". Accents, the first and
        the last key keep their time, the keys between them go along with the rhythm.
        snap       0..1  fast parts faster, slow parts slower          windup     0..1  the body goes the other way first
        overshoot  0..1  a little too far and back                     hold       0..0.5 seconds the pose lives on after the key

@@ -2,7 +2,7 @@
 
 1. **The brain invents.** (It is fetched once, by `untpose brain get`, and has an agreement of its own; a recorded person needs no brain.) A motion model trained on recordings of people hears only what it was trained to hear: the pelvis, hands and feet, or a whole pose. It draws a first draft from them. What a key says about the trunk, an elbow or the head is then put into the pose the brain itself has drawn at that moment, and the brain makes the motion again through its own corrected poses. So nothing between the keys comes from a formula, which is why the result does not look like a puppet. Without the brain the poses are joined by curves that do not stop at every key; what a key is silent about goes on from the key before to the one after.
 2. **One calculation fits.** Keys, standing feet, the ground, flight, balance, joint ranges, a second hand on a handle and all contacts between body parts are solved together over the whole clip, so that no correction undoes another. Contacts are measured in small distance grids, one per bone, built from the skin itself. Of a recorded person it also takes what the hands touch, on which side of the body the arms are, and what lies on the floor: angles alone would leave a hand in the air before the face, or a crawling figure over the ground.
-3. **Hair and cloth follow** as chains that feel the same skin. A skirt opens around the legs, and a hand on it presses it in.
+3. **Hair and cloth follow** and feel the same skin. Hair is chains. A skirt is a dense sheet of its own, with the body, the floor and the seat under it, and its bones are laid along that sheet afterwards; a hand on it presses it in.
 4. **The check chooses** the cleanest take and tells what is left.
 
 
