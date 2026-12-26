@@ -1,6 +1,6 @@
 //! How deep a point sits in the body, answered in nanoseconds: one small grid of distances per bone, measured once.
 use crate::{limb::World, model::Model, rig::Rig, touch::{Body, Kind, Solid}};
-use glam::{Mat4, UVec3, Vec3};
+use glam::{Mat4, Quat, UVec3, Vec3};
 use rayon::prelude::*;
 
 /// Raised when the way of measuring changes, so that old files are not used.
@@ -172,6 +172,9 @@ impl Fields {
     /// The bones that carry something of a body.
     pub fn bones(&self) -> impl Iterator<Item = usize> + '_ { self.grids.iter().map(|g| g.bone).chain(self.balls.iter().map(|b| b.0)) }
 
+    /// The bones that carry these parts.
+    pub fn carriers(&self, parts: u128) -> Vec<usize> { self.grids.iter().filter(|g| parts & bit(g.part) != 0).map(|g| g.bone).collect() }
+
     pub fn place(&self, w: &World) -> Placed<'_> { self.place_by(&|i| w.m[i]) }
 
     /// For a moment between two frames only the bones that carry a grid are asked for.
@@ -185,7 +188,10 @@ impl Fields {
 }
 
 impl Grid {
-    fn at(&self, p: Vec3) -> Option<(f32, Vec3)> {
+    fn at(&self, p: Vec3) -> Option<(f32, Vec3)> { self.within(p, 0.0) }
+
+    /// The way out is told only for points that are deep in or closer to the skin than `air`.
+    fn within(&self, p: Vec3, air: f32) -> Option<(f32, Vec3)> {
         let q = (p - self.min) / self.step;
         if q.cmplt(Vec3::ZERO).any() || q.cmpge((self.dim - UVec3::ONE).as_vec3()).any() { return None; }
         let c = q.as_uvec3();
@@ -197,7 +203,7 @@ impl Grid {
         let (x00, x10, x01, x11) = (lerp(g(0), g(dx), t.x), lerp(g(dy), g(dy + dx), t.x), lerp(g(dz), g(dz + dx), t.x), lerp(g(dz + dy), g(dz + dy + dx), t.x));
         let (y0, y1) = (lerp(x00, x10, t.y), lerp(x01, x11, t.y));
         let d = lerp(y0, y1, t.z);
-        if d >= 0.0 { return Some((d, Vec3::ZERO)); }
+        if d >= air { return Some((d, Vec3::ZERO)); }
         let gx = lerp(lerp(g(dx) - g(0), g(dy + dx) - g(dy), t.y), lerp(g(dz + dx) - g(dz), g(dz + dy + dx) - g(dz + dy), t.y), t.z);
         let gy = lerp(x10 - x00, x11 - x01, t.z);
         Some((d, Vec3::new(gx, gy, y1 - y0)))
@@ -222,7 +228,7 @@ impl Placed<'_> {
     pub fn deep(&self, x: Vec3, skip: u128) -> Option<Deep> { self.worst(x, skip, |_| 0.0) }
 
     /// The part that holds the point deepest beyond what is `free` in it. The depth told is what is too much.
-    pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> { self.pick(x, 0..self.mid.len(), 0..self.balls.len(), skip, free) }
+    pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> { self.pick(x, 0..self.mid.len(), 0..self.balls.len(), skip, 0.0, free) }
 
     /// Only what can be reached within `far` of `c`. Whoever asks about many points of one place asks this first.
     pub fn near(&self, c: Vec3, far: f32, skip: u128) -> Near<'_> {
@@ -230,9 +236,6 @@ impl Placed<'_> {
         Near { all: self, grids: self.of.grids.iter().enumerate().filter(|(k, g)| skip & bit(g.part) == 0 && close(self.mid[*k].0, g.rad)).map(|x| x.0 as u32).collect(),
             balls: self.of.balls.iter().enumerate().filter(|(k, b)| skip & bit(b.1) == 0 && close(self.balls[*k], b.2)).map(|x| x.0 as u32).collect() }
     }
-
-    /// Everything but what `skip` names, wherever it is.
-    pub fn all(&self, skip: u128) -> Near<'_> { self.near(Vec3::ZERO, f32::INFINITY, skip) }
 
     /// How close outside of which part a point is, up to `most`.
     pub fn beside(&self, x: Vec3, most: f32) -> Vec<(usize, f32)> {
@@ -246,29 +249,37 @@ impl Placed<'_> {
         out
     }
 
+    /// Where a point has gone that was fixed to a bone when the body stood as in `before`.
+    pub fn carried(&self, before: &Placed, bone: usize, x: Vec3) -> Vec3 {
+        self.of.grids.iter().position(|g| g.bone == bone).map_or(x, |k| self.to[k].inverse().transform_point3(before.to[k].transform_point3(x)))
+    }
+
+    /// How a bone is turned against its rest.
+    pub fn turned(&self, bone: usize) -> Quat { self.of.grids.iter().position(|g| g.bone == bone).map_or(Quat::IDENTITY, |k| self.to[k].inverse().to_scale_rotation_translation().1) }
+
     /// Whether the point is out of reach of a grid.
     fn beyond(&self, k: usize, x: Vec3) -> bool { let (mid, most) = self.mid[k]; mid.distance_squared(x) > most }
 
     /// The bits of a mask are compared only for grids that are near enough.
-    fn pick(&self, x: Vec3, grids: impl Iterator<Item = usize>, balls: impl Iterator<Item = usize>, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> {
+    fn pick(&self, x: Vec3, grids: impl Iterator<Item = usize>, balls: impl Iterator<Item = usize>, skip: u128, air: f32, free: impl Fn(usize) -> f32) -> Option<Deep> {
         // Which grid or ball, how much too deep, and the way out in the space of the grid.
         let mut best: Option<(Result<usize, usize>, f32, Vec3, f32)> = None;
         for k in grids {
             if self.beyond(k, x) { continue; }
             let g = &self.of.grids[k];
             if skip & bit(g.part) != 0 { continue; }
-            if let Some((d, n)) = g.at(self.to[k].transform_point3(x)) {
-                if d >= 0.0 { continue; }
+            if let Some((d, n)) = g.within(self.to[k].transform_point3(x), air) {
+                if d >= air { continue; }
                 let over = -d - free(g.part);
                 if over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Ok(k), over, n, -d)); }
             }
         }
         for k in balls {
             let (c, (_, part, r)) = (self.balls[k], &self.of.balls[k]);
-            if c.distance_squared(x) > r * r * 1.0001 || skip & bit(*part) != 0 { continue; }
+            if c.distance_squared(x) > (r + air) * (r + air) * 1.0001 || skip & bit(*part) != 0 { continue; }
             let d = r - c.distance(x);
             let over = d - free(*part);
-            if d > 0.0 && over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Err(k), over, x - c, d)); }
+            if d > -air && over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Err(k), over, x - c, d)); }
         }
         best.map(|(which, depth, n, whole)| match which {
             Ok(k) => Deep { depth, whole, out: self.to[k].inverse().transform_vector3(n).normalize_or(Vec3::Y), part: self.of.grids[k].part, bone: self.of.grids[k].bone },
@@ -281,18 +292,10 @@ impl Placed<'_> {
 pub struct Near<'a> { all: &'a Placed<'a>, grids: Vec<u32>, balls: Vec<u32> }
 
 impl Near<'_> {
-    pub fn is_empty(&self) -> bool { self.grids.is_empty() && self.balls.is_empty() }
+    pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> { self.all.pick(x, self.grids.iter().map(|k| *k as usize), self.balls.iter().map(|k| *k as usize), skip, 0.0, free) }
 
-    /// Of these the ones within `far` of `c`, put into a list that is used again and again.
-    pub fn within(&self, c: Vec3, far: f32, out: &mut Near) {
-        let close = |x: Vec3, r: f32| x.distance_squared(c) <= (r + far) * (r + far);
-        out.grids.clear();
-        out.grids.extend(self.grids.iter().filter(|k| close(self.all.mid[**k as usize].0, self.all.of.grids[**k as usize].rad)));
-        out.balls.clear();
-        out.balls.extend(self.balls.iter().filter(|k| close(self.all.balls[**k as usize], self.all.of.balls[**k as usize].2)));
-    }
-
-    pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> { self.all.pick(x, self.grids.iter().map(|k| *k as usize), self.balls.iter().map(|k| *k as usize), skip, free) }
+    /// The same for something that keeps a distance: `free` may be less than nothing, but not less than `-air`, and the way out is told outside too.
+    pub fn touches(&self, x: Vec3, air: f32, free: impl Fn(usize) -> f32) -> Option<Deep> { self.all.pick(x, self.grids.iter().map(|k| *k as usize), self.balls.iter().map(|k| *k as usize), 0, air, free) }
 
     /// What a point can meet on a straight way along `v`, and from where to where. Nothing else has to be asked on that way.
     pub fn along(&self, x: Vec3, v: Vec3, out: &mut Way) {
@@ -311,7 +314,7 @@ impl Near<'_> {
     /// `worst` for the point that has gone `far` on a way found by `along`.
     pub fn worst_on(&self, way: &Way, far: f32, x: Vec3, free: impl Fn(usize) -> f32) -> Option<Deep> {
         let here = || way.0.iter().filter(move |w| w.1 <= far && far <= w.2);
-        self.all.pick(x, here().filter_map(|w| w.0.ok()), here().filter_map(|w| w.0.err()), 0, free)
+        self.all.pick(x, here().filter_map(|w| w.0.ok()), here().filter_map(|w| w.0.err()), 0, 0.0, free)
     }
 
     /// Is the point deeper in any of them than it may be, or, where that is less than nothing, closer to its skin? The first
@@ -322,29 +325,6 @@ impl Near<'_> {
             let g = &self.all.of.grids[k];
             !self.all.beyond(k, x) && g.at(self.all.to[k].transform_point3(x)).is_some_and(|(d, _)| -d > free(g.part))
         }) || self.balls.iter().any(|k| { let (_, part, r) = self.all.of.balls[*k as usize]; let d = r - self.all.balls[*k as usize].distance(x); d > free(part) })
-    }
-
-    /// The same for a point that goes around in a circle: which of its places are held.
-    pub fn round<const N: usize>(&self, at: &[Vec3; N], free: impl Fn(usize) -> f32) -> [bool; N] {
-        let mut held = [false; N];
-        // Coordinate by coordinate, so that the processor takes several places at once.
-        let (xs, ys, zs): ([f32; N], [f32; N], [f32; N]) = (at.map(|v| v.x), at.map(|v| v.y), at.map(|v| v.z));
-        let far = |c: Vec3| -> [f32; N] { std::array::from_fn(|j| { let (x, y, z) = (c.x - xs[j], c.y - ys[j], c.z - zs[j]); x * x + y * y + z * z }) };
-        for k in &self.grids {
-            let k = *k as usize;
-            let g = &self.all.of.grids[k];
-            let (far, most) = (far(self.all.mid[k].0), self.all.mid[k].1);
-            if far.iter().fold(f32::MAX, |a, b| a.min(*b)) > most { continue; }
-            let free = free(g.part);
-            for j in 0..N { if !held[j] && far[j] <= most { held[j] = g.at(self.all.to[k].transform_point3(at[j])).is_some_and(|(d, _)| -d > free); } }
-        }
-        for k in &self.balls {
-            let k = *k as usize;
-            let (_, part, r) = self.all.of.balls[k];
-            let (far, free) = (far(self.all.balls[k]), free(part));
-            for j in 0..N { held[j] |= r - far[j].sqrt() > free; }
-        }
-        held
     }
 }
 
