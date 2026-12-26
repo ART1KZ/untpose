@@ -38,7 +38,7 @@ pub fn here() -> Result<Option<&'static Mind>, String> {
     MIND.get_or_init(|| {
         let path = folder()?.join("ardy.bin");
         if !path.exists() { return Ok(None); }
-        Mind::load(&path).map(Some).map_err(|e| format!("{e}; fetch them anew: untpose brain get --accept-license"))
+        Mind::load(&path).map(Some).map_err(|e| format!("{e}; fetch them anew: untpose brain get"))
     }).as_ref().map(Option::as_ref).map_err(Clone::clone)
 }
 
@@ -50,13 +50,30 @@ pub fn tell() -> Result<String, String> {
     let path = folder()?.join("ardy.bin");
     Ok(match std::fs::metadata(&path) {
         Ok(f) => { here()?; format!("{}: {} MB, ready", path.display(), f.len() / 1_000_000) }
-        Err(_) => format!("no motion brain yet. `untpose brain get --accept-license` downloads 730 MB from huggingface.co/nvidia and keeps 330.\nThe weights belong to NVIDIA, read their agreement first: {LICENSE}"),
+        Err(_) => format!("no motion brain yet. {WHAT}\nTo get it, a person types `untpose brain get`, reads the agreement of NVIDIA and says yes: {LICENSE}"),
     })
 }
 
-/// Downloads the weights, or takes them from a folder, and packs them.
+const WHAT: &str = "It makes motions that nobody recorded livelier: as a rule the weight shifts, the small steps come and the other arm swings by itself. 770 MB to download once, 330 MB stay, it runs on the processor.";
+
+/// Asks the person at the keyboard. Only a clear yes counts: this is an agreement with NVIDIA, not with us.
+fn agree(input: &mut impl std::io::BufRead, out: &mut impl std::io::Write) -> std::io::Result<bool> {
+    write!(out, "The motion brain. {WHAT}\n\nIt belongs to NVIDIA and has an agreement of its own:\n  {LICENSE}\n\nHave you read it and do you agree? Type yes: ")?;
+    out.flush()?;
+    let mut said = String::new();
+    input.read_line(&mut said)?;
+    Ok(matches!(said.trim().to_lowercase().as_str(), "yes" | "y"))
+}
+
+/// Downloads the weights, or takes them from a folder, and packs them. Without the flag a person is asked; an agent has nobody at the keyboard and is told what to ask.
 pub fn get(accepted: bool, from: Option<&Path>) -> Result<String, String> {
-    if !accepted { return Err(format!("the weights belong to NVIDIA. Read their agreement and say --accept-license: {LICENSE}")); }
+    use std::io::IsTerminal;
+    if !accepted {
+        if !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal()) {
+            return Err(format!("a person has to agree first. Show them this and wait for their answer:\n  The motion brain by NVIDIA. {WHAT}\n  Its agreement: {LICENSE}\n  Have you read it, do you agree, and shall I install it?\nOnly after their yes: untpose brain get --accept-license"));
+        }
+        if !agree(&mut std::io::stdin().lock(), &mut std::io::stderr()).map_err(|e| e.to_string())? { return Err("nothing was downloaded. untpose works without it too; whenever you like: untpose brain get".into()); }
+    }
     let home = folder()?;
     std::fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
     let raw = from.map(Path::to_owned).unwrap_or_else(|| home.join("download"));
@@ -89,4 +106,19 @@ pub fn get(accepted: bool, from: Option<&Path>) -> Result<String, String> {
     for f in ["LICENSE", "README.md"] { let _ = std::fs::copy(raw.join(f), home.join(format!("ardy-{f}"))); }
     if from.is_none() { let _ = std::fs::remove_dir_all(&raw); }
     Ok(format!("{}: ready, `untpose move` uses it by itself", to.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_clear_yes_is_an_agreement() {
+        for (said, want) in [("yes\n", true), ("  YES \r\n", true), ("y\n", true), ("\n", false), ("", false), ("no\n", false), ("yes but\n", false), ("ok\n", false)] {
+            let mut out = Vec::new();
+            assert_eq!(agree(&mut said.as_bytes(), &mut out).unwrap(), want, "{said:?}");
+            let text = String::from_utf8(out).unwrap();
+            assert!(text.contains(LICENSE) && text.contains("770 MB"), "the person has to see what they agree to");
+        }
+    }
 }

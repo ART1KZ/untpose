@@ -12,17 +12,17 @@ pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
                                              On the floor: falling (backwards) collapsing (on the knees, then down) landing (after a jump) lying-down sitting-on-the-floor getting-up crawling
                                              On the way: walking hurrying trudging (sad, tired) swaying (with the hips) staggering (drunk) limping
   untpose move hero.glb my.json out.glb --show out.jpg
-                                             three takes with the motion net, one without it; the best one saved, one picture that shows it all
+                                             three takes with the motion brain, one without it; the best one saved, one picture that shows it all
   Read the report, look at the picture, change the keys, run again. Keys seen before need no new thinking.
-  First whether the keys are right: --draft takes a few seconds, one take instead of three (without the net every run is that quick). What stands in "room" is drawn half transparent, so that hands behind it are seen. untpose rig hero.glb tells which moods this face can show.
+  First whether the keys are right: --draft takes a few seconds, one take instead of three (without the brain every run is that quick). What stands in "room" is drawn half transparent, so that hands behind it are seen. untpose rig hero.glb tells which moods this face can show.
   Unsure about a pose? untpose pose hero.glb my.json p.glb --show p.jpg draws every key by itself, key number n at second n.
 
 KEYS   {"keys": [...], "prop": {...}, "face": {...}, "breath": [...], "style": "anime"}
   Space: metres of an average person whose pelvis stands at 1.0. +x to the left of the body, +y up, +z forward.
   The same numbers fit every model, whatever its size: where an arm is shorter, the hand goes that way as far as it can.
-  Only t is needed. WHAT HAPPENS TO WHAT YOU LEAVE OUT depends on the motion net, which is fetched once: `untpose brain` tells whether it is
+  Only t is needed. WHAT HAPPENS TO WHAT YOU LEAVE OUT depends on the motion brain, which is fetched once: `untpose brain` tells whether it is
   here and what its agreement says; only the person can agree.
-    With the net it is invented, and that is what makes it alive. Say what matters (where the fist lands, where a foot steps, how the trunk leans), nothing else.
+    With the brain it is invented, and that is what makes it alive. Say what matters (where the fist lands, where a foot steps, how the trunk leans), nothing else.
     Without it nobody invents anything: an arm, the trunk or the head goes on from the last key that speaks of it to the next one that does, and behind the
     last one it goes to rest; a foot stays where it stood. Every step, turn and shift of weight is yours to say: 8-25 keys. Where a recorded person fits, begin there.
   t                      seconds; keys at least 0.04 apart, at most 10 s in all
@@ -101,7 +101,7 @@ WHAT MAKES IT GOOD
   Feeling. Show it with the whole body and let the face be seen: look at something, do not hide the head. First the cause, then the feeling.
   From inside it goes eyes, brows, breath, head, shoulders, hands, weight, 2-4 frames apart; a shock goes lids, neck, trunk, arms, legs.
   It leaves more slowly than it came, the brows last. A held pose still breathes.
-  With the motion net: few keys. Four to seven. When it looks like a puppet, delete keys before adding any.
+  With the motion brain: few keys. Four to seven. When it looks like a puppet, delete keys before adding any.
   Without it: a key for every pose a comic would draw, and one more where the body is on the way: the pelvis goes first, the chest follows, the hand comes last.
   Nothing stands still: over a long pose shift the weight and turn the head a little.
 

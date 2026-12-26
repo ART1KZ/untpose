@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- `untpose brain get` links to the agreement of NVIDIA and asks for your yes, no long flag to remember; an agent is told what to show its person
+- the page, the skill and the setup guide speak to people who never animated
+
 ## 0.1.0
 
 The first public version.

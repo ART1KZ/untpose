@@ -34,6 +34,7 @@ Nothing extra was needed for these six, a fresh install can do the same.
 Read https://github.com/ART1KZ/untpose/blob/master/docs/agent-setup.md and set up untpose.
 Then animate my character <file.glb>: she waits for a bus in the cold and is tired of it.
 Look at the picture of every try before you call it done, and show me the result as a GIF too.
+If the motion brain is not here yet, show me its agreement and ask whether I want it.
 ```
 
 **2. No character yet?** Say "use the demo man", he is inside the program.
@@ -57,6 +58,20 @@ macOS and Linux:
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/ART1KZ/untpose/releases/latest/download/untpose-installer.sh | sh
 ```
 </details>
+
+## Make it better: add the motion brain
+
+**We recommend this step.** Out of the box untpose has 39 recordings of real people, and they need nothing more. For a movement that is not among them, a throw, a climb over a fence, your own scene, add the motion brain: a neural net by NVIDIA that learned from 630 hours of real people moving. With it the character usually shifts its weight, takes the small steps and swings the other arm by itself. Without it such motions work too, but they come out plainer.
+
+It is one download: 770 MB, of which 330 MB stay. It runs on your own processor, no graphics card needed. Type this in a terminal:
+
+```
+untpose brain get
+```
+
+It gives you the link to NVIDIA's agreement and asks. Read it, type `yes`, and the rest happens by itself. There is nothing to switch on, from then on untpose uses it.
+
+Your assistant can install it for you, but it cannot agree for you. Say: "Set up the motion brain, show me the agreement first."
 
 ## Why it looks alive
 
@@ -122,26 +137,26 @@ Thirty-nine recorded pieces are inside the program. Feelings: laughing, cheering
 |---|---|---|---|
 | Made for | agents | people | people |
 | Install | one program, 8 MB to download | Blender and an add-on | a desktop program and an account |
-| Motion between keys | recorded people or a motion net, on any processor | curves | physics and its own nets |
+| Motion between keys | recorded people or a motion brain, on any processor | curves | physics and its own nets |
 | Finds hands in the chest, sliding feet, lost balance | tells you, with seconds and centimetres | you look | you look |
 | Hand polishing, a timeline, a window | no | yes | yes, and very good |
 
 A good animator with Cascadeur makes better motion than this. An agent cannot hold a mouse, and this is for agents.
 
-A small trial of ours against another program for agents, [BoneDry](https://github.com/wrong-nebula/bonedry) 0.2.0: the same three wishes that neither program had been tuned for (shoved in the chest, throwing a stone, waiting for a bus in the cold), one agent each, the manuals of the programs and nothing else, no motion net. Two judges saw both on the same grey mannequin without knowing whose was whose. They took untpose six times out of six and found it 7.0 alive out of 10 against 5.5. That is one agent, three scenes and judges that are models themselves: a hint, not a proof. Cascadeur was not in it.
+A small trial of ours against another program for agents, [BoneDry](https://github.com/wrong-nebula/bonedry) 0.2.0: the same three wishes that neither program had been tuned for (shoved in the chest, throwing a stone, waiting for a bus in the cold), one agent each, the manuals of the programs and nothing else, no motion brain. Two judges saw both on the same grey mannequin without knowing whose was whose. They took untpose six times out of six and found it 7.0 alive out of 10 against 5.5. That is one agent, three scenes and judges that are models themselves: a hint, not a proof. Cascadeur was not in it.
 </details>
 
-<details><summary>The motion net: movements that nobody recorded</summary>
+<details><summary>More about the motion brain</summary>
 <br>
 
-Recorded people need nothing more. For a motion that nobody recorded, untpose can think it up between your keys with [ARDY](https://github.com/nv-tlabs/ardy), a net by NVIDIA taught with 630 hours of recorded people. untpose runs it by itself on the processor. Its weights belong to NVIDIA and have [their own agreement](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-agreement/): read it and accept it yourself, an agent should not do that for you.
+Recorded people need nothing more. For a motion that nobody recorded, untpose can think it up between your keys with [ARDY](https://github.com/nv-tlabs/ardy), NVIDIA's model taught with 630 hours of recorded people. untpose runs it by itself on the processor. Its weights belong to NVIDIA and have [their own agreement](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-agreement/): read it and accept it yourself, an agent should not do that for you.
 
 ```
 untpose brain                             # is it there, and what the agreement is
-untpose brain get --accept-license        # downloads 730 MB once, keeps 330 in ~/.untpose
+untpose brain get                         # asks for your yes, downloads 770 MB once, keeps 330 in ~/.untpose
 ```
 
-Without it `move` draws smooth curves from key to key: that works, but every step and shift of weight has to be in the keys, and it is less alive than either a net or a person. `--brain host:port` asks a net of your own instead, see [brain/server.py](brain/server.py).
+Without it `move` draws smooth curves from key to key: that works, but every step and shift of weight has to be in the keys, and it is less alive than either the brain or a person. `--brain host:port` asks a net of your own instead, see [brain/server.py](brain/server.py).
 </details>
 
 <details><summary>Limits</summary>
@@ -149,7 +164,7 @@ Without it `move` draws smooth curves from key to key: that works, but every ste
 
 - Numbers do not tell whether a motion is good. Look at it.
 - A skirt is simulated as one sheet and lies on thighs, seats and the floor, but where it has only a few chains of bones, as many dresses do, a thigh still comes through in a deep squat. Long hair is chains of bones.
-- The net knows people, not animals, and at most 10 seconds at a time.
+- The brain knows people, not animals, and at most 10 seconds at a time.
 - No simulation of hits, falls or ropes.
 - FBX has to be saved as GLB first.
 - Early version: the format of the keys may still change.
