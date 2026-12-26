@@ -4,7 +4,7 @@
 
 One program of 12 MB. No Blender, no Python, no graphics card, no account.
 
-![Recorded people and keyed motions on two characters](docs/media/hero.gif)
+![One character laughs, falls, lifts a box and walks](docs/media/hero.gif)
 
 ```
 untpose demo man hero.vrm                       # a character to try it on
