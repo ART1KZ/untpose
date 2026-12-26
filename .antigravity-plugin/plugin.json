@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "untpose",
   "displayName": "untpose",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Animate any rigged 3D character (GLB, VRM) from your agent: a few poses or a recorded person in, a whole checked motion out",
   "author": {
     "name": "ART1KZ",
