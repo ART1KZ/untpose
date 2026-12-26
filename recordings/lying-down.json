@@ -1,0 +1,32 @@
+{
+  "recording": {
+    "file": "people:lying-down"
+  },
+  "face": {
+    "moods": [
+      {
+        "t": 0,
+        "mood": "tired",
+        "strength": 0.5
+      },
+      {
+        "t": 3.6,
+        "mood": "relief",
+        "strength": 0.6
+      }
+    ]
+  },
+  "breath": [
+    {
+      "t": 0,
+      "breath": "calm",
+      "strength": 1
+    },
+    {
+      "t": 3.7,
+      "breath": "sigh",
+      "strength": 1
+    }
+  ],
+  "keys": []
+}

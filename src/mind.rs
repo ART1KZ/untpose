@@ -276,7 +276,7 @@ impl Mind {
         let y = self.out.apply(&h);
         let (each, roles) = (4 + BODY, solve::roles());
         let from: Vec<usize> = roles.iter().map(|r| joint(r)).collect();
-        let mut mo = Motion { fps: 30.0, roles, rest: solve::rest(), hip_height: 1.0, root: Vec::new(), rotations: Vec::new(), contacts: Vec::new(), near: Vec::new() };
+        let mut mo = Motion { fps: 30.0, roles, rest: solve::rest(), hip_height: 1.0, root: Vec::new(), rotations: Vec::new(), contacts: Vec::new(), near: Vec::new(), down: Vec::new() };
         for f in 0..frames {
             let v = |i: usize| self.frame.real(i, if i < ROOT { way[f * ROOT + i] } else { y[f * each + 4 + i - ROOT] });
             mo.root.push([v(0), v(1), v(2)]);

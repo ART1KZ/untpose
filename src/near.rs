@@ -17,7 +17,7 @@ pub struct Near { /** 0 is the left hand. */ pub hand: usize, /** The palm, or t
 pub enum Part { Head, Trunk, Thigh(usize), Upper(usize), Fore(usize), /** The other hand: here `way` is the whole distance between them. */ Hand }
 
 /// Of a person the chin is as far below the joint of the head as the middle of the skull is above it, and more.
-const SKULL: Vec3 = Vec3::new(0.0, 0.035, 0.02);
+pub const SKULL: Vec3 = Vec3::new(0.0, 0.035, 0.02);
 const PALM: f32 = 0.09;
 const TIP: f32 = 0.17;
 /// Nearer than this it touches.
@@ -31,7 +31,7 @@ impl Part {
     /// The other way round: what a mirror makes of it.
     fn mirrored(self) -> Part { match self { Part::Thigh(s) => Part::Thigh(1 - s), Part::Upper(s) => Part::Upper(1 - s), Part::Fore(s) => Part::Fore(1 - s), p => p } }
     /// How thick a person is there: to the side, up, forward. Nobody films the skin of a recorded person.
-    fn thick(self) -> Vec3 { match self { Part::Head => Vec3::new(0.082, 0.12, 0.102), Part::Trunk => Vec3::new(0.165, 1.0, 0.12), Part::Thigh(_) => Vec3::splat(0.08), Part::Upper(_) => Vec3::splat(0.05), Part::Fore(_) => Vec3::splat(0.04), Part::Hand => Vec3::ZERO } }
+    fn thick(self) -> Vec3 { match self { Part::Head => Vec3::new(0.082, 0.12, 0.102), Part::Trunk => Vec3::new(0.165, 0.1, 0.12), Part::Thigh(_) => Vec3::splat(0.08), Part::Upper(_) => Vec3::splat(0.05), Part::Fore(_) => Vec3::splat(0.04), Part::Hand => Vec3::ZERO } }
     /// Beyond this a hand has nothing to do with it. Everybody's hands hang close to the hips, and mean nothing by it.
     fn far(self) -> f32 { match self { Part::Head => 0.13, Part::Hand => 0.1, Part::Upper(_) | Part::Fore(_) => 0.07, Part::Trunk | Part::Thigh(_) => 0.05 } }
     fn bones(self) -> [String; 2] {
@@ -41,10 +41,10 @@ impl Part {
 }
 
 /// A body as it stands at one moment, told alike for the recorded person and for the one who plays it.
-struct Stand<'a> { w: &'a World, rest: &'a World, r: &'a Rig, /** From facing +Z to how this body faces. */ face: Quat, k: f32, /** The middle of the skull from its joint. */ skull: Vec3 }
+pub struct Stand<'a> { pub w: &'a World, pub rest: &'a World, pub r: &'a Rig, /** From facing +Z to how this body faces. */ pub face: Quat, pub k: f32, /** The middle of the skull from its joint. */ pub skull: Vec3 }
 
 impl Stand<'_> {
-    fn turned(&self, bone: usize) -> Quat { self.w.rot(bone) * self.rest.rot(bone).inverse() * self.face }
+    pub fn turned(&self, bone: usize) -> Quat { self.w.rot(bone) * self.rest.rot(bone).inverse() * self.face }
     /// Where the part begins, where it ends, and how it is turned. The thickest part of a trunk is where its chest is.
     fn part(&self, p: Part) -> Option<(Vec3, Vec3, Quat)> {
         let [a, b] = p.bones();
@@ -54,7 +54,7 @@ impl Stand<'_> {
         if p == Part::Head { let mid = self.w.at(a) + q * self.skull * self.k; return Some((mid, mid, q)); }
         Some((self.w.at(a), self.w.at(b), q))
     }
-    fn hand(&self, s: usize, tip: bool) -> Option<Vec3> {
+    pub fn hand(&self, s: usize, tip: bool) -> Option<Vec3> {
         let (hand, fore) = (self.r.get(&format!("hand.{}", SIDES[s]))?, self.r.get(&format!("forearm.{}", SIDES[s]))?);
         let along = (self.rest.at(hand) - self.rest.at(fore)).normalize_or(Vec3::X);
         Some(self.w.at(hand) + self.w.rot(hand) * self.rest.rot(hand).inverse() * along * (if tip { TIP } else { PALM }) * self.k)

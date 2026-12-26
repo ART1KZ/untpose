@@ -18,6 +18,8 @@ pub struct Motion {
     #[serde(default)] pub contacts: Vec<[bool; 2]>,
     /// What the hands of a recorded person are near to, by frame. Empty for a motion that was made up.
     #[serde(skip)] pub near: Vec<Vec<crate::near::Near>>,
+    /// And what of them lies on the ground.
+    #[serde(skip)] pub down: Vec<Vec<crate::rest::Down>>,
 }
 
 /// People hardly move their pelvis faster than this, in turns per second; what an invented motion has above it is noise.

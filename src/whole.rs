@@ -1,6 +1,6 @@
 //! One calculation for the whole motion. Keys, standing feet, the ground, flight, balance, a second hand on a handle
 //! and bodies that must not pass through themselves are weighed together over all frames, so no wish undoes another.
-use crate::{air, room::Ground, band::Band, balance, feet, field::{Deep, Fields, Near, Placed, Way, bit}, hand::Hand, joint::{self, Range}, limb::World, model::{Clip, Model, Pose}, prop::Prop, rig::Rig, solve::Key, touch::{self, Body, Kind}};
+use crate::{air, room::Ground, band::Band, balance, feet, field::{Deep, Fields, Near, Placed, Way, bit}, hand::Hand, joint::{self, Range}, limb::World, model::{Clip, Model, Pose}, prop::Prop, rest, rig::Rig, solve::Key, touch::{self, Body, Kind}};
 use glam::{Mat3, Quat, Vec3};
 use std::collections::HashMap;
 use rayon::prelude::*;
@@ -28,6 +28,8 @@ pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, /** How high a st
     pub blades: Vec<(usize, usize, Vec3)>,
     /// On which side of the trunk and the head the arms of a recorded person are: frame, bone, bone of the other part, the way out seen from there.
     pub sides: Vec<(usize, usize, usize, Vec3)>,
+    /// What of a recorded person lies on the ground besides the feet, by frame.
+    pub rests: Vec<Vec<rest::Lies>>,
     /// The frames are separate poses, not a motion.
     pub apart: bool,
     /// Seconds of the clip before the part somebody will see, and how long that part is; notes speak about it only.
@@ -610,8 +612,9 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let start: Vec<Vec3> = source.iter().map(|p| World::of(m, p).at(b.hips)).collect();
     // Unless the source flies, something of it is always on the ground.
     let flies = if plan.apart { source.iter().map(|p| { let w = World::of(m, p); b.soles.iter().all(|s| s.lowest(&w) > r.hip_height * 0.05) }).collect() } else { balance::flies(m, r, c) };
-    // A body whose soles are far from the ground climbs, swims, sits or hangs: it is not pulled down.
-    let stands: Vec<bool> = source.iter().map(|p| { let w = World::of(m, p); b.soles.iter().any(|s| s.lowest(&w) < r.hip_height * 0.1) }).collect();
+    // A body whose soles are far from the ground climbs, swims, sits or hangs: it is not pulled down. One that lies or kneels is.
+    let skins = rest::skins(m, r);
+    let stands: Vec<bool> = source.iter().map(|p| { let w = World::of(m, p); b.soles.iter().any(|s| s.lowest(&w) < r.hip_height * 0.1) || skins.iter().any(|s| s.may(&w, r) && s.low(&w).first().is_some_and(|x| x.0 < r.hip_height * 0.1)) }).collect();
     let rest = World::of(m, &m.rest());
     let height: Vec<(f32, f32)> = b.soles.iter().map(|s| (s.ball_at(&rest).y, s.heel_at(&rest).y)).collect();
     // A correction spreads over about a third of a second.
@@ -813,8 +816,30 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     low.sort_by(|a, b| (a.0 - a.3).total_cmp(&(b.0 - b.3)));
                     for (y, bone, x, ground) in low.into_iter().take(4) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, ground - y, 25.0 / unit, 0.0); }
                 }
-                if !flies[f] && stands[f] && !plan.stands.iter().any(|x| f >= x.from && f <= x.to) {
-                    if let Some((y, bone, x)) = b.soles.iter().enumerate().filter(|(k, _)| carry[*k][f] <= 0.0).flat_map(|(_, s)| s.points()).map(|(bone, p)| { let x = w.m[bone].transform_point3(p); (x.y, bone, x) }).min_by(|a, b| a.0.total_cmp(&b.0)) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, b.ground.at(x) - y, 12.0 / unit, 0.0); }
+                // What else comes down there lies on it: it does not sink in, does not hang over it, and does not slide unless the person did.
+                let told = plan.rests.get(f).map_or(&[][..], |x| &x[..]);
+                let mut lowest: Option<(f32, usize, Vec3)> = None;
+                for (k, s) in skins.iter().enumerate() {
+                    let on = told.iter().find(|x| x.skin == k);
+                    if if s.foot().is_some() { on.is_none() || plan.stands.iter().any(|x| Some(x.foot) == s.foot() && f >= x.from && f <= x.to) } else { on.is_none() && !s.may(w, r) } { continue; }
+                    let low = s.low(w);
+                    let Some(first) = low.first().map(|x| (x.0 + s.soft, x.1, x.2)) else { continue };
+                    if lowest.is_none_or(|x| first.0 < x.0) { lowest = Some(first); }
+                    let mut taken: Vec<Vec3> = Vec::new();
+                    for (y, bone, x) in low.into_iter().take_while(|x| x.0 < -s.soft) {
+                        if taken.len() == 4 { break; }
+                        if taken.iter().any(|t| t.distance(x) < 0.06 * unit) { continue; }
+                        taken.push(x);
+                        let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, -s.soft - y, 15.0 / unit, 0.0);
+                    }
+                    let Some(on) = on else { continue };
+                    let over = first.0 - on.gap;
+                    if over > 0.0 { let mut row = st.row(); st.point(&mut row, first.1, first.2, Vec3::Y); sum.add(&row, -over, 14.0 * on.weight / unit, 0.0); }
+                    if let Some(spot) = on.spot { let x = w.at(s.bone); for a in [Vec3::X, Vec3::Z] { let mut row = st.row(); st.point(&mut row, s.bone, x, a); sum.add(&row, (spot - x).dot(a), 8.0 * on.weight / unit, 0.0); } }
+                }
+                if !flies[f] && stands[f] && !plan.stands.iter().any(|x| f >= x.from && f <= x.to) && !told.iter().any(|x| x.weight > 0.5) {
+                    let sole = b.soles.iter().enumerate().filter(|(k, _)| carry[*k][f] <= 0.0).flat_map(|(_, s)| s.points()).map(|(bone, p)| { let x = w.m[bone].transform_point3(p); (x.y - b.ground.at(x), bone, x) }).min_by(|a, b| a.0.total_cmp(&b.0));
+                    if let Some((y, bone, x)) = sole.into_iter().chain(lowest).min_by(|a, b| a.0.total_cmp(&b.0)) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, -y, 12.0 / unit, 0.0); }
                 }
                 for l in &b.limbs {
                     if let Some((x, bone)) = l.skin.iter().map(|s| (w.m[s.bone].transform_point3(s.at), s.bone)).min_by(|a, b| a.0.y.total_cmp(&b.0.y)).filter(|x| x.0.y < b.ground.floor) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, b.ground.floor - x.y, 15.0 / unit, 0.0); }
@@ -926,7 +951,9 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     // On the ground only the lean matters, the height is free.
                     for a in AXES { if a == Vec3::Y && *weight < 10.0 { continue; }
                         let mut row = st.row();
-                        for (bone, x, share) in air::parts(r, w) { st.point(&mut row, bone, x, a * share); }
+                        // Arms are no ballast. They are the lightest to move, so left to themselves they would be thrown up and out for a
+                        // centimetre of height nobody sees; they go along with the trunk, and the pelvis finds the way.
+                        for (bone, x, share) in air::parts(r, w) { st.point(&mut row, b.shoulder[bone].unwrap_or(bone), x, a * share); }
                         sum.add(&row, (*to - x).dot(a), *weight / unit, 0.0);
                     }
                 }

@@ -1,0 +1,52 @@
+{
+  "recording": {
+    "file": "people:slipping"
+  },
+  "face": {
+    "moods": [
+      {
+        "t": 0,
+        "mood": "calm",
+        "strength": 1
+      },
+      {
+        "t": 0.45,
+        "mood": "flinch",
+        "strength": 1
+      },
+      {
+        "t": 0.75,
+        "mood": "scared",
+        "strength": 1
+      },
+      {
+        "t": 1.1,
+        "mood": "pain",
+        "strength": 1
+      },
+      {
+        "t": 2.2,
+        "mood": "pain",
+        "strength": 0.6
+      }
+    ]
+  },
+  "breath": [
+    {
+      "t": 0,
+      "breath": "calm",
+      "strength": 1
+    },
+    {
+      "t": 0.45,
+      "breath": "gasp",
+      "strength": 1
+    },
+    {
+      "t": 1.1,
+      "breath": "hold",
+      "strength": 1
+    }
+  ],
+  "keys": []
+}

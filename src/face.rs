@@ -85,6 +85,9 @@ const MIXED: [Mix; 10] = [
     ("brave", &[("surprised", 0.35, 0.0), ("serious", 0.55, 0.0), ("smile", 0.0, 0.35)], &[], 0.0),
     ("disgust", &[("angry", 0.45, 0.0), ("smirk", 0.5, 0.0), ("tired", 0.0, 0.8)], &[], 0.2),
 ];
+
+#[cfg(test)]
+pub fn known(mood: &str) -> bool { mood == "calm" || MOODS.iter().any(|q| q.0 == mood) || MIXED.iter().any(|q| q.0 == mood) }
 const VOWELS: [&str; 5] = ["a", "i", "u", "e", "o"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]

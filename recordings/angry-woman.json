@@ -1,0 +1,6 @@
+{
+  "recording": {"file": "people:angry-woman"},
+  "face": {"moods": [{"t": 0, "mood": "angry", "strength": 1}, {"t": 1.8, "mood": "shout", "strength": 1}, {"t": 4.4, "mood": "angry", "strength": 1}], "say": [{"t": 1.7, "text": "What did you do? Answer me!"}]},
+  "breath": [{"t": 0, "breath": "fast", "strength": 1}],
+  "keys": [{"t": 0, "grip.l": "fist", "grip.r": "fist"}]
+}

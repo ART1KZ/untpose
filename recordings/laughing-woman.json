@@ -1,0 +1,6 @@
+{
+  "recording": {"file": "people:laughing-woman"},
+  "face": {"moods": [{"t": 0, "mood": "smile", "strength": 0.7}, {"t": 0.4, "mood": "laugh", "strength": 1}]},
+  "breath": [{"t": 0, "breath": "laugh", "strength": 1}],
+  "keys": []
+}

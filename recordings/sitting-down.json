@@ -1,0 +1,32 @@
+{
+  "recording": {
+    "file": "people:sitting-down"
+  },
+  "face": {
+    "moods": [
+      {
+        "t": 0,
+        "mood": "tired",
+        "strength": 0.5
+      },
+      {
+        "t": 4.2,
+        "mood": "relief",
+        "strength": 0.5
+      }
+    ]
+  },
+  "breath": [
+    {
+      "t": 0,
+      "breath": "calm",
+      "strength": 1
+    },
+    {
+      "t": 4.0,
+      "breath": "sigh",
+      "strength": 1
+    }
+  ],
+  "keys": []
+}

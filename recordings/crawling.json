@@ -1,0 +1,22 @@
+{
+  "recording": {
+    "file": "people:crawling"
+  },
+  "face": {
+    "moods": [
+      {
+        "t": 0,
+        "mood": "scared",
+        "strength": 0.7
+      }
+    ]
+  },
+  "breath": [
+    {
+      "t": 0,
+      "breath": "fast",
+      "strength": 0.6
+    }
+  ],
+  "keys": []
+}

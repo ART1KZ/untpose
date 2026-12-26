@@ -5,7 +5,11 @@ pub struct Piece { pub name: &'static str, /** Keys that play it, with a face an
 
 macro_rules! pieces { ($($name:literal),* $(,)?) => { &[$(Piece { name: $name, keys: include_str!(concat!("../recordings/", $name, ".json")), glb: include_bytes!(concat!("../recordings/", $name, ".glb")) }),*] } }
 
-pub const PIECES: &[Piece] = pieces!["laughing", "cheering", "greeting", "relieved", "stretching", "thinking", "explaining", "presenting", "shrugging", "refusing", "embarrassed", "surprised", "worried", "afraid", "cowering", "hurt", "crying", "grieving", "angry"];
+pub const PIECES: &[Piece] = pieces!["laughing", "cheering", "greeting", "relieved", "stretching", "thinking", "explaining", "presenting", "shrugging", "refusing", "embarrassed", "surprised", "worried", "afraid", "cowering", "hurt", "crying", "grieving", "angry",
+    // The same feeling played by a woman where the one above is a man, and the other way round.
+    "laughing-woman", "cheering-woman", "stretching-woman", "angry-woman",
+    "greeting-man", "thinking-man", "presenting-man", "embarrassed-man",
+    "slipping", "lying-down", "sitting-down", "getting-up", "crawling", "limping"];
 
 /// What stands before the name of a piece where the keys name a file.
 pub const INSIDE: &str = "people:";
@@ -22,13 +26,16 @@ mod tests {
     fn every_piece_plays() {
         for p in PIECES {
             let s = crate::make::Script::parse(p.keys.as_bytes()).unwrap_or_else(|e| panic!("{}: {e}", p.name));
+            if let Some(f) = &s.mood { assert!(f.moods.iter().all(|x| crate::face::known(&x.mood)), "{}: no such mood", p.name); }
             let w = s.recording.unwrap_or_else(|| panic!("{} plays nobody", p.name));
             assert_eq!(w.file, format!("{INSIDE}{}", p.name));
             let mo = crate::record::read(&w, 30.0).unwrap_or_else(|e| panic!("{}: {e}", p.name));
             for role in ["head", "chest", "forearm.l", "forearm.r", "hand.l", "hand.r", "shin.l", "shin.r"] { assert!(mo.roles.iter().any(|x| x == role), "{} has no {role}", p.name); }
-            let k = mo.roles.iter().position(|x| x == "forearm.r").unwrap();
-            let turned = mo.rotations.iter().map(|f| glam::Quat::from_array(f[k]).angle_between(glam::Quat::from_array(mo.rotations[0][k]))).fold(0.0, f32::max);
-            assert!((2.0..8.0).contains(&(mo.root.len() as f32 / 30.0)) && turned > 0.3, "{}: {} frames, the arm turns by {turned:.2}", p.name, mo.root.len());
+            let turned = ["forearm.l", "forearm.r"].map(|x| {
+                let k = mo.roles.iter().position(|r| r == x).unwrap();
+                mo.rotations.iter().map(|f| glam::Quat::from_array(f[k]).angle_between(glam::Quat::from_array(mo.rotations[0][k]))).fold(0.0, f32::max)
+            }).into_iter().fold(0.0, f32::max);
+            assert!((2.0..8.0).contains(&(mo.root.len() as f32 / 30.0)) && turned > 0.3, "{}: {} frames, the arms turn by {turned:.2}", p.name, mo.root.len());
         }
     }
 }

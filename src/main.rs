@@ -38,6 +38,7 @@ mod net;
 mod places;
 mod prop;
 mod record;
+mod rest;
 mod render;
 mod rig;
 mod people;
@@ -273,7 +274,7 @@ fn run() -> Res<()> {
             places::find(&m, &r, &mut keys)?;
             let solved = fill::solve_keys(&keys);
             let mo = motion::Motion { fps: 1.0, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0,
-                root: solved.iter().map(|s| s.root.to_array()).collect(), rotations: solved.iter().map(|s| s.world.iter().map(|q| q.to_array()).collect()).collect(), contacts: Vec::new(), near: Vec::new() };
+                root: solved.iter().map(|s| s.root.to_array()).collect(), rotations: solved.iter().map(|s| s.world.iter().map(|q| q.to_array()).collect()).collect(), contacts: Vec::new(), near: Vec::new(), down: Vec::new() };
             let start = (!m.room.is_empty()).then(|| keys[0].hips.map_or([0.0; 2], |h| [h[0], h[2]]));
             let mut clip = motion::apply_from(&m, &r, &mo, "keys", start)?;
             for (p, k) in clip.frames.iter_mut().zip(&keys) { for b in &m.room { p.local[b.node] = b.local_at(k.t - keys[0].t); } }

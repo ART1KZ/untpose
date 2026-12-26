@@ -178,7 +178,7 @@ fn through(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>, 
     Ok((vec![splines(poses, &at, n)], "plain curves between the keys".to_owned()))
 }
 
-fn empty() -> Motion { Motion { fps: FPS, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0, root: Vec::new(), rotations: Vec::new(), contacts: Vec::new(), near: Vec::new() } }
+fn empty() -> Motion { Motion { fps: FPS, roles: solve::roles(), rest: solve::rest(), hip_height: 1.0, root: Vec::new(), rotations: Vec::new(), contacts: Vec::new(), near: Vec::new(), down: Vec::new() } }
 
 /// The motion of somebody who has no idea what happens between two poses.
 fn splines(poses: &[Solved], at: &[usize], n: usize) -> Motion {

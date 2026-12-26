@@ -203,7 +203,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         if let (Some(p), Some(node)) = (&s.thing, held) { plan.second = whole::Second::of(m, r, p, node); }
         for a in plan.axes.iter_mut().filter(|a| Some(a.bone) == r.get("chest")) { if let Some(q) = chest.get(a.frame) { a.to = *q * a.to; } }
         plan.lays = whole::lays(m, r, body, keys, &marks);
-        if person.is_some() && styled_same { plan.sides = crate::near::sides(m, r, &mo.near); }
+        if person.is_some() && styled_same { plan.sides = crate::near::sides(m, r, &mo.near); plan.rests = crate::rest::plan(m, r, &clip, &mo.down); }
         for b in &mut clip.origin.room {
             let Some(node) = m.room.iter().find(|x| x.name == b.name).map(|x| x.node) else { continue };
             b.held = plan.lays.iter().filter(|l| l.2.thing == Some(node)).map(|l| (l.0 as f32 / fill::FPS, l.1 as f32 / fill::FPS, if Some(l.2.hand) == r.get("hand.l") { 'l' } else { 'r' })).collect();
@@ -251,6 +251,8 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         trace.step("face, cloth", m, r, Some(&clip));
         let mut found = check::run(m, r, &clip, body);
         if let Some(p) = person.as_ref().filter(|_| styled_same) { found.extend(crate::near::astray(m, r, &clip, p, &|side, f| !plan.lays.iter().any(|l| f + 10 >= l.0 && f <= l.1 + 10 && Some(l.2.hand) == r.get(["hand.l", "hand.r"][side])) && !plan.points.iter().any(|x| x.frame.abs_diff(f) < 10 && x.name.contains([".l", ".r"][side])))); }
+        // Where the feet of the recorded person slip, they slip: that is how one falls.
+        if person.is_some() && styled_same { found.retain(|p| !(p.what == "slides" && mo.contacts[p.frame.saturating_sub(4).min(mo.contacts.len())..(p.frame + 5).min(mo.contacts.len())].iter().any(|c| !c[0] && !c[1]))); }
         // Which key that is, instead of leaving it to the reader to count.
         for p in &mut found {
             let t = p.frame as f32 / clip.fps;

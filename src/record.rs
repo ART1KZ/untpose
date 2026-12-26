@@ -86,18 +86,17 @@ pub fn of(m: &Model, r: &Rig, c: &Clip, from: f32, to: f32, fps: f32) -> Motion 
     let roles: Vec<(String, usize)> = r.roles.iter().filter(|(k, _)| !k.split('.').any(|x| x.parse::<u32>().is_ok())).map(|(k, b)| (k.clone(), *b)).collect();
     let n = ((to - from) * fps).round() as usize + 1;
     let worlds: Vec<World> = (0..n).map(|f| World::of(m, &at(c, from + f as f32 / fps))).collect();
+    let face = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
+    let people: Vec<crate::near::Stand> = worlds.iter().map(|w| crate::near::Stand { w, rest: &rest, r, face, k: r.hip_height, skull: crate::near::SKULL }).collect();
     // The ground is where the feet get to, not where the file has its zero.
     let feet: Vec<usize> = ["foot.l", "foot.r", "toe.l", "toe.r"].iter().filter_map(|x| r.get(x)).collect();
     let low = |w: &World| feet.iter().map(|b| w.at(*b).y).fold(f32::MAX, f32::min);
-    let ground = if feet.is_empty() { r.floor } else {
-        let mut y: Vec<f32> = worlds.iter().map(&low).collect();
-        y.sort_by(f32::total_cmp);
-        y[y.len() / 20] - (low(&rest) - r.floor)
-    };
+    let level: Vec<f32> = if feet.is_empty() { vec![r.floor; n] } else { worlds.iter().map(|w| low(w) - (low(&rest) - r.floor)).collect() };
+    let ground = crate::rest::floor(r, &people, &level, fps);
     Motion {
         fps, hip_height: r.hip_height,
         rest: roles.iter().map(|x| (turn * (rest.at(x.1) - rest.at(hips))).to_array()).collect(),
-        root: worlds.iter().map(|w| { let p = turn * w.at(hips); [p.x, w.at(hips).y - ground, p.z] }).collect(),
+        root: worlds.iter().zip(&ground).map(|(w, ground)| { let p = turn * w.at(hips); [p.x, w.at(hips).y - ground, p.z] }).collect(),
         rotations: worlds.iter().map(|w| {
             let of = |i: usize| (turn * w.rot(i) * rest.rot(i).inverse() * turn.inverse()).normalize();
             // A neck bends along with the head it carries. Recordings are of little help there: some skeletons have two necks, some have one
@@ -105,21 +104,22 @@ pub fn of(m: &Model, r: &Rig, c: &Clip, from: f32, to: f32, fps: f32) -> Motion 
             let neck = r.get("upperchest").or(r.get("chest")).zip(r.get("head")).map(|(c, h)| of(c).slerp(of(h), NECK).normalize());
             roles.iter().map(|x| neck.filter(|_| x.0 == "neck").unwrap_or_else(|| of(x.1)).to_array()).collect()
         }).collect(),
-        contacts: standing(r, &worlds, ground, fps),
+        contacts: standing(r, &worlds, &ground, fps),
         near: crate::near::seen(m, r, &worlds),
+        down: crate::rest::seen(r, &people, &ground, fps),
         roles: roles.into_iter().map(|x| x.0).collect(),
     }
 }
 
 /// Which feet stand. Markers sit on shoes and slip, so a foot that rests a few centimetres over the ground still stands on it.
-fn standing(r: &Rig, w: &[World], ground: f32, fps: f32) -> Vec<[bool; 2]> {
+fn standing(r: &Rig, w: &[World], ground: &[f32], fps: f32) -> Vec<[bool; 2]> {
     let ball = |s: &str| r.get(&format!("toe.{s}")).or(r.get(&format!("foot.{s}")));
     let (Some(l), Some(right)) = (ball("l"), ball("r")) else { return Vec::new() };
-    let rest = |b: usize| w.iter().map(|w| w.at(b).y).fold(f32::MAX, f32::min).max(ground);
+    let rest = |b: usize| w.iter().zip(ground).map(|(w, g)| w.at(b).y - g).fold(f32::MAX, f32::min).max(0.0);
     let one = |b: usize, f: usize| {
         let (a, z) = (f.saturating_sub(2), (f + 2).min(w.len() - 1));
         let speed = w[z].at(b).distance(w[a].at(b)) * fps / (z - a).max(1) as f32;
-        speed < 0.15 * r.hip_height && w[f].at(b).y - rest(b) < 0.03 * r.hip_height && rest(b) - ground < 0.16 * r.hip_height
+        speed < 0.15 * r.hip_height && w[f].at(b).y - ground[f] - rest(b) < 0.03 * r.hip_height && rest(b) < 0.16 * r.hip_height
     };
     let mut sides = [l, right].map(|b| (0..w.len()).map(|f| one(b, f)).collect::<Vec<bool>>());
     // Nobody lifts a foot for a quarter of a second without going anywhere.
@@ -163,6 +163,7 @@ fn mirror(mo: &mut Motion) {
     for p in &mut mo.root { p[0] = -p[0]; }
     for c in &mut mo.contacts { c.swap(0, 1); }
     crate::near::mirror(&mut mo.near);
+    crate::rest::mirror(&mut mo.down);
     for f in &mut mo.rotations { *f = from.iter().map(|i| flip(f[*i])).collect(); }
 }
 

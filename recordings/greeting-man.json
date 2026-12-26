@@ -1,0 +1,6 @@
+{
+  "recording": {"file": "people:greeting-man"},
+  "face": {"moods": [{"t": 0, "mood": "smile", "strength": 0.6}, {"t": 0.5, "mood": "smile", "strength": 1}]},
+  "breath": [{"t": 0, "breath": "calm", "strength": 1}],
+  "keys": []
+}

@@ -1,5 +1,5 @@
 //! Balance: the point where the weight presses on the ground must stay under the feet that stand on it.
-use crate::{air, feet, limb::World, model::{Clip, Model}, rig::Rig};
+use crate::{air, feet, limb::World, model::{Clip, Model}, rest, rig::Rig};
 use glam::{Vec2, Vec3};
 
 fn flat(v: Vec3) -> Vec2 { Vec2::new(v.x, v.z) }
@@ -21,8 +21,9 @@ pub fn outside(m: &Model, r: &Rig, c: &Clip) -> Vec<Vec2> {
         if crate::room::seated(m, r, &w[f]).is_some() { return Vec2::ZERO; }
         let mut pts: Vec<Vec2> = Vec::new();
         for s in soles { if s.lowest(&w[f]) < r.hip_height * 0.04 { pts.push(flat(s.ball_at(&w[f]))); pts.push(flat(s.heel_at(&w[f]))); } }
+        // Hands, knees, a seat or a back carry too.
+        pts.extend(rest::carries(m, r, &w[f]).into_iter().map(flat));
         if pts.is_empty() { return Vec2::ZERO; }
-
         let k = half.min(f).min(n - 1 - f).max(1);
         let push = if f >= k && f + k < n { (flat(com[f + k]) - flat(com[f]) * 2.0 + flat(com[f - k])) * (c.fps / k as f32).powi(2) } else { Vec2::ZERO };
         // More than this is not balance any more but a push nobody has; `effort` speaks about that.
@@ -55,7 +56,7 @@ pub fn effort(m: &Model, r: &Rig, c: &Clip) -> Vec<f32> {
     let near = (c.fps * 0.27) as usize;
     (0..n).map(|f| {
         if f < k || f + k >= n || fly[f.saturating_sub(near)..(f + near + 1).min(n)].contains(&true) { return 0.0; }
-        if crate::room::seated(m, r, &w[f]).is_some() { return 0.0; }
+        if crate::room::seated(m, r, &w[f]).is_some() || !rest::carries(m, r, &w[f]).is_empty() { return 0.0; }
         let mut pts: Vec<Vec2> = Vec::new();
         for s in soles { if s.lowest(&w[f]) < r.hip_height * 0.05 { pts.push(flat(s.ball_at(&w[f]))); pts.push(flat(s.heel_at(&w[f]))); } }
         if pts.is_empty() { return 0.0; }
@@ -81,7 +82,10 @@ fn airborne(m: &Model, r: &Rig, c: &Clip) -> Vec<(f32, bool)> {
     (0..n).map(|f| {
         let q = f.clamp(k, n - 1 - k);
         let fall = -(com[q + k] - 2.0 * com[q] + com[q - k]) * (c.fps / k as f32).powi(2) / g;
-        (if crate::room::seated(m, r, &w[f]).is_some() { 0.0 } else { soles.iter().map(|s| s.lowest(&w[f])).fold(f32::MAX, f32::min) }, fall > 0.4)
+        let up = soles.iter().map(|s| s.lowest(&w[f])).fold(f32::MAX, f32::min);
+        // Who lies on the ground or kneels on it is not in the air, wherever the feet are.
+        let up = if up > r.hip_height * 0.02 { rest::skins(m, r).iter().filter(|s| s.may(&w[f], r)).filter_map(|s| s.low(&w[f]).first().map(|x| (x.0 + s.soft).max(0.0))).fold(up, f32::min) } else { up };
+        (if crate::room::seated(m, r, &w[f]).is_some() { 0.0 } else { up }, fall > 0.4)
     }).collect()
 }
 

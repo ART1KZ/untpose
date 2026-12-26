@@ -1,0 +1,32 @@
+{
+  "recording": {
+    "file": "people:getting-up"
+  },
+  "face": {
+    "moods": [
+      {
+        "t": 0,
+        "mood": "pain",
+        "strength": 0.8
+      },
+      {
+        "t": 2.0,
+        "mood": "angry",
+        "strength": 0.5
+      },
+      {
+        "t": 3.4,
+        "mood": "calm",
+        "strength": 0.6
+      }
+    ]
+  },
+  "breath": [
+    {
+      "t": 0,
+      "breath": "fast",
+      "strength": 0.8
+    }
+  ],
+  "keys": []
+}

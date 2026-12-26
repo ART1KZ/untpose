@@ -35,6 +35,8 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
         if (c.x * d.x + c.z * d.z) / long < 0.42 { 0.3 } else { 1.0 }
     };
     let ground = crate::room::Ground::of(m, r);
+    // Who crawls or lies drags the feet along; the weight is elsewhere.
+    let carried: Vec<bool> = w.iter().map(|w| w.at(r.roles["hips"]).y - r.floor < r.hip_height * 0.7 && !crate::rest::carries(m, r, w).is_empty()).collect();
     for (name, points) in touching(m, r) {
         let at: Vec<Vec3> = (0..n).map(|f| low(&points, f)).collect();
         // From here on the height is counted from what is under it, a step or the floor.
@@ -53,7 +55,7 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
                         let (x, y) = (w[k].m[*bone].transform_point3(*p), w[k + 1].m[*bone].transform_point3(*p));
                         (high(x) <= near).then(|| Vec3::new(y.x - x.x, 0.0, y.z - x.z).length())
                     }).fold(f32::MAX, f32::min);
-                    if still == f32::MAX { 0.0 } else { still * load(&name, k) }
+                    if still == f32::MAX { 0.0 } else { if carried[k] { 0.0 } else { still * load(&name, k) } }
                 }).filter(|d| d * c.fps > r.hip_height * 0.12).sum();
                 if way > worst.0 { worst = (way, f); }
             }
