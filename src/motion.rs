@@ -28,6 +28,14 @@ pub const HEAVY: f32 = 5.0;
 const LIGHT: f32 = 8.0;
 
 impl Motion {
+    /// Whether these are numbers a motion can have. It may come from anywhere.
+    pub fn sane(&self) -> bool {
+        let n = self.roles.len();
+        (0.5..1000.0).contains(&self.fps) && self.hip_height.is_finite() && self.hip_height > 0.0 && n > 0 && self.rest.len() == n && self.rest.iter().flatten().all(|x| x.is_finite())
+            && !self.root.is_empty() && self.root.len() == self.rotations.len() && self.rotations.iter().all(|r| r.len() == n)
+            && self.root.iter().flatten().all(|x| x.abs() < 1e3) && self.rotations.iter().flatten().all(|q| (0.5..2.0).contains(&q.iter().map(|x| x * x).sum::<f32>()))
+    }
+
     /// Takes the tremble out of an invented motion, the way recordings are cleaned: nothing lags, only what no body of flesh
     /// can do goes away.
     pub fn calm(&mut self) {

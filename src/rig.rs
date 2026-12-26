@@ -52,7 +52,7 @@ fn things(m: &Model, roles: &BTreeMap<String, usize>, world: &[glam::Mat4], floo
         let below = |b: usize| (0..m.nodes.len()).filter(move |i| m.nodes[*i].parent == Some(b));
         let mut look: Vec<usize> = below(hand).filter(|i| !used.contains(i)).collect();
         while let Some(bone) = look.pop() {
-            let own: Vec<bool> = (0..m.nodes.len()).map(|i| { let mut k = Some(i); while let Some(p) = k { if p == bone { return true; } k = m.nodes[p].parent; } false }).collect();
+            let own = m.under(bone);
             let (mut skin, mut sewn) = (Vec::new(), false);
             for (k, mesh) in m.meshes.iter().enumerate() {
                 if mesh.skin.is_empty() { if own[mesh.node] { skin.extend(m.deform(mesh, k, &m.rest(), world)); } continue; }

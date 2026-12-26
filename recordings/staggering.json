@@ -1,0 +1,32 @@
+{
+  "recording": {
+    "file": "people:staggering"
+  },
+  "face": {
+    "moods": [
+      {
+        "t": 0,
+        "mood": "tired",
+        "strength": 1
+      },
+      {
+        "t": 2.5,
+        "mood": "smile",
+        "strength": 0.5
+      },
+      {
+        "t": 4,
+        "mood": "tired",
+        "strength": 1
+      }
+    ]
+  },
+  "breath": [
+    {
+      "t": 0,
+      "breath": "deep",
+      "strength": 0.6
+    }
+  ],
+  "keys": []
+}

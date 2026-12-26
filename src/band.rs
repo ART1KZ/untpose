@@ -1,8 +1,8 @@
 //! Solves the large but narrow system of a whole clip: every frame only knows its two neighbours on each side.
 //!
 //! Touches are decided by a hair's breadth, so another order of the same sums can end in another motion, some millimetres away.
-//! That is why much is done side by side here, but every number comes about as it always did. Threads do not help: the pieces are
-//! so small that waking somebody takes longer.
+//! That is why much is done side by side here, but every number comes about as it always did. Within a frame threads do not help: the pieces are
+//! so small that waking somebody takes longer. A clip has two ends, though, and two can begin there.
 use rayon::prelude::*;
 
 /// Symmetric positive system of `n` frames with `b` unknowns each. Lower part only: blocks (f,f), (f+1,f), (f+2,f), one under
@@ -42,45 +42,87 @@ impl Band {
     }
 }
 
-/// One stretch of frames, `b` unknowns each.
-fn stretch(all: &mut [f64], x: &mut [f64], b: usize) -> Option<()> {
-        let (n, s) = (x.len() / b, b * b);
-        for f in 0..n {
-            let (head, tail) = all.split_at_mut((f + 1) * 3 * s);
-            let (d, e) = head[f * 3 * s..].split_at_mut(s);
-            factor(d, b)?;
-            let e = &mut e[..(n - 1 - f).min(2) * s];
-            if e.is_empty() { break; }
-            under(e, d, b);
-            let (e1, e2) = e.split_at(s);
-            minus(&mut tail[..s], e1, e1, b, true);
-            if e2.is_empty() { continue; }
-            minus(&mut tail[s..2 * s], e2, e1, b, false);
-            minus(&mut tail[3 * s..4 * s], e2, e2, b, true);
-        }
-        let block = |f: usize, d: usize| &all[(f * 3 + d) * s..(f * 3 + d + 1) * s];
-        for f in 0..n {
-            let (done, rest) = x.split_at_mut(f * b);
-            let y = &mut rest[..b];
-            for d in 1..=f.min(2) { less(y, block(f - d, d), &done[(f - d) * b..(f - d + 1) * b], b); }
-            let k = block(f, 0);
-            for i in 0..b { y[i] = (y[i] - dot(&k[i * b..i * b + i], &y[..i])) / k[i * b + i]; }
-        }
-        for f in (0..n).rev() {
-            let (head, tail) = x.split_at_mut((f + 1) * b);
-            let y = &mut head[f * b..];
-            for d in 1..=(n - 1 - f).min(2) {
-                for (e, v) in block(f, d).chunks_exact(b).zip(&tail[(d - 1) * b..d * b]) { if *v != 0.0 { for (y, e) in y.iter_mut().zip(e) { *y -= e * v; } } }
-            }
-            let k = block(f, 0);
-            for i in (0..b).rev() {
-                y[i] /= k[i * b + i];
-                let v = y[i];
-                for j in 0..i { y[j] -= k[i * b + j] * v; }
-            }
-        }
-        Some(())
+/// One stretch of frames, `b` unknowns each. A long one is done from both ends at once: whoever begins at the end only sees everything the other way
+/// round. They meet at two frames in the middle, and from there both go back.
+fn stretch(a: &mut [f64], x: &mut [f64], b: usize) -> Option<()> {
+    let (n, s) = (x.len() / b, b * b);
+    if n < 12 { forward(a, x, b, n)?; back(a, x, b, n); return Some(()); }
+    let mid = (n - 2) / 2;
+    let far = n - 2 - mid;
+    // Of the end: frame n-1 comes first. What stood under the diagonal stands above it now, so it is read across.
+    let (mut a2, mut x2) = (vec![0.0; (far + 2) * 3 * s], vec![0.0; (far + 2) * b]);
+    a2[..far * 3 * s].par_chunks_exact_mut(3 * s).zip(x2[..far * b].par_chunks_exact_mut(b)).enumerate().for_each(|(k, (to, y))| {
+        let f = n - 1 - k;
+        y.copy_from_slice(&x[f * b..(f + 1) * b]);
+        to[..s].copy_from_slice(&a[f * 3 * s..(f * 3 + 1) * s]);
+        for d in 1..=2 { across(&mut to[d * s..(d + 1) * s], &a[((f - d) * 3 + d) * s..((f - d) * 3 + d + 1) * s], b); }
+    });
+    let (one, two) = rayon::join(|| forward(&mut a[..(mid + 2) * 3 * s], &mut x[..(mid + 2) * b], b, mid), || forward(&mut a2, &mut x2, b, far));
+    (one?, two?);
+    // The two frames in the middle have been told by both sides what is left for them.
+    let (c, y) = (&mut a[mid * 3 * s..(mid + 2) * 3 * s], &mut x[mid * b..(mid + 2) * b]);
+    let end = &a2[far * 3 * s..];
+    for (p, q) in c[..s].iter_mut().zip(&end[3 * s..4 * s]) { *p += q; }
+    for (p, q) in c[3 * s..4 * s].iter_mut().zip(&end[..s]) { *p += q; }
+    for i in 0..b { for j in 0..b { c[s + i * b + j] += end[s + j * b + i]; } }
+    for i in 0..b { y[i] += x2[(far + 1) * b + i]; y[b + i] += x2[far * b + i]; }
+    forward(c, y, b, 2)?;
+    back(c, y, b, 2);
+    x2[(far + 1) * b..].copy_from_slice(&y[..b]);
+    x2[far * b..(far + 1) * b].copy_from_slice(&y[b..]);
+    rayon::join(|| back(&a[..(mid + 2) * 3 * s], &mut x[..(mid + 2) * b], b, mid), || back(&a2, &mut x2, b, far));
+    for k in 0..far { x[(n - 1 - k) * b..(n - k) * b].copy_from_slice(&x2[k * b..(k + 1) * b]); }
+    Some(())
 }
+
+/// The first `count` frames are taken out of the system, and the ones after them told so.
+fn forward(all: &mut [f64], x: &mut [f64], b: usize, count: usize) -> Option<()> {
+    let (n, s) = (x.len() / b, b * b);
+    for f in 0..count {
+        let (head, tail) = all.split_at_mut((f + 1) * 3 * s);
+        let (d, e) = head[f * 3 * s..].split_at_mut(s);
+        factor(d, b)?;
+        let e = &mut e[..(n - 1 - f).min(2) * s];
+        if e.is_empty() { break; }
+        under(e, d, b);
+        let (e1, e2) = e.split_at(s);
+        minus(&mut tail[..s], e1, e1, b, true);
+        if e2.is_empty() { continue; }
+        minus(&mut tail[s..2 * s], e2, e1, b, false);
+        minus(&mut tail[3 * s..4 * s], e2, e2, b, true);
+    }
+    let block = |f: usize, d: usize| &all[(f * 3 + d) * s..(f * 3 + d + 1) * s];
+    for f in 0..n {
+        let (done, rest) = x.split_at_mut(f * b);
+        let y = &mut rest[..b];
+        for d in 1..=f.min(2) { if f - d < count { less(y, block(f - d, d), &done[(f - d) * b..(f - d + 1) * b], b); } }
+        if f >= count { continue; }
+        let k = block(f, 0);
+        for i in 0..b { y[i] = (y[i] - dot(&k[i * b..i * b + i], &y[..i])) / k[i * b + i]; }
+    }
+    Some(())
+}
+
+/// And from the frames after them back to the first.
+fn back(all: &[f64], x: &mut [f64], b: usize, count: usize) {
+    let (n, s) = (x.len() / b, b * b);
+    let block = |f: usize, d: usize| &all[(f * 3 + d) * s..(f * 3 + d + 1) * s];
+    for f in (0..count).rev() {
+        let (head, tail) = x.split_at_mut((f + 1) * b);
+        let y = &mut head[f * b..];
+        for d in 1..=(n - 1 - f).min(2) {
+            for (e, v) in block(f, d).chunks_exact(b).zip(&tail[(d - 1) * b..d * b]) { if *v != 0.0 { for (y, e) in y.iter_mut().zip(e) { *y -= e * v; } } }
+        }
+        let k = block(f, 0);
+        for i in (0..b).rev() {
+            y[i] /= k[i * b + i];
+            let v = y[i];
+            for j in 0..i { y[j] -= k[i * b + j] * v; }
+        }
+    }
+}
+
+fn across(to: &mut [f64], from: &[f64], b: usize) { for i in 0..b { for j in 0..b { to[i * b + j] = from[j * b + i]; } } }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     let (mut s, n) = ([0.0f64; 8], a.len().min(b.len()));
@@ -148,7 +190,7 @@ mod tests {
 
     #[test]
     fn it_solves_what_it_was_given() {
-        for (n, b) in [(1, 9), (2, 5), (7, 9), (8, 12), (9, 25), (30, 31)] {
+        for (n, b) in [(1, 9), (2, 5), (7, 9), (8, 12), (12, 7), (13, 6), (19, 25), (30, 31)] {
             let (mut s, want) = some(n, b);
             let got = s.solve().unwrap();
             assert!(got.len() == want.len());

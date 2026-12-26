@@ -1,0 +1,22 @@
+{
+  "recording": {
+    "file": "people:hurrying"
+  },
+  "face": {
+    "moods": [
+      {
+        "t": 0,
+        "mood": "serious",
+        "strength": 0.6
+      }
+    ]
+  },
+  "breath": [
+    {
+      "t": 0,
+      "breath": "fast",
+      "strength": 0.5
+    }
+  ],
+  "keys": []
+}

@@ -8,7 +8,7 @@ For people and agents who want to change it. Every rule below was paid for with 
 
 **The brain hears only what a key says.** Pinning a whole invented pose made it snap by 150 degrees to reach joints nobody had asked for. `solve::asked` decides what is told. The first and the last key also ask for an upright trunk, otherwise a motion begins bent.
 
-**No guidance above 1.** Stronger guidance did not bring the motion closer to the keys, it only added glitches, and it costs three times as much.
+**No guidance above 1.** Stronger guidance did not bring the motion closer to the keys, it only added glitches, and it takes twice the time.
 
 ## One calculation
 

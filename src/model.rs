@@ -286,9 +286,11 @@ impl Model {
         if doc.skins().len() == 0 && doc.meshes().len() == 0 { is_bone.fill(true); }
         // A missing or unknown picture must not stop anyone from animating.
         // Only a picture with holes says something about the shape of a body; the others matter to those who draw.
-        let holes: Vec<usize> = doc.materials().filter(|m| m.alpha_mode() != gltf::material::AlphaMode::Opaque).filter_map(|m| Some(m.pbr_metallic_roughness().base_color_texture()?.texture().source().index())).collect();
+        let seen = |m: gltf::Material| Some(m.pbr_metallic_roughness().base_color_texture()?.texture().source().index());
+        let holes: Vec<usize> = doc.materials().filter(|m| m.alpha_mode() != gltf::material::AlphaMode::Opaque).filter_map(seen).collect();
+        let drawn: Vec<usize> = if pictures { doc.materials().filter_map(seen).collect() } else { Vec::new() };
         let grey = || Texture { w: 1, h: 1, px: vec![[170, 170, 170, 255]] };
-        let textures: Vec<Texture> = (0..doc.images().len()).into_par_iter().map(|i| if pictures || holes.contains(&i) { picture(path, &doc, i, &buffers).unwrap_or_else(|_| grey()) } else { grey() }).collect();
+        let textures: Vec<Texture> = (0..doc.images().len()).into_par_iter().map(|i| if drawn.contains(&i) || holes.contains(&i) { picture(path, &doc, i, &buffers).unwrap_or_else(|_| grey()) } else { grey() }).collect();
         let mut meshes = Vec::new();
         // Which mesh and which node of the file every piece comes from.
         let mut pieces: Vec<(usize, usize)> = Vec::new();
@@ -369,7 +371,9 @@ impl Model {
     }
 
     /// The nodes below one, and itself.
-    pub fn below(&self, top: usize) -> Vec<usize> { self.order.iter().copied().filter(|i| { let mut k = Some(*i); while let Some(p) = k { if p == top { return true; } k = self.nodes[p].parent; } false }).collect() }
+    pub fn below(&self, top: usize) -> Vec<usize> { let own = self.under(top); self.order.iter().copied().filter(|i| own[*i]).collect() }
+    /// Whether each node hangs on one, itself included. Parents come first in the order, so one look at each is enough.
+    pub fn under(&self, top: usize) -> Vec<bool> { let mut own = vec![false; self.nodes.len()]; for &i in &self.order { own[i] = i == top || self.nodes[i].parent.is_some_and(|p| own[p]); } own }
 
     pub fn find(&self, name: &str) -> Option<usize> { self.nodes.iter().position(|n| n.name == name) }
 

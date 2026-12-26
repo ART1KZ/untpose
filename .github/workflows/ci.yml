@@ -23,6 +23,20 @@ jobs:
           untpose example laughing > my.json
           untpose move hero.vrm my.json out.glb --show out.jpg
           untpose check out.glb
+      # And the way of an agent that has only the server: somebody recorded inside of the program, and somebody in the folder.
+      - name: the same over MCP
+        shell: bash
+        run: |
+          export PATH="$PWD/target/fast:$PATH"
+          mkdir -p served/own && cd served
+          untpose demo man hero.vrm
+          cp ../recordings/walking.glb own/walk.glb
+          ask() { echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"move\",\"arguments\":{\"model\":\"hero.vrm\",\"out\":\"$2\",\"recording\":{\"file\":\"$1\"},\"keys\":[]}}}"; for _ in $(seq 240); do [ -f "$2" ] && break; sleep 1; done; sleep 2; }
+          for who in "people:crying a.glb" "own/walk.glb b.glb"; do
+            set -- $who
+            ask "$1" "$2" | untpose mcp . | cut -c1-400
+            untpose check "$2"
+          done
       - uses: actions/upload-artifact@v5
         if: always()
         with: { name: "motion-${{ matrix.os }}", path: out.jpg, if-no-files-found: ignore }

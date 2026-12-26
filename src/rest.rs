@@ -99,9 +99,12 @@ fn find(m: &Model, r: &Rig) -> Vec<Skin> {
     };
     let cell = r.height * 0.015;
     for (k, mesh) in m.meshes.iter().enumerate() {
-        for (x, sk) in m.deform(mesh, k, &rest, &w.m).iter().zip(&mesh.skin) {
-            let Some(b) = sk.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0 as usize) else { continue };
-            let Some(part) = of(b, *x) else { continue };
+        for (i, x) in m.deform(mesh, k, &rest, &w.m).iter().enumerate() {
+            let b = mesh.skin.get(i).map_or(Some(mesh.node), |s| s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0 as usize));
+            let Some((b, part)) = b.and_then(|b| Some((b, of(b, *x)?))) else { continue };
+            // Long hair that hangs on the bone of the head and a dress on that of the pelvis are no flesh: they fold where they come down.
+            let far = |joint: Option<usize>, down: f32, out: f32| joint.is_some_and(|j| { let d = *x - w.at(j); d.y < -down * r.hip_height || d.with_y(0.0).length() > out * r.hip_height });
+            if part == 6 && far(r.get("hips"), 0.2, 0.28) || part == 8 && far(r.get("head"), 0.12, 0.24) { continue; }
             let key = (*x / cell).floor().as_ivec3();
             if seen.insert((part, key.x, key.y, key.z)) { points[part].push((b, w.m[b].inverse().transform_point3(*x))); }
         }
@@ -115,7 +118,7 @@ impl Skin {
     /// Standing feet are told elsewhere.
     pub fn foot(&self) -> Option<usize> { self.part.checked_sub(FEET) }
     /// Whether it can be near the ground at all: a look at one joint spares a look at two hundred points.
-    pub fn may(&self, w: &World, r: &Rig) -> bool { w.at(self.bone).y - r.floor < r.hip_height * if TRUNK.contains(&self.part) { 0.42 } else { 0.25 } }
+    pub fn may(&self, w: &World, r: &Rig) -> bool { let x = w.at(self.bone); x.y - self.ground.at(x) < r.hip_height * if TRUNK.contains(&self.part) { 0.42 } else { 0.25 } }
     /// Its points and how high they are over what is under them, the lowest first.
     pub fn low(&self, w: &World) -> Vec<(f32, usize, Vec3)> {
         let mut v: Vec<(f32, usize, Vec3)> = self.points.iter().map(|(b, p)| { let x = w.m[*b].transform_point3(*p); (x.y - self.ground.at(x), *b, x) }).collect();
@@ -137,7 +140,7 @@ pub fn carries(m: &Model, r: &Rig, w: &World) -> Vec<Vec3> {
 
 /// A part that lies on the ground at one moment: which skin, how high over it, how much that matters, and where it stays if it does not slide.
 #[derive(Clone, Copy, Debug)]
-pub struct Lies { pub skin: usize, pub gap: f32, pub weight: f32, pub spot: Option<Vec3> }
+pub struct Lies { pub skin: usize, /** The joint it belongs to. */ pub bone: usize, pub gap: f32, pub weight: f32, pub spot: Option<Vec3> }
 
 /// What has to lie on the ground, by frame: as with the recorded person, in the places where this body gets there.
 pub fn plan(m: &Model, r: &Rig, c: &Clip, down: &[Vec<Down>]) -> Vec<Vec<Lies>> {
@@ -156,7 +159,7 @@ pub fn plan(m: &Model, r: &Rig, c: &Clip, down: &[Vec<Down>]) -> Vec<Vec<Lies>> 
             let x = mid.iter().map(|w| w.at(s.bone)).sum::<Vec3>() / mid.len() as f32;
             spot[a..=z].fill(Some(x));
         }
-        for f in 0..n { if let Some(d) = at(f) { out[f].push(Lies { skin: k, gap: d.gap * r.hip_height, weight: d.weight, spot: spot[f] }); } }
+        for f in 0..n { if let Some(d) = at(f) { out[f].push(Lies { skin: k, bone: s.bone, gap: d.gap * r.hip_height, weight: d.weight, spot: spot[f] }); } }
     }
     out
 }

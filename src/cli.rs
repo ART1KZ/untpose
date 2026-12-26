@@ -81,6 +81,7 @@ pub const COMMANDS: &[Command] = &[
     Command { name: "brain", files: &["[get]"], about: "the motion brain: is it there, and `get` fetches it", opts: &[&[
         opt("accept-license", Flag, "you have read the agreement of NVIDIA about the weights"),
         opt("from", Text("folder"), "take the weights from here instead of downloading them")]] },
+    Command { name: "licences", files: &[], about: "whose recordings and character are inside, and on what terms", opts: &[] },
     Command { name: "mcp", files: &["folder"], about: "serve these commands to an agent over stdio, inside one folder", opts: &[] },
 ];
 

@@ -9,7 +9,8 @@ pub const PIECES: &[Piece] = pieces!["laughing", "cheering", "greeting", "reliev
     // The same feeling played by a woman where the one above is a man, and the other way round.
     "laughing-woman", "cheering-woman", "stretching-woman", "angry-woman",
     "greeting-man", "thinking-man", "presenting-man", "embarrassed-man",
-    "falling", "collapsing", "landing", "lying-down", "sitting-down", "getting-up", "crawling", "limping"];
+    "falling", "collapsing", "landing", "lying-down", "sitting-down", "getting-up", "crawling", "limping",
+    "walking", "hurrying", "trudging", "swaying", "staggering"];
 
 /// What stands before the name of a piece where the keys name a file.
 pub const INSIDE: &str = "people:";

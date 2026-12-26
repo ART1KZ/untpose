@@ -45,10 +45,10 @@ Claude Code: `/plugin install untpose --marketplace ART1KZ/untpose`. Over MCP: `
 | Asked for | Made with |
 |---|---|
 | ![](docs/media/crying.gif) "She breaks down in tears" | `example crying`, nothing changed |
-| ![](docs/media/punch.gif) "A straight right to the jaw, anime timing" | five keys and `"style": "anime"` |
+| ![](docs/media/punch.gif) "A straight right to the jaw, anime timing" | six keys, `"style": "anime"` and the motion net |
 | ![](docs/media/box.gif) "He picks up a box" | five keys and a box in `"room"` |
 
-Thirty-five recorded pieces are inside the program. Feelings: laughing, cheering, greeting, relieved, stretching, thinking, explaining, presenting, shrugging, refusing, embarrassed, surprised, worried, afraid, cowering, hurt, crying, grieving, angry, eight of them played by a woman and by a man. On the floor: falling, collapsing, landing, lying down, sitting down, getting up, crawling; and limping. Each is called what people saw in it who did not know its name. Your own recordings (BVH, GLB, VRM) work the same way.
+Forty recorded pieces are inside the program. Feelings: laughing, cheering, greeting, relieved, stretching, thinking, explaining, presenting, shrugging, refusing, embarrassed, surprised, worried, afraid, cowering, hurt, crying, grieving, angry, eight of them played by a woman and by a man. On the floor: falling, collapsing, landing, lying down, sitting down, getting up, crawling. On the way: walking, hurrying, trudging, swaying, staggering, limping. Each is called what people saw in it who did not know its name. Your own recordings (BVH, GLB, VRM) work the same way.
 
 ## Why not something else
 

@@ -5,7 +5,7 @@
 The first public version.
 
 - `move`: a whole motion through a few keys, over a recorded person, or thought up by a motion net on the processor
-- thirty-five recorded pieces inside, from laughing to grieving, from falling to getting up again
+- forty recorded pieces inside: feelings, falls and getting up again, ways to walk
 - things in the room to sit on, step on, lean on and lift; things on the body to hold
 - `fix` and `check` for clips that exist, `pose`, `face`, `walk`, `carry`, pictures and films of everything
 - an MCP server that keeps to one folder

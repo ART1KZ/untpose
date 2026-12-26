@@ -13,6 +13,8 @@ installers = ["shell", "powershell", "npm"]
 npm-package = "untpose"
 # Target platforms to build apps for (Rust target-triple syntax)
 targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]
+# What has to go along: the terms of the recordings and of the character inside
+include = ["recordings/NOTICE.md", "recordings/LICENSE-rocketbox.md"]
 # Path that installers should place binaries in
 install-path = "CARGO_HOME"
 # Whether to install an updater program

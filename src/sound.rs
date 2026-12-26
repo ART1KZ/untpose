@@ -29,9 +29,10 @@ impl Look<'_> {
         Ok(n)
     }
     /// Data of `n` pieces, `size` bytes each, from a view.
-    fn fits(&self, view: usize, offset: usize, size: usize, n: usize, packed: bool, what: &str) -> Res<()> {
+    fn fits(&self, view: usize, offset: usize, size: usize, n: usize, what: &str) -> Res<()> {
         let v = &self.doc["bufferViews"][view];
-        let step = if packed { size } else { number(&v["byteStride"], size, "byteStride")?.max(1) };
+        let step = number(&v["byteStride"], size, "byteStride")?;
+        if step < size { return Err(format!("{what} has steps of {step} bytes for pieces of {size}")); }
         let have = number(&v["byteLength"], 0, "byteLength")?;
         let need = if n == 0 { 0 } else { offset + step * (n - 1) + size };
         if need > have { Err(format!("{what} needs {need} bytes and has {have}: the file is cut or broken")) } else { Ok(()) }
@@ -43,7 +44,10 @@ fn many(kind: &str) -> Option<usize> { match kind { "SCALAR" => Some(1), "VEC2" 
 
 /// `Err` tells in words what is wrong and where.
 pub fn check(doc: &Value, buffers: &[Vec<u8>]) -> Res<()> {
+    if !doc.is_object() { return Err("this is no glTF: its JSON is no object".into()); }
     let l = Look { doc, buffers };
+    // Real characters have some hundred nodes, whole scenes some thousand.
+    if list(&doc["nodes"], "nodes")?.len() > 20_000 { return Err("more than 20000 nodes: this is no character".into()); }
     for name in ["scenes", "nodes", "meshes", "materials", "textures", "images", "samplers", "accessors", "bufferViews", "buffers", "skins", "animations", "cameras"] {
         for (i, x) in list(&doc[name], name)?.iter().enumerate() {
             if !x.is_object() { return Err(format!("number {i} of {name} is no object")); }
@@ -67,12 +71,12 @@ pub fn check(doc: &Value, buffers: &[Vec<u8>]) -> Res<()> {
         let size = a["componentType"].as_u64().and_then(wide).zip(a["type"].as_str().and_then(many)).map(|(x, y)| x * y).ok_or_else(|| format!("{what} is of an unknown kind"))?;
         let n = number(&a["count"], 0, "count")?;
         if n == 0 { return Err(format!("{what} is empty")); }
-        if let Some(v) = l.at(&a["bufferView"], "bufferViews", &what)? { l.fits(v, number(&a["byteOffset"], 0, "byteOffset")?, size, n, false, &what)?; }
+        if let Some(v) = l.at(&a["bufferView"], "bufferViews", &what)? { l.fits(v, number(&a["byteOffset"], 0, "byteOffset")?, size, n, &what)?; }
         let s = &a["sparse"];
         if s.is_null() { continue; }
         let k = number(&s["count"], 0, "count")?;
         let kind = s["indices"]["componentType"].as_u64().filter(|k| matches!(k, 5121 | 5123 | 5125)).and_then(wide).ok_or_else(|| format!("{what} has indices of an unknown kind"))?;
-        for (part, size) in [("indices", kind), ("values", size)] { l.fits(l.must(&s[part]["bufferView"], "bufferViews", &what)?, number(&s[part]["byteOffset"], 0, "byteOffset")?, size, k, true, &what)?; }
+        for (part, size) in [("indices", kind), ("values", size)] { l.fits(l.must(&s[part]["bufferView"], "bufferViews", &what)?, number(&s[part]["byteOffset"], 0, "byteOffset")?, size, k, &what)?; }
     }
     for (i, m) in list(&doc["meshes"], "meshes")?.iter().enumerate() {
         let all = list(&m["primitives"], "primitives")?;
@@ -166,7 +170,7 @@ mod tests {
         places(&doc, String::new(), &mut all);
         let mut dice = 7u64;
         let mut roll = |n: usize| { dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407); (dice >> 33) as usize % n };
-        let hurt = [serde_json::json!(null), serde_json::json!(-1), serde_json::json!(99999), serde_json::json!(1e15), serde_json::json!("x"), serde_json::json!([]), serde_json::json!({}), serde_json::json!(5122)];
+        let hurt = [serde_json::json!(null), serde_json::json!(-1), serde_json::json!(99999), serde_json::json!(1e15), serde_json::json!("x"), serde_json::json!([]), serde_json::json!({}), serde_json::json!(5122), serde_json::json!(0), serde_json::json!(1), serde_json::json!(4)];
         std::panic::set_hook(Box::new(|_| {}));
         let mut fell = Vec::new();
         for _ in 0..400 {
@@ -176,6 +180,11 @@ mod tests {
             let glb = gltf::binary::Glb { header: gltf::binary::Header { magic: *b"glTF", version: 2, length: 0 }, json: serde_json::to_vec(&d).unwrap().into(), bin: Some(buffers[0].clone().into()) };
             std::fs::write(&bad, glb.to_vec().unwrap()).unwrap();
             if std::panic::catch_unwind(|| { if let Ok(m) = model::Model::load(&bad) { let _ = crate::rig::Rig::detect(&m); } }).is_err() { fell.push(what.join(", ")); }
+        }
+        for h in &hurt {
+            let glb = gltf::binary::Glb { header: gltf::binary::Header { magic: *b"glTF", version: 2, length: 0 }, json: serde_json::to_vec(h).unwrap().into(), bin: None };
+            std::fs::write(&bad, glb.to_vec().unwrap()).unwrap();
+            if std::panic::catch_unwind(|| model::Model::load(&bad).is_ok()).is_err() { fell.push(format!("nothing but {h}")); }
         }
         let _ = std::panic::take_hook();
         assert!(fell.is_empty(), "{} of 400: {}", fell.len(), fell[..fell.len().min(8)].join("; "));

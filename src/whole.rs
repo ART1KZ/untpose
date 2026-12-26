@@ -40,6 +40,11 @@ pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, /** How high a st
     pub why: Option<(usize, usize)> }
 
 impl Plan {
+    /// What a key says about a hand or a foot comes before where the recorded person had it on the ground.
+    pub fn rests_give_way(&mut self, m: &Model, near: usize) {
+        let told: Vec<(usize, usize, usize)> = self.points.iter().filter(|p| !p.name.is_empty()).map(|p| (p.bone, p.frame, p.frame)).chain(self.lays.iter().map(|l| (l.2.hand, l.0, l.1))).collect();
+        for (f, l) in self.rests.iter_mut().enumerate() { l.retain(|x| !told.iter().any(|(b, from, to)| f + near >= *from && f <= to + near && chain_up(m, *b).take(3).any(|k| k == x.bone))); }
+    }
     /// The numbers of the keys are those of an average person. Where the arm of this body is shorter, the hand goes as far
     /// as it goes in that direction; the trunk does not bend double for a few centimetres nobody meant.
     pub fn within_reach(&mut self, m: &Model, r: &Rig, c: &Clip, body: &Body, fields: &Fields) {
@@ -498,9 +503,14 @@ fn choose_sides(b: &Body1, now: &[Now], fps: f32, old: &Sides) -> Sides {
     out
 }
 
+/// How far a pose is from another one: the largest turn of a joint, and a millimetre of the pelvis counts as much as two thousandths of a turn.
+fn went(p: &Pose, q: &Pose, joints: &[usize], hair: f32) -> f32 {
+    joints.iter().map(|&i| { let (x, y) = (glam::Vec4::from(p.local[i].r), glam::Vec4::from(q.local[i].r)); (x.distance(y).min(x.distance(-y)) * 2.0).max(p.local[i].t.distance(q.local[i].t) / hair * 4e-4) }).fold(0.0, f32::max)
+}
+
 /// Whether a pose is the same for the skin: less than half a millimetre at the end of a stretched arm.
-fn still(p: &Pose, q: &Pose, joints: &[usize], unit: f32) -> bool {
-    joints.iter().all(|&i| p.local[i].t.distance_squared(q.local[i].t) < (2e-4 * unit).powi(2) && { let (x, y) = (glam::Vec4::from(p.local[i].r), glam::Vec4::from(q.local[i].r)); x.distance_squared(y).min(x.distance_squared(-y)) < 2.9e-4f32.powi(2) })
+fn still(p: &Pose, q: &Pose, joints: &[usize], hair: f32) -> bool {
+    joints.iter().all(|&i| p.local[i].t.distance_squared(q.local[i].t) < hair * hair && { let (x, y) = (glam::Vec4::from(p.local[i].r), glam::Vec4::from(q.local[i].r)); x.distance_squared(y).min(x.distance_squared(-y)) < 2.9e-4f32.powi(2) })
 }
 
 fn turned(p: &Pose, q: &Pose, i: usize) -> Vec3 { let d = (p.local[i].r * q.local[i].r.inverse()).normalize(); if d.w < 0.0 { -d } else { d }.to_scaled_axis() }
@@ -547,10 +557,12 @@ pub fn solve_round(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Field
     // A stretch that goes over an end is cut there.
     let spans = |a: usize, z: usize| -> Vec<(usize, usize)> { [-(n as i64 - 1), 0, n as i64 - 1].iter().filter_map(|by| { let (x, y) = (a as i64 + extra as i64 + by, z as i64 + extra as i64 + by); (y >= 0 && x <= last as i64).then(|| (x.max(0) as usize, y.min(last as i64) as usize)) }).collect() };
     let wrap = |v: &[Vec3]| -> Vec<Vec3> { (0..=last).map(|i| { let k = (i as i64 - extra as i64).rem_euclid(n as i64 - 1) as usize; v.get(k).copied().unwrap_or_default() }).collect() };
-    let mut p = Plan { before: extra as f32 / c.fps, shown: Some(n as f32 / c.fps), second: plan.second.clone(), short: plan.short.clone(), why: plan.why.map(|(b, f)| (b, f + extra)), ..Default::default() };
+    let mut p = Plan { before: extra as f32 / c.fps, shown: Some(n as f32 / c.fps), second: plan.second.clone(), short: plan.short.clone(), rests: if plan.rests.is_empty() { Vec::new() } else { (0..=last).map(|i| plan.rests[(i as i64 - extra as i64).rem_euclid(n as i64 - 1) as usize].clone()).collect() }, why: plan.why.map(|(b, f)| (b, f + extra)), ..Default::default() };
     for x in &plan.points { for (i, f) in places(x.frame).into_iter().enumerate() { p.points.push(Point { frame: f, bone: x.bone, at: x.at, to: x.to, weight: x.weight, slack: x.slack, name: if i == 0 || x.name.starts_with("elbow") || x.name.starts_with("knee") { x.name.clone() } else { String::new() } }); } }
     for x in &plan.axes { for f in places(x.frame) { p.axes.push(Axis { frame: f, bone: x.bone, at: x.at, to: x.to, weight: x.weight }); } }
     for x in &plan.looks { for f in places(x.0) { p.looks.push((f, x.1, x.2, x.3)); } }
+    for x in &plan.sides { for f in places(x.0) { p.sides.push((f, x.1, x.2, x.3)); } }
+    for x in &plan.blades { for f in places(x.0) { p.blades.push((f, x.1, x.2)); } }
     for x in &plan.lays { for (a, z) in spans(x.0, x.1) { p.lays.push((a, z, x.2.clone())); } }
     for x in &plan.stands { for (a, z) in spans(x.from, x.to) { p.stands.push(Stand { foot: x.foot, from: a, to: z, spot: x.spot }); } }
     for (to, from) in p.heels.iter_mut().zip(&plan.heels) { for x in from { for f in places(x.0) { to.push((f, x.1)); } } to.sort_by_key(|x| x.0); }
@@ -619,7 +631,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let flies = if plan.apart { source.iter().map(|p| { let w = World::of(m, p); b.soles.iter().all(|s| s.lowest(&w) > r.hip_height * 0.05) }).collect() } else { balance::flies(m, r, c) };
     // A body whose soles are far from the ground climbs, swims, sits or hangs: it is not pulled down. One that lies or kneels is.
     let skins = rest::skins(m, r);
-    let stands: Vec<bool> = source.iter().map(|p| { let w = World::of(m, p); b.soles.iter().any(|s| s.lowest(&w) < r.hip_height * 0.1) || skins.iter().any(|s| s.may(&w, r) && s.low(&w).first().is_some_and(|x| x.0 < r.hip_height * 0.1)) }).collect();
+    let stands: Vec<bool> = source.iter().map(|p| { let w = World::of(m, p); b.soles.iter().any(|s| s.lowest(&w) < r.hip_height * 0.1) || !b.soles.is_empty() && skins.iter().any(|s| s.may(&w, r) && s.low(&w).first().is_some_and(|x| x.0 < r.hip_height * 0.1)) }).collect();
     // A palm that carries lies as flat as that of the recorded person, whatever this arm has to do to get there.
     let flat: Vec<Vec<(usize, Quat, f32)>> = plan.rests.iter().zip(&source).map(|(l, p)| { let on: Vec<&rest::Lies> = l.iter().filter(|x| skins[x.skin].hand() && x.weight > 0.2).collect(); if on.is_empty() { return Vec::new(); } let w = World::of(m, p); on.iter().map(|x| (skins[x.skin].bone, w.rot(skins[x.skin].bone), x.weight)).collect() }).collect();
     let rest = World::of(m, &m.rest());
@@ -660,14 +672,17 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     }).collect() };
     let calm_source: Vec<Vec<f32>> = { let w: Vec<World> = source.par_iter().map(|p| World::of(m, p)).collect(); thrown(&w.iter().collect::<Vec<_>>()).into_iter().map(|v| (0..n).map(|f| v[f.saturating_sub(3)..(f + 4).min(n)].iter().copied().fold(0.0, f32::max)).collect()).collect() };
     let mut rough = vec![vec![0.0f32; n]; wings.len()];
-    // Frames that still go somewhere. The others are left alone for some rounds, for solving for them costs as much as for the rest.
-    let mut busy = vec![true; n];
+    // Frames that still go somewhere: what only trembles to and fro ends where it began. The others are left alone for some rounds, for solving for them
+    // costs as much as for the rest.
+    let (mut busy, mut kept) = (vec![true; n], Vec::new());
     // How every frame stood when its skin was last felt, and the joints that tell whether it still does.
     let mut felt: Vec<Option<Pose>> = vec![None; n];
+    // The pelvis moves in the measure of what it hangs on.
+    let hair = 2e-4 * unit / m.nodes[b.hips].parent.map_or(1.0, |p| rest.m[p].x_axis.truncate().length()).max(1e-6);
     let watched: Vec<usize> = std::iter::once(b.hips).chain(b.joints.iter().map(|j| j.node)).collect();
     for round in 0..ROUNDS {
         // Most of the time goes into feeling every point of the skin. Where nothing has moved by more than a hair since that was last done, it still holds.
-        let fresh: Vec<bool> = c.frames.par_iter().zip(&felt).map(|(p, was)| was.as_ref().is_none_or(|q: &Pose| !still(p, q, &watched, unit))).collect();
+        let fresh: Vec<bool> = c.frames.par_iter().zip(&felt).map(|(p, was)| was.as_ref().is_none_or(|q: &Pose| !still(p, q, &watched, hair))).collect();
         for (f, x) in fresh.iter().enumerate() { if *x { felt[f] = Some(c.frames[f].clone()); } }
         now.par_iter_mut().enumerate().for_each(|(i, x)| {
             let (f, k) = (i / FINE, i % FINE);
@@ -1082,11 +1097,18 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
             }
             big = big.max(most);
             moving += usize::from(most > 0.004);
-            if whole || busy[f] { busy[f] = most > 0.0015; }
         }
         for x in &carried { x.go(m, c, plan, unit, 0.5); }
         if let Some((bone, f)) = plan.why.filter(|x| x.1 < n) { notes_why.push(why(m, r, &b, fields, plan, &World::of(m, &c.frames[f]), &sides, (bone, f), round, &x[f * size..(f + 1) * size])); }
         if whole && ((big < 0.004 && round > 6) || (moving * 50 < n && round > 12)) { break; }
+        if round >= 8 && round % 4 == 0 && !plan.apart {
+            if !kept.is_empty() {
+                let went: Vec<f32> = c.frames.par_iter().zip(&kept).map(|(p, q)| went(p, q, &watched, hair)).collect();
+                if went.iter().filter(|x| **x > 0.006).count() * 50 < n { break; }
+                for (b, x) in busy.iter_mut().zip(&went) { *b = *x > 0.002; }
+            }
+            kept.clone_from(&c.frames);
+        }
     }
     for x in &carried { x.go(m, c, plan, unit, 1.0); }
     // Rounds that change nothing are left out, but the last one is always told.

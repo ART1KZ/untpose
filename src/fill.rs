@@ -208,13 +208,6 @@ pub fn told(keys: &[Key], frames: usize) -> Vec<[bool; 2]> {
     out
 }
 
-/// Is this a motion at all: every joint in every frame, and no number that is nowhere?
-fn sane(m: &Motion) -> bool {
-    let n = m.roles.len();
-    m.fps > 0.0 && m.hip_height > 0.0 && n > 0 && m.rest.len() == n && !m.root.is_empty() && m.root.len() == m.rotations.len() && m.rotations.iter().all(|r| r.len() == n)
-        && m.root.iter().flatten().all(|x| x.abs() < 1e3) && m.rotations.iter().flatten().all(|q| (0.5..2.0).contains(&q.iter().map(|x| x * x).sum::<f32>()))
-}
-
 /// The same keys give the same motion, so an answer is kept: changing the face, the grip or the model costs no new thinking.
 fn remembered(job: &str, ask: impl FnOnce() -> Result<Vec<Motion>, Box<dyn std::error::Error>>) -> Result<Vec<Motion>, Box<dyn std::error::Error>> {
     use std::hash::{Hash, Hasher};
@@ -222,9 +215,9 @@ fn remembered(job: &str, ask: impl FnOnce() -> Result<Vec<Motion>, Box<dyn std::
     job.hash(&mut h);
     let folder = std::env::temp_dir().join("untpose-brain");
     let file = folder.join(format!("{:016x}.json", h.finish()));
-    if let Some(v) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<(String, Vec<Motion>)>(&b).ok()).filter(|v| v.0 == job && !v.1.is_empty() && v.1.iter().all(sane)) { return Ok(v.1); }
+    if let Some(v) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<(String, Vec<Motion>)>(&b).ok()).filter(|v| v.0 == job && !v.1.is_empty() && v.1.iter().all(Motion::sane)) { return Ok(v.1); }
     let v = ask()?;
-    if !v.iter().all(sane) { return Err("the motion brain answered with something that is no motion; fetch its weights anew: untpose brain get --accept-license".into()); }
+    if !v.iter().all(Motion::sane) { return Err("the motion brain answered with something that is no motion; fetch its weights anew: untpose brain get --accept-license".into()); }
     // A cache is only a convenience: when the disk says no, the answer is still good.
     if std::fs::create_dir_all(&folder).is_ok() {
         let mut all: Vec<_> = std::fs::read_dir(&folder).into_iter().flatten().flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();

@@ -87,13 +87,16 @@ fn palms(mo: &mut Motion) {
     let find = |x: &str| mo.roles.iter().position(|r| r == x);
     if mo.roles.iter().any(|x| x.starts_with("index")) { return; }
     let n = mo.rotations.len();
-    let q = |f: usize, j: usize| Quat::from_array(mo.rotations[f][j]);
     let (Some(chest), Some(hips)) = (find("upperchest").or(find("chest")), find("hips")) else { return };
     let head = find("head").unwrap_or(chest);
     let mut done: Vec<(usize, Vec<Quat>)> = Vec::new();
     for (side, s) in ["l", "r"].into_iter().enumerate() {
         let (Some(arm), Some(fore), Some(hand)) = (find(&format!("arm.{s}")), find(&format!("forearm.{s}")), find(&format!("hand.{s}"))) else { continue };
         let out = if side == 0 { Vec3::X } else { Vec3::NEG_X };
+        // Turns are counted from the pose the recording rests in, and that may be one with hanging arms. A hand rests as its forearm does.
+        let rest = |a: usize, b: usize| Quat::from_rotation_arc(out, (Vec3::from(mo.rest[b]) - Vec3::from(mo.rest[a])).normalize_or(out));
+        let (upper, lower) = (rest(arm, fore), rest(fore, hand));
+        let q = |f: usize, j: usize| Quat::from_array(mo.rotations[f][j]) * if j == arm { upper } else if j == fore || j == hand { lower } else { Quat::IDENTITY };
         // The hand goes on from the forearm, bent as far as wrists bend.
         let way: Vec<Vec3> = (0..n).map(|f| { let (a, b) = (q(f, fore) * out, q(f, hand) * out); let over = a.angle_between(b) - 1.2; if over > 0.0 { Quat::from_axis_angle(b.cross(a).normalize_or(Vec3::Y), over) * b } else { b } }).collect();
         // The palm of an arm that is neither turned in nor out looks along the axis its elbow bends around.
@@ -128,7 +131,7 @@ fn palms(mo: &mut Motion) {
         done.push((hand, (0..n).map(|f| {
             let palm = Quat::from_axis_angle(way[f], (turn[f] * out.x).to_radians()) * zero[f];
             // From fingers along `out` and the palm down to where they are now.
-            Quat::from_mat3(&glam::Mat3::from_cols(way[f] * out.x, -palm, (way[f] * out.x).cross(-palm))).normalize()
+            (Quat::from_mat3(&glam::Mat3::from_cols(way[f] * out.x, -palm, (way[f] * out.x).cross(-palm))) * lower.inverse()).normalize()
         }).collect()));
     }
     for (hand, all) in done { for (f, q) in all.into_iter().enumerate() { mo.rotations[f][hand] = q.to_array(); } }
@@ -266,7 +269,7 @@ pub fn from_bvh(text: &str) -> Res<Model> {
     let count = after("Frames:")? as usize;
     let step = after("Frame Time:")?;
     if count == 0 || !(1e-4..=1.0).contains(&step) || columns.is_empty() { return Err("there is no motion in it".into()); }
-    if count.saturating_mul(nodes.len()) > 60_000_000 { return Err("this recording is too long to be read at once".into()); }
+    if count.saturating_mul(nodes.len()) > 4_000_000 { return Err("this recording is too long to be read at once".into()); }
     let mut order: Vec<usize> = (0..nodes.len()).collect();
     let mut bones = vec![true; nodes.len()];
     // Some programs write with z up. The way from the pelvis to the head tells it; a node that is no bone sets the body upright.

@@ -1,0 +1,22 @@
+{
+  "recording": {
+    "file": "people:walking"
+  },
+  "face": {
+    "moods": [
+      {
+        "t": 0,
+        "mood": "calm",
+        "strength": 1
+      }
+    ]
+  },
+  "breath": [
+    {
+      "t": 0,
+      "breath": "calm",
+      "strength": 1
+    }
+  ],
+  "keys": []
+}

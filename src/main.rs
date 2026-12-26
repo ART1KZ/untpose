@@ -178,7 +178,7 @@ fn part(m: &model::Model, r: &rig::Rig, n: &str) -> Res<usize> {
 
 
 fn run() -> Res<()> {
-    let line: Vec<String> = std::env::args().skip(1).collect();
+    let line = std::env::args_os().skip(1).map(|a| a.into_string().map_err(|a| format!("'{}' is written in an unknown alphabet: rename the file", a.to_string_lossy()))).collect::<Result<Vec<String>, String>>()?;
     let a = match cli::read(&line) { Ok(a) => a, Err(Ok(text)) => { say!("{text}"); return Ok(()); } Err(Err(why)) => return Err(why.into()) };
     let cmd = a.cmd.name;
     let t = Instant::now();
@@ -193,6 +193,7 @@ fn run() -> Res<()> {
         "guide" => { say!("{}", guide::GUIDE); return Ok(()); }
         "example" => { say!("{}", guide::example(file(0))?.trim_end()); return Ok(()); }
         "brain" => { say!("{}", match file(0) { "" => brain::tell()?, "get" => brain::get(a.maybe("accept-license").is_some(), a.maybe("from").map(Path::new))?, x => return Err(format!("brain knows only 'get', not '{x}'").into()) }); return Ok(()); }
+        "licences" => { say!("{}", [include_str!("../LICENSE"), include_str!("../recordings/NOTICE.md"), include_str!("../recordings/LICENSE-rocketbox.md"), include_str!("../assets/NOTICE.md")].map(str::trim).join("\n\n----\n\n")); return Ok(()); }
         "mcp" => return mcp::serve(file(0)),
         "demo" => { demo::write(file(0), Path::new(file(1)))?; say!("{}: {} ms", file(1), t.elapsed().as_millis()); return Ok(()); }
         _ => {}
@@ -258,6 +259,8 @@ fn run() -> Res<()> {
         "apply" => {
             let (mo, out) = (file(1), file(2));
             let motion: motion::Motion = files::json(Path::new(mo))?;
+            if !motion.sane() { return Err(format!("{mo}: numbers no motion can have, or not the same number of joints in every frame").into()); }
+            memory::frames((motion.root.len() - 1) as f32 / motion.fps, motion.fps, m.nodes.len())?;
             let name = Path::new(mo).file_stem().and_then(|s| s.to_str()).unwrap_or("motion").to_owned();
             let clip = motion::apply(&m, &r, &motion, &name)?;
             let missing: Vec<_> = motion.roles.iter().filter(|x| r.get(x).is_none()).cloned().collect();
@@ -268,6 +271,7 @@ fn run() -> Res<()> {
         "pose" => {
             let out = file(2);
             let mut script = make::Script::read(file(1))?;
+            if script.recording.is_some() { return Err("`pose` draws the keys one by one and takes no recording: use `move`".into()); }
             let held = match &script.thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
             script.furnish(&mut m, &r)?;
             let make::Script { mut keys, thing, .. } = script;
@@ -323,6 +327,11 @@ fn run() -> Res<()> {
             if let Some(w) = a.maybe("off") { script.off.add(w.split(','))?; }
             let held = match &script.thing { Some(p) => Some(prop::attach(&mut m, &r, p)?), None => None };
             let recorded = script.record(file(1))?;
+            // A recording is the work of somebody, and only this script knows that it is read. A model that carries its own may get its new clip.
+            if let Some(w) = script.recording.as_ref().filter(|w| !w.file.starts_with(people::INSIDE)) {
+                let own = |p: &Path| p.canonicalize().ok();
+                if own(Path::new(&w.file)) != own(model) { files::target(Path::new(out), kinds(".glb"), &[model, Path::new(&w.file)])?; }
+            }
             script.furnish(&mut m, &r)?;
             let who = if let Some(b) = recorded { b } else { match a.text("brain").map(String::as_str) { Some("none") => fill::Brain::Nobody, Some(b) => fill::Brain::At(b.to_owned()), None => fill::Brain::Here } };
             if a.text("style").is_some() && a.text("snap").is_some() { return Err("--snap is a part of a style: say one of them".into()); }
@@ -435,7 +444,7 @@ fn run() -> Res<()> {
         "check" => {
             let chosen: Vec<&model::Clip> = match a.text("clip") { Some(n) => vec![pick(&m, Some(n))?], None => { pick(&m, None)?; m.clips.iter().collect() } };
             let body = touch::Body::of(&m, &r);
-            for c in &chosen {
+            for (at, c) in chosen.iter().enumerate() {
                 let h = check::run(&m, &r, c, &body);
                 if a.on("json") { say!("{}", serde_json::json!({"clip": c.name, "problems": h})); }
                 else { say!("{} ({} frames): {} problems", c.name, c.frames.len(), h.len()); report(&h, c.fps); }
@@ -444,7 +453,7 @@ fn run() -> Res<()> {
                     if shots.is_empty() { if !a.on("json") { say!("  nothing to show, so no picture was written"); } continue; }
                     // Every clip has a picture of its own.
                     let out = Path::new(out);
-                    let to = if chosen.len() == 1 { out.to_owned() } else { out.with_file_name(format!("{}-{}.{}", out.file_stem().unwrap_or_default().to_string_lossy(), c.name.replace(|x: char| !x.is_alphanumeric(), "_"), out.extension().unwrap_or("png".as_ref()).to_string_lossy())) };
+                    let to = if chosen.len() == 1 { out.to_owned() } else { out.with_file_name(format!("{}-{at}-{}.{}", out.file_stem().unwrap_or_default().to_string_lossy(), c.name.chars().take(40).map(|x| if x.is_alphanumeric() { x } else { '_' }).collect::<String>(), out.extension().unwrap_or("png".as_ref()).to_string_lossy())) };
                     render::save(&render::sheet(&shots, 4.min(shots.len())), &to)?;
                     if !a.on("json") { say!("{}: numbered as above, each from two sides", to.display()); }
                 }

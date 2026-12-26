@@ -17,6 +17,8 @@ pub struct Script { pub keys: Vec<Key>, pub thing: Option<prop::Prop>, pub mood:
     pub round: bool }
 
 /// What a script may hold beside its keys.
+/// Where a server of these commands tells the folder it serves: what a script names lies there, not beside the script.
+pub const FOLDER: &str = "UNTPOSE_FOLDER";
 pub const FIELDS: [&str; 11] = ["keys", "prop", "face", "style", "breath", "recording", "room", "soft", "off", "loop", "about"];
 
 /// What comes by itself and can be left out: somebody has another program for the hair, or wants a statue that does not breathe.
@@ -111,7 +113,8 @@ impl Script {
         let ours = w.file.starts_with(crate::people::INSIDE);
         let inside = ours || std::path::Path::new(&w.file).components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir));
         if !inside || !ours && w.file.contains(':') { return Err(format!("the recording '{}' has to lie in the folder of the keys or below it", w.file).into()); }
-        if !ours { w.file = std::path::Path::new(keys).parent().unwrap_or(std::path::Path::new("")).join(&w.file).to_string_lossy().into_owned(); }
+        let folder = std::env::var_os(FOLDER).map(std::path::PathBuf::from).unwrap_or_else(|| std::path::Path::new(keys).parent().unwrap_or(std::path::Path::new("")).to_owned());
+        if !ours { w.file = folder.join(&w.file).to_string_lossy().into_owned(); }
         let mo = crate::record::read(w, fill::FPS)?;
         let end = (mo.root.len() - 1) as f32 / fill::FPS;
         // The keys lie on the time of the piece that was taken; its first and its last moment are keys that say nothing.
@@ -203,7 +206,7 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         if let (Some(p), Some(node)) = (&s.thing, held) { plan.second = whole::Second::of(m, r, p, node); }
         for a in plan.axes.iter_mut().filter(|a| Some(a.bone) == r.get("chest")) { if let Some(q) = chest.get(a.frame) { a.to = *q * a.to; } }
         plan.lays = whole::lays(m, r, body, keys, &marks);
-        if person.is_some() && styled_same { plan.sides = crate::near::sides(m, r, &mo.near); plan.rests = crate::rest::plan(m, r, &clip, &mo.down); }
+        if person.is_some() && styled_same { plan.sides = crate::near::sides(m, r, &mo.near); plan.rests = crate::rest::plan(m, r, &clip, &mo.down); plan.rests_give_way(m, (0.3 * fill::FPS) as usize); }
         for b in &mut clip.origin.room {
             let Some(node) = m.room.iter().find(|x| x.name == b.name).map(|x| x.node) else { continue };
             b.held = plan.lays.iter().filter(|l| l.2.thing == Some(node)).map(|l| (l.0 as f32 / fill::FPS, l.1 as f32 / fill::FPS, if Some(l.2.hand) == r.get("hand.l") { 'l' } else { 'r' })).collect();
@@ -251,8 +254,6 @@ pub fn make(m: &Model, r: &Rig, s: &Script, held: Option<usize>, w: &Wish, body:
         trace.step("face, cloth", m, r, Some(&clip));
         let mut found = check::run(m, r, &clip, body);
         if let Some(p) = person.as_ref().filter(|_| styled_same) { found.extend(crate::near::astray(m, r, &clip, p, &|side, f| !plan.lays.iter().any(|l| f + 10 >= l.0 && f <= l.1 + 10 && Some(l.2.hand) == r.get(["hand.l", "hand.r"][side])) && !plan.points.iter().any(|x| x.frame.abs_diff(f) < 10 && x.name.contains([".l", ".r"][side])))); }
-        // Where the feet of the recorded person slip, they slip: that is how one falls.
-        if person.is_some() && styled_same { found.retain(|p| !(p.what == "slides" && mo.contacts[p.frame.saturating_sub(4).min(mo.contacts.len())..(p.frame + 5).min(mo.contacts.len())].iter().any(|c| !c[0] && !c[1]))); }
         // Which key that is, instead of leaving it to the reader to count.
         for p in &mut found {
             let t = p.frame as f32 / clip.fps;

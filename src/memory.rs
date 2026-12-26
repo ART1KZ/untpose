@@ -51,8 +51,8 @@ unsafe impl GlobalAlloc for Capped {
 pub fn frames(seconds: f32, fps: f32, bones: usize) -> Result<usize, String> {
     if !seconds.is_finite() || !fps.is_finite() || seconds < 0.0 || fps <= 0.0 { return Err(format!("{seconds} s at {fps} fps is not a length")); }
     let n = (seconds as f64 * fps as f64).round() + 1.0;
-    // 40 bytes per bone and frame, and most steps hold a few copies.
-    let most = (200_000_000.0 / (40.0 * bones.max(20) as f64)).min(36_000.0);
+    // 48 bytes per bone and frame, and most steps hold a few copies.
+    let most = (200_000_000.0 / (48.0 * bones.max(20) as f64)).min(36_000.0);
     if n > most { return Err(format!("{seconds:.0} s is too long: this model allows {:.0} s in one clip", most / fps as f64)); }
     Ok(n as usize)
 }

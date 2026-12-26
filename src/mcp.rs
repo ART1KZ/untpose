@@ -46,7 +46,7 @@ fn tool(c: &Command) -> Value {
         let Some(name) = slot(f) else { continue };
         if !f.starts_with('[') { need.push(name.clone()); }
         if f.ends_with("keys.json") { for x in crate::make::FIELDS { props.insert(x.into(), field(x)); } continue; }
-        let about = match name.as_str() { "face" => { props.insert(name, field("face")); continue } "name" => { props.insert(name, json!({"enum": crate::guide::EXAMPLES.map(|e| e.0)})); continue } "kind" => { props.insert(name, json!({"enum": f.split('|').collect::<Vec<_>>()})); continue } "out" => format!("{} to write, in the folder", f.rsplit('.').next().unwrap_or("").to_uppercase()), "thing" => "GLB of the thing".into(), _ => "GLB or VRM in the folder".to_owned() };
+        let about = match name.as_str() { "face" => { props.insert(name, field("face")); continue } "name" => { props.insert(name, json!({"enum": crate::guide::EXAMPLES.iter().map(|e| e.0).chain(crate::people::PIECES.iter().map(|p| p.name)).collect::<Vec<_>>()})); continue } "kind" => { props.insert(name, json!({"enum": f.split('|').collect::<Vec<_>>()})); continue } "out" => format!("{} to write, in the folder", f.rsplit('.').next().unwrap_or("").to_uppercase()), "thing" => "GLB of the thing".into(), _ => "GLB or VRM in the folder".to_owned() };
         props.insert(name, json!({"type": "string", "description": about}));
     }
     for o in c.opts.iter().flat_map(|o| o.iter()).filter(|o| !HIDDEN.contains(&o.name) && !props.contains_key(o.name)).collect::<Vec<_>>() {
@@ -80,10 +80,11 @@ struct Job { child: Mutex<Option<std::process::Child>>, id: Mutex<Option<Value>>
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(900);
 
 impl Job {
-    fn run(&self, me: &Path, args: &[String]) -> Result<String, String> {
+    /// `root` is the served folder: the script lies elsewhere for a moment, but what it names is looked for there.
+    fn run(&self, me: &Path, root: &Path, args: &[String]) -> Result<String, String> {
         use std::process::{Command, Stdio};
         if self.ended.load(Relaxed) { return Err("cancelled".into()); }
-        let mut c = Command::new(me).args(args).env(ORPHAN, std::process::id().to_string()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+        let mut c = Command::new(me).args(args).env(ORPHAN, std::process::id().to_string()).env(crate::make::FOLDER, root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
         // Both are read at once: a full pipe would stop the command.
         fn read(from: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<String> { std::thread::spawn(move || { let mut b = Vec::new(); if let Some(mut f) = from { let _ = f.read_to_end(&mut b); } String::from_utf8_lossy(&b).trim().to_owned() }) }
         let (out, err) = (read(c.stdout.take()), read(c.stderr.take()));
@@ -92,7 +93,7 @@ impl Job {
         let status = loop {
             let mut child = lock(&self.child);
             let Some(c) = child.as_mut() else { return Err("cancelled".into()) };
-            if start.elapsed() > PATIENCE { let _ = c.kill(); }
+            if self.ended.load(Relaxed) || start.elapsed() > PATIENCE { let _ = c.kill(); }
             if let Some(s) = c.try_wait().map_err(|e| e.to_string())? { *child = None; break s; }
             drop(child);
             std::thread::sleep(std::time::Duration::from_millis(15));
@@ -150,8 +151,8 @@ fn call(root: &Path, job: &Job, name: &str, a: &Value) -> Result<Vec<Value>, Str
     let known: Vec<&str> = form["inputSchema"]["properties"].as_object().into_iter().flatten().map(|x| x.0.as_str()).collect();
     if let Some(x) = given.keys().find(|x| !known.contains(&x.as_str())) { return Err(format!("{name} knows no '{x}'{}; it has: {}", cli::near(x, known.iter().copied()).map_or(String::new(), |n| format!(", did you mean '{n}'?")), known.join(", "))); }
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let run = |args: Vec<String>| job.run(&me, &args);
-    let here = Temp::new();
+    let run = |args: Vec<String>| job.run(&me, root, &args);
+    let here = Temp::new()?;
     let (picture, spec) = (here.0.join("picture.jpg"), here.0.join("spec.json"));
     let text = |p: &Path| p.to_string_lossy().into_owned();
     let (mut args, mut out) = (vec![name.to_owned()], None);
@@ -162,8 +163,8 @@ fn call(root: &Path, job: &Job, name: &str, a: &Value) -> Result<Vec<Value>, Str
             let mut body = json!({});
             if slot == "keys" {
                 for x in crate::make::FIELDS { if let Some(v) = given.get(x).filter(|v| !v.is_null()) { body[x] = v.clone(); told.push(x.into()); } }
-                // The script lies elsewhere for a moment, so the recording is told by its whole path.
-                if let Some(file) = body["recording"]["file"].as_str().map(str::to_owned) { body["recording"]["file"] = json!(text(&inside(root, &file)?)); }
+                // Who was recorded lies in the served folder or inside of the program.
+                if let Some(file) = body["recording"]["file"].as_str().filter(|f| !f.starts_with(crate::people::INSIDE)) { inside(root, file)?; }
             } else { body = given.get(&slot).cloned().ok_or_else(|| format!("'{slot}' is missing"))?; }
             told.push(slot);
             std::fs::write(&spec, body.to_string()).map_err(|e| e.to_string())?;
@@ -198,11 +199,18 @@ fn call(root: &Path, job: &Job, name: &str, a: &Value) -> Result<Vec<Value>, Str
 /// A folder for one call that goes away with it, whatever happens.
 struct Temp(PathBuf);
 impl Temp {
-    fn new() -> Temp {
+    /// The folder for temporary things may belong to everybody: one that is there already is somebody else's.
+    fn new() -> Result<Temp, String> {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let p = std::env::temp_dir().join(format!("untpose-call-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        let _ = std::fs::create_dir_all(&p);
-        Temp(p)
+        #[allow(unused_mut)]
+        let mut make = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+        for _ in 0..1000 {
+            let p = std::env::temp_dir().join(format!("untpose-call-{}-{}", std::process::id(), N.fetch_add(1, Relaxed)));
+            match make.create(&p) { Ok(()) => return Ok(Temp(p)), Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {} Err(e) => return Err(format!("no folder for temporary files: {e}")) }
+        }
+        Err("no folder for temporary files: all names are taken".into())
     }
 }
 impl Drop for Temp { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
@@ -239,12 +247,14 @@ pub fn serve(root: &str) -> Result<(), Box<dyn std::error::Error>> {
     let line_up: Arc<(Mutex<(VecDeque<Value>, bool)>, Condvar)> = Arc::default();
     let running: Arc<Mutex<Arc<Job>>> = Arc::default();
     let worker = { let (folder, line_up, running) = (root.clone(), line_up.clone(), running.clone()); std::thread::spawn(move || loop {
-        let q = {
+        // A call is in the line or it runs: whoever wants to end it finds it in one of the two.
+        let (q, job) = {
             let mut l = lock(&line_up.0);
-            loop { if let Some(q) = l.0.pop_front() { break q; } if l.1 { return; } l = line_up.1.wait(l).unwrap_or_else(std::sync::PoisonError::into_inner); }
+            let q = loop { if let Some(q) = l.0.pop_front() { break q; } if l.1 { return; } l = line_up.1.wait(l).unwrap_or_else(std::sync::PoisonError::into_inner); };
+            let job = Arc::new(Job { id: Mutex::new(Some(q["id"].clone())), ..Default::default() });
+            *lock(&running) = job.clone();
+            (q, job)
         };
-        let job = Arc::new(Job { id: Mutex::new(Some(q["id"].clone())), ..Default::default() });
-        *lock(&running) = job.clone();
         let a = answer(&folder, &job, &q);
         // Who has called it off does not want to hear of it.
         if let Some(a) = a.filter(|_| !job.ended.load(Relaxed)) { say(&a); }
@@ -297,7 +307,7 @@ mod tests {
         let has = |t: &str, p: &str| all.as_array().unwrap().iter().find(|x| x["name"] == t).is_some_and(|x| !x["inputSchema"]["properties"][p].is_null());
         for f in crate::make::FIELDS { assert!(has("move", f), "move has no {f}"); }
         for (t, p) in [("carry", "thing"), ("carry", "along"), ("face", "face"), ("film", "out"), ("move", "takes"), ("pose", "keys"), ("sheet", "at"), ("demo", "kind"), ("example", "name"), ("walk", "gait")] { assert!(has(t, p), "{t} has no {p}"); }
-        for c in cli::COMMANDS.iter().filter(|c| !["rig", "apply", "brain", "mcp"].contains(&c.name)) { assert!(TOOLS.iter().any(|t| t.0 == c.name), "{} is no tool", c.name); }
+        for c in cli::COMMANDS.iter().filter(|c| !["rig", "apply", "brain", "licences", "mcp"].contains(&c.name)) { assert!(TOOLS.iter().any(|t| t.0 == c.name), "{} is no tool", c.name); }
         assert!(tools().to_string().len() < 14_000, "{} letters are read by every agent before it begins", tools().to_string().len());
     }
 
@@ -307,6 +317,8 @@ mod tests {
         let e = call(&root, &Job::default(), "move", &json!({"model": "a.glb", "out": "b.glb", "keys": [], "breth": []})).unwrap_err();
         assert!(e.contains("breth") && e.contains("'breath'"), "{e}");
         assert!(call(&root, &Job::default(), "move", &json!({"model": "a.glb", "out": "b.glb", "recording": {"file": "../secret.bvh"}})).unwrap_err().contains("inside"));
+        let named = tools()[TOOLS.iter().position(|t| t.0 == "example").unwrap()]["inputSchema"]["properties"]["name"]["enum"].to_string();
+        assert!(named.contains("\"punch\"") && named.contains("\"laughing\""), "{named}");
     }
 
     #[test]

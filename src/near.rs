@@ -126,7 +126,9 @@ fn rested(r: &Rig, worlds: &[World], all: &mut [Vec<Near>], fps: f32) {
             for (from, last) in crate::feet::runs(&still, (fps * 0.15) as usize).into_iter().filter(|x| (x.1 - x.0) as f32 > fps * 0.4) {
                 for (f, l) in all.iter_mut().enumerate().take(last + 1).skip(from) {
                     let Some(i) = at(l) else { continue };
-                    let u = ((f - from).min(last - f) as f32 / (fps * 0.35)).min(1.0);
+                    // A hand that lies there from the first frame on has come there before.
+                    let (since, until) = (if from == 0 { n } else { f - from }, if last + 1 == n { n } else { last - f });
+                    let u = (since.min(until) as f32 / (fps * 0.35)).min(1.0);
                     let u = u * u * (3.0 - 2.0 * u);
                     l[i].gap *= 1.0 - u;
                     l[i].weight += (1.0 - l[i].weight) * u;

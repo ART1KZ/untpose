@@ -1,0 +1,27 @@
+{
+  "recording": {
+    "file": "people:trudging"
+  },
+  "face": {
+    "moods": [
+      {
+        "t": 0,
+        "mood": "sad",
+        "strength": 0.8
+      }
+    ]
+  },
+  "breath": [
+    {
+      "t": 0,
+      "breath": "calm",
+      "strength": 1
+    },
+    {
+      "t": 2,
+      "breath": "sigh",
+      "strength": 1
+    }
+  ],
+  "keys": []
+}

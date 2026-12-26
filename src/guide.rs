@@ -9,7 +9,8 @@ pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
                                              embarrassed surprised worried afraid cowering hurt crying grieving angry
                                              Women and men move differently: laughing-woman cheering-woman stretching-woman
                                              angry-woman, greeting-man thinking-man presenting-man embarrassed-man
-                                             On the floor: falling (backwards) collapsing (on the knees, then down) landing (after a jump) lying-down sitting-down getting-up crawling; and limping
+                                             On the floor: falling (backwards) collapsing (on the knees, then down) landing (after a jump) lying-down sitting-down getting-up crawling
+                                             On the way: walking hurrying trudging (sad, tired) swaying (with the hips) staggering (drunk) limping
   untpose move hero.glb my.json out.glb --show out.jpg
                                              three takes, the best one saved, one picture that shows it all
   Read the report, look at the picture, change the keys, run again. Keys seen before need no new thinking.
@@ -19,7 +20,9 @@ pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
 KEYS   {"keys": [...], "prop": {...}, "face": {...}, "breath": [...], "style": "anime"}
   Space: metres of an average person whose pelvis stands at 1.0. +x to the left of the body, +y up, +z forward.
   The same numbers fit every model, whatever its size: where an arm is shorter, the hand goes that way as far as it can.
-  Only t is needed. WHAT YOU LEAVE OUT IS INVENTED, not kept from the key before, and that is what makes it alive.
+  The motion between the keys is thought up by a motion net that is fetched once: `untpose brain` tells whether it is here and what its
+  agreement says; only the person can agree. Without it keys are joined by plain curves and look like a puppet: then start from a recorded person.
+  Only t is needed. WHAT YOU LEAVE OUT IS INVENTED by the net, not kept from the key before, and that is what makes it alive.
   Say what matters (where the fist lands, where a foot steps, how the trunk leans) and nothing else.
   t                      seconds; keys at least 0.04 apart, at most 10 s in all
   hips [x,y,z]           standing straight 1.0-1.02, at ease 0.98, fighting stance 0.85-0.9, lunge 0.7-0.75, squat 0.5
@@ -64,7 +67,7 @@ PROP   {"kind":"blade"|"stick", "length":70, "radius":1.6, "handle":26, "hand":"
        {"bone":"Staff", "hand":"l"} is something the model holds already; `untpose rig` names it. "blade" in a key says where it points.
 BREATH "breath": [{"t":0,"breath":"calm|deep|fast|pant|gasp|hold|out|sigh|sob|laugh","strength":1}]   without it she breathes quietly, and out with every accent.
        A strong breath also opens the lips: "deep" and then "sigh" is a visible "phew"
-FACE   {"moods":[{"t":0,"mood":"smile|laugh|smirk|serious|angry|tired|sad|surprised","strength":1}],
+FACE   {"moods":[{"t":0,"mood":"calm|smile|laugh|smirk|serious|angry|tired|sad|surprised","strength":1}],
         or a mixture: flinch scared brave shy relief pain effort shout disgust yawn
         "gaze":[{"t":1,"to":[left,up] degrees}], "say":[{"t":0.5,"text":"..."}], "anime":0..1}
 
