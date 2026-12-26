@@ -6,7 +6,7 @@ pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
   untpose example punch > my.json           start from a motion that works: punch, kick, cut, jump, wave, laugh, startle, tired, bow, walk, lift, sit, step, hug, wait
   untpose example laughing > my.json        a feeling: take a person who was recorded, no pose anybody thinks up is half as alive. There are:
                                              laughing cheering greeting relieved stretching thinking explaining presenting shrugging refusing
-                                             embarrassed surprised worried afraid cowering hurt crying grieving angry
+                                             embarrassed surprised worried cowering hurt crying grieving angry
                                              Women and men move differently: laughing-woman cheering-woman stretching-woman
                                              angry-woman, greeting-man thinking-man presenting-man embarrassed-man
                                              On the floor: falling (backwards) collapsing (on the knees, then down) landing (after a jump) lying-down sitting-down getting-up crawling

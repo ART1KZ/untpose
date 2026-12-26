@@ -29,6 +29,8 @@ fn joint(r: &Rig, part: usize) -> Option<usize> { if part == 7 { r.get("upperche
 fn heights(r: &Rig, s: &Stand) -> [Option<f32>; 11] {
     std::array::from_fn(|k| {
         let bone = joint(r, k)?;
+        // How high an ankle is over its sole every skeleton says itself.
+        if k >= FEET { return [Some(bone), r.get(["toe.l", "toe.r"][k - FEET])].into_iter().flatten().map(|b| (s.w.at(b).y - s.rest.at(b).y + r.floor) / s.k).min_by(f32::total_cmp); }
         let x = match k { 0 | 1 => s.hand(k, false)?, 8 => s.w.at(bone) + s.turned(bone) * s.skull * s.k, _ => s.w.at(bone) };
         let way = s.turned(bone).inverse() * Vec3::NEG_Y;
         Some(x.y / s.k - 1.0 / (way / thick(k)).length())
@@ -53,7 +55,7 @@ pub fn floor(r: &Rig, all: &[Stand], feet: &[f32], fps: f32) -> Vec<f32> {
 /// What of a recorded person lies on the ground, frame by frame.
 pub fn seen(r: &Rig, all: &[Stand], ground: &[f32], fps: f32) -> Vec<Vec<Down>> {
     let high: Vec<[Option<f32>; 11]> = all.iter().map(|s| heights(r, s)).collect();
-    (0..all.len()).map(|f| (0..PARTS.len()).filter_map(|k| {
+    let mut out: Vec<Vec<Down>> = (0..all.len()).map(|f| (0..PARTS.len()).filter_map(|k| {
         let gap = high[f][k]? - ground[f] / r.hip_height;
         let u = ((FREE - gap) / (FREE - LIES)).clamp(0.0, 1.0);
         if u <= 0.0 { return None; }
@@ -61,7 +63,28 @@ pub fn seen(r: &Rig, all: &[Stand], ground: &[f32], fps: f32) -> Vec<Vec<Down>> 
         let bone = joint(r, k)?;
         let way = (all[z].w.at(bone) - all[a].w.at(bone)).with_y(0.0).length() * fps / (z - a).max(1) as f32;
         Some(Down { part: k, gap: (gap - LIES).max(0.0), weight: u * u * (3.0 - 2.0 * u), still: way < 0.2 * r.hip_height })
-    }).collect()).collect()
+    }).collect()).collect();
+    // Somebody on the knees who holds a hand still a little over the floor leans on its fingers; so a head lies once the back does, and a foot behind its knee.
+    let on = |l: &[Down], parts: &[usize]| l.iter().any(|d| parts.contains(&d.part) && d.weight > 0.5);
+    let n = all.len();
+    for (k, by, most) in [(0, &[4, 5, 6][..], 0.16), (1, &[4, 5, 6][..], 0.16), (8, &[7][..], 0.14), (9, &[4][..], 0.2), (10, &[5][..], 0.2)] {
+        let Some(bone) = joint(r, k) else { continue };
+        let still: Vec<bool> = (0..n).map(|f| {
+            let (a, z) = (f.saturating_sub(3), (f + 3).min(n - 1));
+            high[f][k].is_some_and(|y| y - ground[f] / r.hip_height < most) && on(&out[f], by) && all[z].w.at(bone).distance(all[a].w.at(bone)) * fps / (z - a).max(1) as f32 <= 0.16 * r.hip_height
+        }).collect();
+        for (from, last) in crate::feet::runs(&still, (fps * 0.1) as usize).into_iter().filter(|x| (x.1 - x.0) as f32 > fps * 0.3) { for f in from..=last {
+            let (since, until) = (if from == 0 { n } else { f - from }, if last + 1 == n { n } else { last - f });
+            let u = (since.min(until) as f32 / (fps * 0.25)).min(1.0);
+            let u = u * u * (3.0 - 2.0 * u);
+            let gap = (high[f][k].unwrap_or(0.0) - ground[f] / r.hip_height - LIES).max(0.0);
+            match out[f].iter_mut().find(|d| d.part == k) {
+                Some(d) => { d.gap *= 1.0 - u; d.weight += (1.0 - d.weight) * u; d.still = true; }
+                None => out[f].push(Down { part: k, gap: gap * (1.0 - u), weight: u, still: true }),
+            }
+        } }
+    }
+    out
 }
 
 /// How much a hand lies on the ground.

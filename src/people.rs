@@ -5,7 +5,7 @@ pub struct Piece { pub name: &'static str, /** Keys that play it, with a face an
 
 macro_rules! pieces { ($($name:literal),* $(,)?) => { &[$(Piece { name: $name, keys: include_str!(concat!("../recordings/", $name, ".json")), glb: include_bytes!(concat!("../recordings/", $name, ".glb")) }),*] } }
 
-pub const PIECES: &[Piece] = pieces!["laughing", "cheering", "greeting", "relieved", "stretching", "thinking", "explaining", "presenting", "shrugging", "refusing", "embarrassed", "surprised", "worried", "afraid", "cowering", "hurt", "crying", "grieving", "angry",
+pub const PIECES: &[Piece] = pieces!["laughing", "cheering", "greeting", "relieved", "stretching", "thinking", "explaining", "presenting", "shrugging", "refusing", "embarrassed", "surprised", "worried", "cowering", "hurt", "crying", "grieving", "angry",
     // The same feeling played by a woman where the one above is a man, and the other way round.
     "laughing-woman", "cheering-woman", "stretching-woman", "angry-woman",
     "greeting-man", "thinking-man", "presenting-man", "embarrassed-man",

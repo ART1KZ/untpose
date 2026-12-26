@@ -1044,7 +1044,8 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 let thrown = |f: usize| if j == 0 { 0.0 } else { rough_at(b.joints[j - 1].node, f) as f64 };
                 let long = |f: usize| long * (1.0 + 2.0 * thrown(f));
                 // What the recorded person did there was smooth, so the way back to it is the way out.
-                let home = 1.0 + 10.0 * thrown(f);
+                // Clothes give way sooner than that an elbow flies up like a wing: what the arms of a recorded person did is worth more than a guess.
+                let home = if j > 0 && !plan.sides.is_empty() && wing[b.joints[j - 1].node].is_some() { 3.0 } else { 1.0 } + 10.0 * thrown(f);
                 let mut put = |d: usize, x: f64| for p in 0..3 { for q in 0..3 { col[(d * size + j * 3 + p) * size + j * 3 + q] += w.col(q)[p] as f64 * k * x; } };
                 // Later rounds also stay near the round before: a wish that is just fulfilled does not let everything spring back.
                 put(0, home + near);

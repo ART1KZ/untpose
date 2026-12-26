@@ -1,6 +1,67 @@
 {
-  "recording": {"file": "people:thinking"},
-  "face": {"moods": [{"t": 0, "mood": "serious", "strength": 0.7}], "gaze": [{"t": 0, "to": [0, 0]}, {"t": 1.5, "to": [7, 6]}, {"t": 4.2, "to": [-6, 6]}, {"t": 6.2, "to": [0, 0]}]},
-  "breath": [{"t": 0, "breath": "calm", "strength": 1}],
-  "keys": []
+  "recording": {
+    "file": "people:thinking"
+  },
+  "face": {
+    "moods": [
+      {
+        "t": 0,
+        "mood": "serious",
+        "strength": 0.7
+      }
+    ],
+    "gaze": [
+      {
+        "t": 0,
+        "to": [
+          0,
+          0
+        ]
+      },
+      {
+        "t": 1.5,
+        "to": [
+          7,
+          6
+        ]
+      },
+      {
+        "t": 4.2,
+        "to": [
+          -6,
+          6
+        ]
+      },
+      {
+        "t": 6.2,
+        "to": [
+          0,
+          0
+        ]
+      }
+    ]
+  },
+  "breath": [
+    {
+      "t": 0,
+      "breath": "calm",
+      "strength": 1
+    }
+  ],
+  "keys": [
+    {
+      "t": 0.7
+    },
+    {
+      "t": 1.8,
+      "touch.r": "chin"
+    },
+    {
+      "t": 6.1,
+      "touch.r": "chin"
+    },
+    {
+      "t": 6.8
+    }
+  ]
 }
