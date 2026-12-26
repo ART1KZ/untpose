@@ -1,10 +1,90 @@
-# untpose
+<p align="center"><img src="docs/media/banner.png" alt="untpose: tell your AI assistant what your 3D character should do" width="100%"></p>
 
-**Your coding agent animates any rigged character.** It writes a few poses in plain numbers, or picks a person who was recorded; untpose makes the whole motion on *your* GLB or VRM, with hands, face, hair and cloth, and says what a viewer would find wrong with it.
+<p align="center">
+  <a href="https://github.com/ART1KZ/untpose/releases/latest"><img alt="Latest version" src="https://img.shields.io/github/v/release/ART1KZ/untpose?color=ec543e"></a>
+  <a href="https://github.com/ART1KZ/untpose/actions/workflows/ci.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/ART1KZ/untpose/ci.yml?branch=master&label=tests"></a>
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-2ea44f"></a>
+  <img alt="Windows, macOS, Linux" src="https://img.shields.io/badge/runs%20on-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-555">
+</p>
 
-One program, 8 MB to download. No Blender, no Python, no graphics card, no account.
+A 3D character that you made or downloaded usually just stands there with its arms out. untpose lets an AI assistant that can run programs on your computer (Claude Code, Codex, Cursor and others) make it move. You say in plain words what happens. The assistant uses untpose to build the movement, looks at the result, fixes what looks wrong and gives you the finished file.
 
-![One character laughs, falls, lifts a box and walks](docs/media/hero.gif)
+**You do not need to know how to animate.**
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/media/kick.gif" width="250" alt="A character kicks"><br>"He kicks"</td>
+    <td align="center"><img src="docs/media/cheering.gif" width="250" alt="A character cheers"><br>"His team just won"</td>
+    <td align="center"><img src="docs/media/crying.gif" width="250" alt="A character cries"><br>"He breaks down in tears"</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/media/greeting.gif" width="250" alt="A character greets somebody"><br>"He sees a friend"</td>
+    <td align="center"><img src="docs/media/box.gif" width="250" alt="A character picks up a box"><br>"He picks up a box"</td>
+    <td align="center"><img src="docs/media/cowering.gif" width="250" alt="A character cowers"><br>"Something scared him"</td>
+  </tr>
+</table>
+
+Nothing extra was needed for these six, a fresh install can do the same.
+
+## Try it
+
+**1. Tell your assistant.** Copy this and put your own wish into the second line. It installs untpose by itself.
+
+```
+Read https://github.com/ART1KZ/untpose/blob/master/docs/agent-setup.md and set up untpose.
+Then animate my character <file.glb>: she waits for a bus in the cold and is tired of it.
+Look at the picture of every try before you call it done, and show me the result as a GIF too.
+```
+
+**2. No character yet?** Say "use the demo man", he is inside the program.
+
+You get a GIF to look at and a normal GLB or VRM file. Unity, Unreal, Godot, Blender and three.js can work with GLB, some of them with a free add-on.
+
+<details><summary>Rather install it yourself?</summary>
+<br>
+
+One small program, up to 8 MB to download. No Blender, no Python, no account, no graphics card.
+
+Windows, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/ART1KZ/untpose/releases/latest/download/untpose-installer.ps1 | iex"
+```
+
+macOS and Linux:
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/ART1KZ/untpose/releases/latest/download/untpose-installer.sh | sh
+```
+</details>
+
+## Why it looks alive
+
+- **Real people are inside.** Laughing, crying, falling, waving: 39 short recordings of people, ready to be put on your character.
+- **It checks itself.** Hands inside the chest, feet that slide, a body that would fall over: untpose finds these places and says what to change.
+- **The assistant can see.** Every try comes with a picture, so it judges with its eyes and not only by numbers.
+- **It repairs what you have.** Got a movement from somewhere else and the hands go through the body? Ask the assistant to clean it with untpose.
+
+## Good to know
+
+- Your character needs a skeleton inside (bones). Characters from Mixamo or VRoid have one, a scan or a statue usually does not. If the file is FBX, save it as GLB first, Blender does that for free.
+- It is an early version. Look at the result, the program cannot know whether a movement is *good*.
+- untpose itself uploads nothing. Your assistant does see the pictures and the files it opens.
+
+---
+
+**For those who want the details**
+
+<details><summary>Install in other ways, plugin for Claude Code, MCP</summary>
+<br>
+
+With Node: `npm i -g https://github.com/ART1KZ/untpose/releases/latest/download/untpose-npm-package.tar.gz`. With Rust: `cargo install --git https://github.com/ART1KZ/untpose`. Or take the program itself from the [releases](https://github.com/ART1KZ/untpose/releases).
+
+Claude Code: `/plugin install untpose --marketplace ART1KZ/untpose`. Other agents: `npx skills add ART1KZ/untpose`. Over MCP: `untpose mcp <folder>`. Step by step: [docs/agent-setup.md](docs/agent-setup.md).
+</details>
+
+<details><summary>Make a motion by hand, all commands</summary>
+<br>
 
 ```
 untpose demo man hero.vrm                       # a character to try it on
@@ -12,61 +92,7 @@ untpose example laughing > laugh.json           # a person who was recorded
 untpose move hero.vrm laugh.json out.glb --show out.jpg
 ```
 
-`out.jpg` holds the frames with their seconds, the worst places close up from two sides, and the report names every flaw with its time, its size and what to change.
-
-## Install
-
-Windows
-
-```powershell
-powershell -ExecutionPolicy Bypass -c "irm https://github.com/ART1KZ/untpose/releases/latest/download/untpose-installer.ps1 | iex"
-```
-
-macOS and Linux
-
-```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/ART1KZ/untpose/releases/latest/download/untpose-installer.sh | sh
-```
-
-With Node: `npm i -g https://github.com/ART1KZ/untpose/releases/latest/download/untpose-npm-package.tar.gz`. With Rust: `cargo install --git https://github.com/ART1KZ/untpose`. Or take the program itself from the [releases](https://github.com/ART1KZ/untpose/releases); it needs nothing beside it.
-
-## Give this to your agent
-
-```
-Install untpose as https://github.com/ART1KZ/untpose/blob/master/docs/agent-setup.md says, run `untpose guide` and read it to the end.
-Then animate my character <file.glb>: <what happens, how the person feels>.
-Look at the picture of every try before you call it done.
-```
-
-Claude Code: `/plugin install untpose --marketplace ART1KZ/untpose`. Over MCP: `untpose mcp <folder>`. Step by step: [docs/agent-setup.md](docs/agent-setup.md).
-
-## What comes out
-
-| Asked for | Made with |
-|---|---|
-| ![](docs/media/crying.gif) "He breaks down in tears" | `example crying`, nothing changed |
-| ![](docs/media/punch.gif) "A straight right to the jaw, anime timing" | six keys and `"style": "anime"` |
-| ![](docs/media/box.gif) "He picks up a box" | six keys and a box in `"room"` |
-
-Nothing here needed the motion net below, a fresh install makes the same.
-
-Thirty-nine recorded pieces are inside the program. Feelings: laughing, cheering, greeting, relieved, stretching, thinking, explaining, presenting, shrugging, refusing, embarrassed, surprised, worried, cowering, hurt, crying, grieving, angry, eight of them played by a woman and by a man. On the floor: falling, collapsing, landing, lying down, sitting on the floor, getting up, crawling. On the way: walking, hurrying, trudging, swaying, staggering, limping. Each is called what people saw in it who did not know its name. Your own recordings (BVH, GLB, VRM) work the same way.
-
-## Why not something else
-
-| | untpose | an agent driving Blender | [Cascadeur](https://cascadeur.com) |
-|---|---|---|---|
-| Made for | agents | people | people |
-| Install | one program, 8 MB to download | Blender and an add-on | a desktop program and an account |
-| Motion between keys | recorded people or a motion net, on any processor | curves | physics and its own nets |
-| Finds hands in the chest, sliding feet, lost balance | tells you, with seconds and centimetres | you look | you look |
-| Hand polishing, a timeline, a window | no | yes | yes, and very good |
-
-A good animator with Cascadeur makes better motion than this. An agent cannot hold a mouse, and this is for agents.
-
-A small trial of ours against another program for agents, [BoneDry](https://github.com/wrong-nebula/bonedry) 0.2.0: the same three wishes that neither program had been tuned for (shoved in the chest, throwing a stone, waiting for a bus in the cold), one agent each, the manuals of the programs and nothing else, no motion net. Two judges saw both on the same grey mannequin without knowing whose was whose. They took untpose six times out of six and found it 7.0 alive out of 10 against 5.5. That is one agent, three scenes and judges that are models themselves: a hint, not a proof. Cascadeur was not in it.
-
-## Commands
+`out.jpg` holds the frames with their seconds and the worst places close up from two sides. The report names every flaw with its time, its size and what to change.
 
 | Command | Result |
 |---|---|
@@ -81,8 +107,32 @@ A small trial of ours against another program for agents, [BoneDry](https://gith
 | `mcp <folder>` | the same tools over MCP, limited to one folder |
 
 Works with GLB and VRM from Unity, Mixamo, Blender, VRoid, 3ds Max and others. Bones are recognised by their names, and where names fail by the shape of the skeleton. How it is done: [docs/how-it-works.md](docs/how-it-works.md).
+</details>
 
-## The motion net
+<details><summary>The recorded people</summary>
+<br>
+
+Thirty-nine recorded pieces are inside the program. Feelings: laughing, cheering, greeting, relieved, stretching, thinking, explaining, presenting, shrugging, refusing, embarrassed, surprised, worried, cowering, hurt, crying, grieving, angry, eight of them played by a woman and by a man. On the floor: falling, collapsing, landing, lying down, sitting on the floor, getting up, crawling. On the way: walking, hurrying, trudging, swaying, staggering, limping. Each is called what people saw in it who did not know its name. Your own recordings (BVH, GLB, VRM) work the same way.
+</details>
+
+<details><summary>How it compares with Blender, Cascadeur and BoneDry</summary>
+<br>
+
+| | untpose | an agent driving Blender | [Cascadeur](https://cascadeur.com) |
+|---|---|---|---|
+| Made for | agents | people | people |
+| Install | one program, 8 MB to download | Blender and an add-on | a desktop program and an account |
+| Motion between keys | recorded people or a motion net, on any processor | curves | physics and its own nets |
+| Finds hands in the chest, sliding feet, lost balance | tells you, with seconds and centimetres | you look | you look |
+| Hand polishing, a timeline, a window | no | yes | yes, and very good |
+
+A good animator with Cascadeur makes better motion than this. An agent cannot hold a mouse, and this is for agents.
+
+A small trial of ours against another program for agents, [BoneDry](https://github.com/wrong-nebula/bonedry) 0.2.0: the same three wishes that neither program had been tuned for (shoved in the chest, throwing a stone, waiting for a bus in the cold), one agent each, the manuals of the programs and nothing else, no motion net. Two judges saw both on the same grey mannequin without knowing whose was whose. They took untpose six times out of six and found it 7.0 alive out of 10 against 5.5. That is one agent, three scenes and judges that are models themselves: a hint, not a proof. Cascadeur was not in it.
+</details>
+
+<details><summary>The motion net: movements that nobody recorded</summary>
+<br>
 
 Recorded people need nothing more. For a motion that nobody recorded, untpose can think it up between your keys with [ARDY](https://github.com/nv-tlabs/ardy), a net by NVIDIA taught with 630 hours of recorded people. untpose runs it by itself on the processor. Its weights belong to NVIDIA and have [their own agreement](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-agreement/): read it and accept it yourself, an agent should not do that for you.
 
@@ -92,8 +142,10 @@ untpose brain get --accept-license        # downloads 730 MB once, keeps 330 in 
 ```
 
 Without it `move` draws smooth curves from key to key: that works, but every step and shift of weight has to be in the keys, and it is less alive than either a net or a person. `--brain host:port` asks a net of your own instead, see [brain/server.py](brain/server.py).
+</details>
 
-## Limits
+<details><summary>Limits</summary>
+<br>
 
 - Numbers do not tell whether a motion is good. Look at it.
 - A skirt is simulated as one sheet and lies on thighs, seats and the floor, but where it has only a few chains of bones, as many dresses do, a thigh still comes through in a deep squat. Long hair is chains of bones.
@@ -101,6 +153,11 @@ Without it `move` draws smooth curves from key to key: that works, but every ste
 - No simulation of hits, falls or ropes.
 - FBX has to be saved as GLB first.
 - Early version: the format of the keys may still change.
+</details>
+
+## Help
+
+Something broke, or a movement looks silly? [Tell us](https://github.com/ART1KZ/untpose/issues/new/choose), a picture is enough. Want to change the code? [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 
