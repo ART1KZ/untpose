@@ -45,7 +45,7 @@ Who gives way matters as much as how far. An arm in a leg moves the arm: once bo
 
 ## The check
 
-`check.rs` and `touch.rs` do not use the grids: they measure the real triangles, so the judge does not share the mistakes of the worker. A contact counts when a viewer could see it. Limits come from recordings of real fighters: what they do is not a flaw.
+`check.rs` and `touch/` do not use the grids: they measure the real triangles, so the judge does not share the mistakes of the worker. A contact counts when a viewer could see it. Limits come from recordings of real fighters: what they do is not a flaw.
 
 Test it from time to time with planted mistakes: a broken wrist, a floating body, one bad frame. It missed four of six the first time.
 
