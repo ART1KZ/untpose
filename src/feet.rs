@@ -53,6 +53,9 @@ impl Sole {
     pub fn heel_at(&self, w: &World) -> Vec3 { w.m[self.limb[2]].transform_point3(self.heel) }
 }
 
+/// One leg has crossed the other once they lie over each other by so much of the body, about half as much as two shins are thick.
+pub const CROSSED: f32 = 0.06;
+
 /// Frames where a foot stands: slow and close to the ground. `hint` comes from the motion source.
 pub fn standing(m: &Model, r: &Rig, c: &Clip, s: &Sole, hint: Option<&[bool]>, told: Option<&[bool]>) -> Vec<(usize, usize)> {
     let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
@@ -201,7 +204,7 @@ pub fn walk_along(m: &Model, r: &Rig, c: &mut Clip, way: &[Vec3], sign: f32) {
 pub fn stands(m: &Model, r: &Rig, c: &Clip, contacts: &[[bool; 2]], told: &[[bool; 2]]) -> Vec<(usize, usize, usize, Vec3)> {
     let n = c.frames.len();
     let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
-    soles(m, r).iter().flat_map(|s| {
+    let mut out: Vec<(usize, usize, usize, Vec3)> = soles(m, r).iter().flat_map(|s| {
         let hint: Option<Vec<bool>> = (contacts.len() == n).then(|| contacts.iter().map(|x| x[s.side]).collect());
         let must: Option<Vec<bool>> = (told.len() == n).then(|| told.iter().map(|x| x[s.side]).collect());
         standing(m, r, c, s, hint.as_deref(), must.as_deref()).into_iter().filter(|x| x.1 > x.0).map(|(a, b)| {
@@ -210,7 +213,40 @@ pub fn stands(m: &Model, r: &Rig, c: &Clip, contacts: &[[bool; 2]], told: &[[boo
             let mid = &w[a + q..=b - q];
             (s.side, a, b, mid.iter().map(|w| s.ball_at(w)).sum::<Vec3>() / mid.len() as f32)
         }).collect::<Vec<_>>()
-    }).collect()
+    }).collect();
+    make_room(r, soles(m, r), &w, &mut out);
+    out
+}
+
+/// Two feet that stand at the same time do not share a place. The spots come from a person in other shoes: where the soles of this body would lie in each
+/// other there, both go aside by half of it, each to its own hip. Held to spots they do not fit on, the legs wind around each other or drag the pelvis away.
+fn make_room(r: &Rig, soles: &[Sole], w: &[World], stands: &mut [(usize, usize, usize, Vec3)]) {
+    let ([Some(left), Some(right)], unit) = ([0, 1].map(|k| soles.iter().find(|s| s.side == k)), r.height / 1.65) else { return };
+    // A foot has its neighbours before and after a step, so what one of them needs is seen again after the other.
+    for _ in 0..3 { for i in 0..stands.len() { for j in 0..stands.len() {
+        let ((0, a, b, p), (1, c, d, q)) = (stands[i], stands[j]) else { continue };
+        let (from, to) = (a.max(c), b.min(d));
+        if from >= to { continue; }
+        let w = &w[(from + to) / 2];
+        let aside = (w.at(left.limb[0]) - w.at(right.limb[0])).with_y(0.0).normalize_or(Vec3::X);
+        let along = aside.cross(Vec3::Y);
+        // How far each sole reaches towards the other one, slice by slice from heel to toe.
+        let reach = |s: &Sole, spot: Vec3, way: f32| {
+            let mut v = std::collections::BTreeMap::<i32, f32>::new();
+            for (bone, x) in s.points() {
+                let x = w.m[bone].transform_point3(x) + (spot - s.ball_at(w)).with_y(0.0);
+                let far = v.entry((x.dot(along) / (0.02 * unit)).floor() as i32).or_insert(f32::MIN);
+                *far = far.max(x.dot(aside) * way);
+            }
+            v
+        };
+        let (x, y) = (reach(left, p, -1.0), reach(right, q, 1.0));
+        let over = x.iter().filter_map(|(k, x)| Some(x + y.get(k)?)).fold(0.0, f32::max);
+        // A foot that the person has put down across the other one stays there.
+        if over <= 0.0 || (p - q).dot(aside) < -CROSSED * unit { continue; }
+        stands[i].3 += aside * over * 0.5;
+        stands[j].3 -= aside * over * 0.5;
+    } } }
 }
 
 #[cfg(test)]
@@ -229,6 +265,26 @@ mod tests {
         let (r, c) = (Rig::detect(&m).unwrap(), m.clips.remove(0));
         let way = way(&m, &r, &c);
         (m, r, c, way)
+    }
+
+    /// A person in slim shoes sits down with the feet close to each other. In boots both of them do not fit there, and the spots go apart by as much as is missing.
+    #[test]
+    fn two_feet_do_not_stand_on_one_spot() {
+        for who in ["person", "man"] {
+            let path = std::env::temp_dir().join(format!("untpose-room-{who}.glb"));
+            crate::demo::write(who, &path).unwrap();
+            let m = Model::load(&path).unwrap();
+            let r = Rig::detect(&m).unwrap();
+            let w: Vec<World> = (0..9).map(|_| World::of(&m, &m.rest())).collect();
+            let all = soles(&m, &r);
+            let aside = (w[0].at(all[0].limb[0]) - w[0].at(all[1].limb[0])).with_y(0.0).normalize();
+            let mid = (all[0].ball_at(&w[0]) + all[1].ball_at(&w[0])) * 0.5;
+            let put = |far: f32| { let mut v = vec![(0, 0, 8, mid + aside * far * 0.5), (1, 2, 6, mid - aside * far * 0.5)]; make_room(&r, all, &w, &mut v); (v[0].3 - v[1].3).dot(aside) };
+            let (none, close, wide) = (put(0.0), put(0.02 * r.height), put(0.3 * r.height));
+            assert!(none > 0.03 * r.height && (none - close).abs() < 1e-4, "{who}: {none:.3} and {close:.3} m apart");
+            assert!((wide - 0.3 * r.height).abs() < 1e-5, "{who}: feet that have room are moved to {wide:.3} m");
+            assert!((put(-0.1 * r.height) + 0.1 * r.height).abs() < 1e-5, "{who}: a foot put down across the other one is moved");
+        }
     }
 
     #[test]

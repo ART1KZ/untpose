@@ -746,7 +746,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let own_side: Vec<Vec<bool>> = { let w: Vec<World> = source.iter().map(|p| World::of(m, p)).collect(); b.beside.iter().map(|&((p, q), [hip, other], thighs)| w.iter().map(|w| {
         let v = (w.at(hip) - w.at(other)).normalize_or(Vec3::X);
         let line = |q: usize| b.sticks[q].map(|(bone, end)| [w.at(bone), w.m[bone].transform_point3(end)].map(|x| x.dot(v)));
-        thighs || line(p).zip(line(q)).is_some_and(|(x, y)| x[0].min(x[1]) - y[0].max(y[1]) > -CROSSED * unit)
+        thighs || line(p).zip(line(q)).is_some_and(|(x, y)| x[0].min(x[1]) - y[0].max(y[1]) > -feet::CROSSED * unit)
     }).collect()).collect() };
     let rest = World::of(m, &m.rest());
     let height: Vec<(f32, f32)> = b.soles.iter().map(|s| (s.ball_at(&rest).y, s.heel_at(&rest).y)).collect();
@@ -1430,8 +1430,6 @@ const SWING: f32 = 0.7;
 /// So much harder than the recorded person an arm may be thrown about before that counts, per second and second: a lively gesture has as much.
 const ROUGH: f32 = 22.0;
 const CALM: f64 = 0.6;
-/// One leg has crossed the other once they lie over each other by so much of the body, about half as much as two shins are thick.
-const CROSSED: f32 = 0.06;
 /// The most a joint turns in one round, in radians.
 const STEP: f64 = 0.6;
 const PROX: f64 = 6.0;
