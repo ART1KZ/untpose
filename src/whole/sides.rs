@@ -32,7 +32,7 @@ pub fn choose_sides(b: &Figure, now: &[Now], fps: f32, old: &Sides, own_side: &[
     passing(b, now, &own, gap, old, &mut out);
     // Two legs that begin side by side go past each other each on the side of its own hip, until the motion itself has one crossed over. Left to the
     // nearest way out they stay wound around each other and pull the pelvis down.
-    for (&((p, q), [hip, other]), own) in b.beside.iter().zip(own_side) {
+    for (&((p, q), [hip, other], _), own) in b.beside.iter().zip(own_side) {
         let way = out.entry((p, q)).or_insert_with(|| vec![None; n]);
         for (i, x) in way.iter_mut().enumerate() {
             if own[i / FINE] {

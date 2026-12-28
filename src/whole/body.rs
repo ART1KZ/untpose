@@ -39,8 +39,8 @@ pub struct Figure {
     pub ranges: Vec<Range>,
     pub sticks: Vec<Option<(usize, Vec3)>>,
     pub roots: Vec<usize>,
-    /// Two legs that begin side by side: a part of each, and the two hips.
-    pub beside: Vec<((usize, usize), [usize; 2])>,
+    /// Two legs that begin side by side: a part of each, the two hips, and how far down the lower one is: thigh, shin, foot.
+    pub beside: Vec<((usize, usize), [usize; 2], usize)>,
     /// For every bone of an arm the last joint of the trunk above it.
     pub shoulder: Vec<Option<usize>>,
     pub soles: Vec<feet::Sole>,
@@ -216,16 +216,16 @@ impl Still<'_> {
     }
 
     /// The parts of two legs that begin side by side.
-    fn beside(&self) -> Vec<((usize, usize), [usize; 2])> {
+    fn beside(&self) -> Vec<((usize, usize), [usize; 2], usize)> {
         let across = Vec3::Y.cross(self.r.forward).normalize_or(Vec3::X);
-        let mut beside: Vec<((usize, usize), [usize; 2])> = Vec::new();
+        let mut beside: Vec<((usize, usize), [usize; 2], usize)> = Vec::new();
         for (x, y) in self.r.legs.iter().flat_map(|x| self.r.legs.iter().map(move |y| (x, y))).filter(|(x, y)| {
             (self.w.at(x.bones[0]) - self.w.at(y.bones[0])).normalize_or_zero().dot(across).abs() > 0.8
         }) {
             for (i, j) in (0..x.bones.len()).flat_map(|i| (0..y.bones.len()).map(move |j| (i, j))) {
                 let (Some(p), Some(q)) = (self.part_of(x.bones[i]), self.part_of(y.bones[j])) else { continue };
                 if p != q && !self.b.sewn[p][q] && !beside.iter().any(|x| x.0 == (p, q)) {
-                    beside.push(((p, q), [x.bones[0], y.bones[0]]));
+                    beside.push(((p, q), [x.bones[0], y.bones[0]], i.max(j)));
                 }
             }
         }
