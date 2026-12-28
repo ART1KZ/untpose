@@ -8,11 +8,10 @@
 - Two feet that stand at the same time have room beside each other. A recorded person in slim shoes puts them closer than boots allow; the legs of such a body crossed when it sat down on the floor. Spots that lie in each other, in a recording or in keys, now go apart by as much as is missing.
 - A pelvis that sinks between two keys, below both of them and below the motion, is told in the notes of `move` with the moment; nothing was said about it before.
 - In a loop the notes about a place that is out of reach named a moment half a second too late.
-- `fix` is up to twice as fast on long clips, depending on the character: a block of space that cannot be touched is ruled out at once and not point by point.
 - Over MCP, `check` of a file with several clips came back without a picture.
 - The guide names every field of the keys. `"loop": true`, `"about"`, `"seed"`, `"still"` and `"time"` worked and were not in it; a test now holds the two together.
 - `pose --trace` is gone: it never told anything.
-- For whoever reads or changes the code: no function is longer than 150 lines, what was written ten times is written once, and `cargo fmt` and `cargo clippy` are checked on every change.
+- For whoever reads or changes the code: no function is longer than 150 lines, what was written ten times is written once, and `cargo fmt` and `cargo clippy` are checked on every change. An exam makes 144 motions and says in one command whether a change made them better than those of the last release.
 - Motions whose legs neither touch nor stand close together come out as before, to the last bit.
 
 ## 0.1.4
