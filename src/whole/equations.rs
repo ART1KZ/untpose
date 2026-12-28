@@ -4,19 +4,19 @@ use crate::{limb::World, model::Model};
 use glam::{Quat, Vec3};
 
 /// One wish in one direction: how it answers to every joint, each told by the place of its first number.
-pub(super) struct Row {
-    pub(super) on: Vec<(usize, Vec3)>,
+pub struct Row {
+    pub on: Vec<(usize, Vec3)>,
 }
 
 /// The joints of one moment.
-pub(super) struct Stance<'a> {
-    pub(super) b: &'a Body1,
-    pub(super) at: Vec<Vec3>,
-    pub(super) inv: Vec<Quat>,
+pub struct Stance<'a> {
+    pub b: &'a Body1,
+    pub at: Vec<Vec3>,
+    pub inv: Vec<Quat>,
 }
 
 impl<'a> Stance<'a> {
-    pub(super) fn of(m: &Model, b: &'a Body1, w: &World) -> Stance<'a> {
+    pub fn of(m: &Model, b: &'a Body1, w: &World) -> Stance<'a> {
         Stance {
             b,
             at: b.joints.iter().map(|j| w.at(j.node)).collect(),
@@ -27,24 +27,24 @@ impl<'a> Stance<'a> {
                 .collect(),
         }
     }
-    pub(super) fn row(&self) -> Row {
+    pub fn row(&self) -> Row {
         Row { on: Vec::with_capacity(24) }
     }
-    pub(super) fn put(row: &mut Row, base: usize, v: Vec3) {
+    pub fn put(row: &mut Row, base: usize, v: Vec3) {
         match row.on.iter_mut().find(|x| x.0 == base) {
             Some(x) => x.1 += v,
             None => row.on.push((base, v)),
         }
     }
     /// A point `x` that moves with `bone`, along `n`.
-    pub(super) fn point(&self, row: &mut Row, bone: usize, x: Vec3, n: Vec3) {
+    pub fn point(&self, row: &mut Row, bone: usize, x: Vec3, n: Vec3) {
         Self::put(row, 0, n);
         for &j in &self.b.chain[bone] {
             Self::put(row, 3 + j * 3, self.inv[j] * (x - self.at[j]).cross(n));
         }
     }
     /// A direction `v` that turns with `bone`, along `n`. `last` limits it to the last joints of the chain.
-    pub(super) fn turn(&self, row: &mut Row, bone: usize, v: Vec3, n: Vec3, last: usize) {
+    pub fn turn(&self, row: &mut Row, bone: usize, v: Vec3, n: Vec3, last: usize) {
         let c = &self.b.chain[bone];
         for &j in &c[c.len().saturating_sub(last)..] {
             Self::put(row, 3 + j * 3, self.inv[j] * v.cross(n));
@@ -54,25 +54,25 @@ impl<'a> Stance<'a> {
 
 /// Everything one pair of neighbouring frames adds to the system. What belongs to the first of them goes right to its place;
 /// what the next one gets waits, for that place is somebody else's at the moment.
-pub(super) struct Sum<'a> {
-    pub(super) b: usize,
-    pub(super) d: &'a mut [f64],
-    pub(super) e: &'a mut [f64],
-    pub(super) g: &'a mut [f64],
-    pub(super) next: &'a mut Next,
-    pub(super) c: Vec<(usize, f64)>,
+pub struct Sum<'a> {
+    pub b: usize,
+    pub d: &'a mut [f64],
+    pub e: &'a mut [f64],
+    pub g: &'a mut [f64],
+    pub next: &'a mut Next,
+    pub c: Vec<(usize, f64)>,
 }
 
 #[derive(Default)]
-pub(super) struct Next {
-    pub(super) d: Vec<f64>,
-    pub(super) g: Vec<f64>,
-    pub(super) some: bool,
+pub struct Next {
+    pub d: Vec<f64>,
+    pub g: Vec<f64>,
+    pub some: bool,
 }
 
 impl Sum<'_> {
     /// `u` is the share of the next frame.
-    pub(super) fn add(&mut self, row: &Row, need: f32, weight: f32, u: f32) {
+    pub fn add(&mut self, row: &Row, need: f32, weight: f32, u: f32) {
         let b = self.b;
         let k = (weight * weight) as f64;
         let mut c = std::mem::take(&mut self.c);
@@ -120,4 +120,4 @@ impl Sum<'_> {
     }
 }
 
-pub(super) const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
+pub const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];

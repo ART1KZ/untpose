@@ -28,7 +28,7 @@ pub struct Gaze {
 pub struct Line {
     pub t: f32,
     pub text: String,
-    /** Seconds; guessed from the text when left out. */
+    /// Seconds; guessed from the text when left out.
     pub time: Option<f32>,
 }
 #[derive(Deserialize, Clone, Debug, Default)]

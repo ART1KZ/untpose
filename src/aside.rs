@@ -23,7 +23,7 @@ struct Skirt {
 /// One flat piece: its two triangles, the way out, how far out the cloth is, and whether the hem or the waist is at its lower and upper edge.
 struct Piece {
     tris: [[Vec3; 3]; 2],
-    /** A ball around both. */
+    /// A ball around both.
     mid: Vec3,
     rad: f32,
     out: Vec3,

@@ -9,9 +9,9 @@ use std::collections::HashMap;
 /// By which side one part passes another, moment by moment; the key is (moving part, other part).
 /// The nearest way out changes sides in the middle of a crossing, so one side is chosen for all of it.
 /// In order, so that sums come out the same every time.
-pub(super) type Sides = std::collections::BTreeMap<(usize, usize), Vec<Option<Vec3>>>;
+pub type Sides = std::collections::BTreeMap<(usize, usize), Vec<Option<Vec3>>>;
 
-pub(super) fn choose_sides(b: &Body1, now: &[Now], fps: f32, old: &Sides, own_side: &[Vec<bool>]) -> Sides {
+pub fn choose_sides(b: &Body1, now: &[Now], fps: f32, old: &Sides, own_side: &[Vec<bool>]) -> Sides {
     let n = now.len();
     let mut out = Sides::new();
     let own: Vec<Vec<usize>> = b

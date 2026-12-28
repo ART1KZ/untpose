@@ -5,16 +5,16 @@ use glam::{Quat, Vec3};
 
 /// What is lifted off its place goes with the hands that hold it: its own way says only where it is meant to go. Two hands also turn it.
 /// `home` is that way, frame by frame.
-pub(super) struct Carried {
-    pub(super) node: usize,
-    pub(super) home: Vec<(Vec3, Quat)>,
-    /** Between these it is off the ground. */
-    pub(super) from: usize,
-    pub(super) to: usize,
+pub struct Carried {
+    pub node: usize,
+    pub home: Vec<(Vec3, Quat)>,
+    /// Between these it is off the ground.
+    pub from: usize,
+    pub to: usize,
 }
 
 impl Carried {
-    pub(super) fn all(m: &Model, plan: &Plan, c: &Clip) -> Vec<Carried> {
+    pub fn all(m: &Model, plan: &Plan, c: &Clip) -> Vec<Carried> {
         if plan.apart {
             return Vec::new();
         }
@@ -44,7 +44,7 @@ impl Carried {
 
     /// `all` of the way to the hands, or a part of it: then the hands and what they hold meet each other half way, and it stays near where it is
     /// meant to be instead of being drawn into the belly.
-    pub(super) fn go(&self, m: &Model, c: &mut Clip, plan: &Plan, unit: f32, all: f32) {
+    pub fn go(&self, m: &Model, c: &mut Clip, plan: &Plan, unit: f32, all: f32) {
         let n = self.home.len();
         let soft = 0.2 * c.fps;
         let ease = |x: f32| {

@@ -5,26 +5,26 @@ use crate::{field::Deep, field::Near, field::Placed, field::Way, field::bit, lim
 use glam::Vec3;
 
 /// Between two frames the body is looked at this many times, so nothing slips through unseen.
-pub(super) const FINE: usize = 3;
+pub const FINE: usize = 3;
 
 /// Most of the body is nowhere near one part of a limb: only what is within `more` of it is asked.
-pub(super) fn close<'a>(b: &Body1, l: usize, part: usize, w: &World, p: &'a Placed, more: f32, skip: u128) -> Near<'a> {
+pub fn close<'a>(b: &Body1, l: usize, part: usize, w: &World, p: &'a Placed, more: f32, skip: u128) -> Near<'a> {
     let at: Vec<Vec3> =
         b.limbs[l].skin.iter().filter(|s| s.part == part).map(|s| w.m[s.bone].transform_point3(s.at)).collect();
     around(&at, p, more, skip)
 }
 
-pub(super) fn around<'a>(at: &[Vec3], p: &'a Placed, more: f32, skip: u128) -> Near<'a> {
+pub fn around<'a>(at: &[Vec3], p: &'a Placed, more: f32, skip: u128) -> Near<'a> {
     let mid = at.iter().sum::<Vec3>() / at.len().max(1) as f32;
     p.near(mid, at.iter().map(|x| x.distance(mid)).fold(0.0, f32::max) + more, skip)
 }
 
-pub(super) struct Hit {
-    pub(super) over: f32,
-    pub(super) n: Vec3,
-    pub(super) x: Vec3,
-    pub(super) bone: usize,
-    pub(super) other: usize,
+pub struct Hit {
+    pub over: f32,
+    pub n: Vec3,
+    pub x: Vec3,
+    pub bone: usize,
+    pub other: usize,
 }
 
 /// How far a point is kept away from what it may just touch.
@@ -32,23 +32,23 @@ const MARGIN: f32 = 0.003;
 
 /// The skin of one limb at one moment: where every point is, and those that are deeper in something than they may be, `MARGIN` included.
 #[derive(Default)]
-pub(super) struct Felt {
-    pub(super) at: Vec<Vec3>,
-    pub(super) deep: Vec<(usize, Deep)>,
+pub struct Felt {
+    pub at: Vec<Vec3>,
+    pub deep: Vec<(usize, Deep)>,
 }
 
 /// The body at one moment. It is kept from round to round, for asking for memory all the time takes longer than the sums.
-pub(super) struct Now<'a> {
-    pub(super) w: World,
-    pub(super) placed: Placed<'a>,
-    pub(super) felt: Vec<Felt>,
-    /** What was in the way of every limb, and by which sides it was told to go around. */
-    pub(super) hits: Vec<Vec<Hit>>,
-    pub(super) by: Vec<((usize, usize), Option<Vec3>)>,
-    pub(super) moved: bool,
+pub struct Now<'a> {
+    pub w: World,
+    pub placed: Placed<'a>,
+    pub felt: Vec<Felt>,
+    /// What was in the way of every limb, and by which sides it was told to go around.
+    pub hits: Vec<Vec<Hit>>,
+    pub by: Vec<((usize, usize), Option<Vec3>)>,
+    pub moved: bool,
 }
 
-pub(super) fn feel(b: &Body1, l: usize, w: &World, p: &Placed, Felt { at, deep }: &mut Felt) {
+pub fn feel(b: &Body1, l: usize, w: &World, p: &Placed, Felt { at, deep }: &mut Felt) {
     let skin = &b.limbs[l].skin;
     at.clear();
     at.extend(skin.iter().map(|s| w.m[s.bone].transform_point3(s.at)));
@@ -68,7 +68,7 @@ pub(super) fn feel(b: &Body1, l: usize, w: &World, p: &Placed, Felt { at, deep }
     }
 }
 
-pub(super) fn hits(b: &Body1, l: usize, p: &Placed, felt: &Felt, sides: &Sides, moment: usize) -> Vec<Hit> {
+pub fn hits(b: &Body1, l: usize, p: &Placed, felt: &Felt, sides: &Sides, moment: usize) -> Vec<Hit> {
     let margin = MARGIN * b.unit;
     // How far through a limb may have come and still be brought back to the side it belongs to.
     let reach = 0.13 * b.unit;

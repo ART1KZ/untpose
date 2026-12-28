@@ -98,7 +98,7 @@ impl Clip {
 pub struct Origin {
     pub by: String,
     pub both_hands: bool,
-    /** Where it was made. */
+    /// Where it was made.
     pub room: Vec<crate::room::Block>,
 }
 

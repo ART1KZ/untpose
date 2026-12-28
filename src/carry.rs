@@ -32,7 +32,7 @@ pub struct Done {
     pub long: f32,
     pub moved: f32,
     pub deep: f32,
-    /** From the palm of the hand it hangs on. */
+    /// From the palm of the hand it hangs on.
     pub apart: Option<f32>,
 }
 

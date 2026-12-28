@@ -13,7 +13,7 @@ pub struct Point {
     pub at: Vec3,
     pub to: Vec3,
     pub weight: f32,
-    /** So far from the place it may be without being pulled. */
+    /// So far from the place it may be without being pulled.
     pub slack: f32,
     pub name: String,
 }
@@ -46,11 +46,11 @@ pub struct Wall {
 /// The other hand on a handle: a point and an axis of the hand lie on a point and the axis of the thing.
 #[derive(Clone)]
 pub struct Second {
-    pub(super) hand: usize,
-    pub(super) at: Vec3,
-    pub(super) axis: Vec3,
-    pub(super) thing: usize,
-    pub(super) down: Vec3,
+    pub hand: usize,
+    pub at: Vec3,
+    pub axis: Vec3,
+    pub thing: usize,
+    pub down: Vec3,
 }
 
 /// A place in the room, or one that hangs on a bone.
@@ -61,14 +61,14 @@ pub type Seen = (Option<usize>, Vec3);
 pub struct Plan {
     pub points: Vec<Point>,
     pub axes: Vec<Axis>,
-    /** How high a standing heel is raised by the keys that speak of the foot: frame and height, left and right. */
+    /// How high a standing heel is raised by the keys that speak of the foot: frame and height, left and right.
     pub heels: [Vec<(usize, f32)>; 2],
-    /** An arm that hangs swings: the hand, and in every frame how far it is from where it would come to rest. */
+    /// An arm that hangs swings: the hand, and in every frame how far it is from where it would come to rest.
     pub sway: Vec<(usize, Vec<Vec3>)>,
-    /** Frame, what the eyes come from and what they go to, how far on the way, how firmly. */
+    /// Frame, what the eyes come from and what they go to, how far on the way, how firmly.
     pub looks: Vec<(usize, [Seen; 2], f32, f32)>,
     pub stands: Vec<Stand>,
-    /** A foot against a wall: it carries the body as one on the ground does. */
+    /// A foot against a wall: it carries the body as one on the ground does.
     pub walls: Vec<Wall>,
     /// Hands that lie on the own body, from one frame to another.
     pub lays: Vec<(usize, usize, crate::places::Lay)>,

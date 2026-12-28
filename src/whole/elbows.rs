@@ -7,24 +7,24 @@ use glam::{Quat, Vec3};
 use rayon::prelude::*;
 
 /// An arm between its shoulder and its wrist: the elbow can be anywhere on a circle around that line.
-pub(super) struct Around {
-    pub(super) shoulder: Vec3,
-    pub(super) mid: Vec3,
-    pub(super) axis: Vec3,
-    pub(super) top: Vec3,
-    pub(super) side: Vec3,
-    pub(super) round: f32,
-    pub(super) out: Vec3,
-    pub(super) up: Vec3,
-    pub(super) front: Vec3,
-    pub(super) long: f32,
+pub struct Around {
+    pub shoulder: Vec3,
+    pub mid: Vec3,
+    pub axis: Vec3,
+    pub top: Vec3,
+    pub side: Vec3,
+    pub round: f32,
+    pub out: Vec3,
+    pub up: Vec3,
+    pub front: Vec3,
+    pub long: f32,
     /// The straighter the arm, the less the place of its elbow means.
-    pub(super) firm: f32,
+    pub firm: f32,
 }
 
 impl Around {
     /// `ribs` is the chest and how a person who faces +Z sits in it.
-    pub(super) fn of(w: &World, ribs: (usize, Quat), arm: [usize; 3]) -> Option<Around> {
+    pub fn of(w: &World, ribs: (usize, Quat), arm: [usize; 3]) -> Option<Around> {
         let (s, e, h) = (w.at(arm[0]), w.at(arm[1]), w.at(arm[2]));
         let (upper, lower, far) = (s.distance(e), e.distance(h), s.distance(h));
         if far < 1e-4 || upper < 1e-4 || lower < 1e-4 {
@@ -56,19 +56,19 @@ impl Around {
         })
     }
     /// Zero is up, ninety outwards, a hundred and eighty down.
-    pub(super) fn elbow(&self, deg: f32) -> Vec3 {
+    pub fn elbow(&self, deg: f32) -> Vec3 {
         let (s, c) = deg.to_radians().sin_cos();
         self.mid + (self.top * c + self.side * s) * self.round
     }
 }
 
 /// The bones of an arm, the joint of the trunk it hangs on, and the angle of its elbow in every frame where the hand has a place.
-pub(super) type Swing = ([usize; 3], usize, Vec<Option<f32>>);
+pub type Swing = ([usize; 3], usize, Vec<Option<f32>>);
 
 /// Chooses the way of each elbow for the whole clip at once: near to where people have it for such a wrist, with a wrist that is not
 /// broken, a forearm that is not wrung, out of the body and the thing, and without jumps. Frame by frame it would creep into the
 /// end of a joint and stay there.
-pub(super) fn choose_elbows(
+pub fn choose_elbows(
     b: &Body1,
     body: &Body,
     shells: u128,

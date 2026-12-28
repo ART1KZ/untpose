@@ -15,11 +15,11 @@ use std::{
 /// Where the picture of an answer comes from.
 enum Seen {
     Nothing,
-    /** The command draws it itself. */
+    /// The command draws it itself.
     Show,
-    /** It is what the command makes. */
+    /// It is what the command makes.
     Made,
-    /** Another command draws what was made. */
+    /// Another command draws what was made.
     By(&'static [&'static str]),
 }
 use Seen::*;

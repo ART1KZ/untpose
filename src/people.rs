@@ -3,7 +3,7 @@
 
 pub struct Piece {
     pub name: &'static str,
-    /** Keys that play it, with a face and a breath that go with it. */
+    /// Keys that play it, with a face and a breath that go with it.
     pub keys: &'static str,
     pub glb: &'static [u8],
 }

@@ -48,9 +48,9 @@ pub struct Found {
     spot: Vec3,
     out: Vec3,
     fingers: Vec3,
-    /** The long way of the thing. */
+    /// The long way of the thing.
     axis: Vec3,
-    /** The same for the sketch, from the pelvis of the plain body. */
+    /// The same for the sketch, from the pelvis of the plain body.
     plain: (Vec3, Vec3, Vec3),
 }
 
@@ -408,21 +408,21 @@ pub fn sketch(k: &Key, s: char) -> Option<(String, Vec3, Vec3, Vec3)> {
 /// A hand on a place of the real body, in the spaces of the two bones: it stays there however both move.
 #[derive(Clone, Debug)]
 pub struct Lay {
-    /** It is on something that stands in the room: where the arm is too short the body comes along. */
+    /// It is on something that stands in the room: where the arm is too short the body comes along.
     pub far: bool,
-    /** It lies on the front of the body or on the other arm: the way there goes past the front of the trunk. */
+    /// It lies on the front of the body or on the other arm: the way there goes past the front of the trunk.
     pub front: bool,
-    /** The fingers close until each of them lies on something. */
+    /// The fingers close until each of them lies on something.
     pub soft: bool,
-    /** The upper and the lower bone of the arm. */
+    /// The upper and the lower bone of the arm.
     pub arm: [usize; 2],
-    /** The arm only hangs; which way is ahead, in the space of the bone, and by how many degrees the shoulder is in front of the pelvis when the body stands. */
+    /// The arm only hangs; which way is ahead, in the space of the bone, and by how many degrees the shoulder is in front of the pelvis when the body stands.
     pub hangs: Option<(Vec3, f32)>,
-    /** It closes around a thing instead of lying on it. */
+    /// It closes around a thing instead of lying on it.
     pub around: bool,
-    /** The thing it is on, if that is no flesh. */
+    /// The thing it is on, if that is no flesh.
     pub thing: Option<usize>,
-    /** The long way of that thing. */
+    /// The long way of that thing.
     pub axis: Vec3,
     pub hand: usize,
     pub at: Vec3,

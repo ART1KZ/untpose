@@ -192,11 +192,11 @@ fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
 
 /// One step of the simulation: the body as it stands then.
 struct Moment<'a> {
-    /** Only for the moments that are asked for it. */
+    /// Only for the moments that are asked for it.
     field: Option<Placed<'a>>,
     root: Vec<(Vec3, Quat)>,
     real: Vec<Quat>,
-    /** The bone every chain really hangs from. */
+    /// The bone every chain really hangs from.
     hold: Vec<(Vec3, Quat)>,
     others: Vec<Mat4>,
 }
@@ -725,7 +725,7 @@ struct Wear<'a> {
     spots: Vec<Spot>,
     others: Vec<usize>,
     probes: Vec<Vec<Vec<Probe>>>,
-    /** The skin at rest. */
+    /// The skin at rest.
     shape: Vec<Vec<Vec3>>,
     /// Every bone whose place matters to what hangs.
     asked: Vec<usize>,

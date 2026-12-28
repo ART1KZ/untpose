@@ -21,7 +21,7 @@ pub struct Options {
     pub steps: u32,
     pub follow: f32,
     pub brain: Brain,
-    /** The last key is the first one again. */
+    /// The last key is the first one again.
     pub round: bool,
 }
 
@@ -483,9 +483,9 @@ fn slopes(v: &[f32], at: &[usize], ends: Ends) -> Vec<f32> {
 #[derive(Clone, Copy)]
 enum Ends {
     Rest,
-    /** The last key is the first one. */
+    /// The last key is the first one.
     Round,
-    /** Who comes running into the picture or runs out of it. */
+    /// Who comes running into the picture or runs out of it.
     Run(bool, bool),
 }
 

@@ -45,7 +45,7 @@ pub struct Fields {
 pub struct Placed<'a> {
     of: &'a Fields,
     to: Vec<Mat4>,
-    /** A ball around every grid: its middle and the square of its size. */
+    /// A ball around every grid: its middle and the square of its size.
     mid: Vec<(Vec3, f32)>,
     balls: Vec<Vec3>,
 }
@@ -613,7 +613,7 @@ pub fn bit(part: usize) -> u128 {
 /// How deep, which way is out, in which part and on which of its bones.
 pub struct Deep {
     pub depth: f32,
-    /** The same without what was free. */
+    /// The same without what was free.
     pub whole: f32,
     pub out: Vec3,
     pub part: usize,

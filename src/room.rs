@@ -56,7 +56,7 @@ pub struct Block {
     pub node: usize,
     #[serde(default)]
     pub keep: bool,
-    /** Seconds of the clip, middle and turn. */
+    /// Seconds of the clip, middle and turn.
     #[serde(default)]
     pub path: Vec<(f32, Vec3, Quat)>,
     /// Hands the keys put on it: from one second to another, and which hand.

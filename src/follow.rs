@@ -10,9 +10,9 @@ use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum How {
-    /** Only the turn around this axis. */
+    /// Only the turn around this axis.
     Roll(Vec3),
-    /** This axis points to the other bone. */
+    /// This axis points to the other bone.
     Aim(Vec3),
     Turn,
 }

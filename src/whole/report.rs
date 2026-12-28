@@ -7,7 +7,7 @@ use crate::{feet, field::Fields, limb::World, model::Clip, model::Model, rig::Ri
 use glam::Vec3;
 
 /// Where the pelvis sinks between two keys, more than `most` below both of them and below the motion they were laid over: when and how far below the keys.
-pub(super) fn sinks(keys: &[(usize, f32)], was: &[f32], now: &[f32], most: f32) -> Vec<(usize, f32)> {
+pub fn sinks(keys: &[(usize, f32)], was: &[f32], now: &[f32], most: f32) -> Vec<(usize, f32)> {
     keys.windows(2)
         .filter_map(|k| {
             let ask = k[0].1.min(k[1].1);
@@ -21,7 +21,7 @@ pub(super) fn sinks(keys: &[(usize, f32)], was: &[f32], now: &[f32], most: f32) 
 }
 
 /// One round of the calculation in words, for a hand or a foot that does not go where it should.
-pub(super) fn why(
+pub fn why(
     m: &Model,
     r: &Rig,
     b: &Body1,

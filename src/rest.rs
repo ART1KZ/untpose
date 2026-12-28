@@ -22,7 +22,7 @@ pub struct Down {
     part: usize,
     gap: f32,
     weight: f32,
-    /** It lies where it is and does not slide. */
+    /// It lies where it is and does not slide.
     still: bool,
 }
 
@@ -196,7 +196,7 @@ pub struct Skin {
     part: usize,
     pub bone: usize,
     points: Vec<(usize, Vec3)>,
-    /** Flesh and what is worn over it give way by so much. */
+    /// Flesh and what is worn over it give way by so much.
     pub soft: f32,
     ground: Ground,
 }
@@ -355,7 +355,7 @@ pub fn carries(m: &Model, r: &Rig, w: &World) -> Vec<Vec3> {
 #[derive(Clone, Copy, Debug)]
 pub struct Lies {
     pub skin: usize,
-    /** The joint it belongs to. */
+    /// The joint it belongs to.
     pub bone: usize,
     pub gap: f32,
     pub weight: f32,

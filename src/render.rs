@@ -25,7 +25,7 @@ struct Tri {
     uv: [Vec2; 3],
     light: [f32; 3],
     mesh: usize,
-    /** Of something in the room: it does not hide the body behind it. */
+    /// Of something in the room: it does not hide the body behind it.
     room: bool,
 }
 

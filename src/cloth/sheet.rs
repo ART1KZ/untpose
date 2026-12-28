@@ -55,7 +55,7 @@ struct Thread {
 struct Piece<'a> {
     s: &'a Spot,
     at: Place,
-    /** How much of it the strips carry. */
+    /// How much of it the strips carry.
     loose: f32,
 }
 /// A bone of a strip: the skin it carries, its beginning and its middle in the net, and how it is turned at rest.
@@ -85,7 +85,7 @@ struct Net {
     x: Vec<Vec3>,
     face: Vec<Mat3>,
     mid: Vec3,
-    /** Where every column begins and ends. */
+    /// Where every column begins and ends.
     span: Vec<(f32, f32)>,
 }
 
@@ -98,11 +98,11 @@ pub(super) struct Sheet<'a> {
     down: Vec<f32>,
     pieces: Vec<Piece<'a>>,
     bones: Vec<Bone>,
-    /** Every spot a strip carries, and how much of it. */
+    /// Every spot a strip carries, and how much of it.
     whole: Vec<Vec<(usize, f32)>>,
     legs: u128,
     outside: u128,
-    /** The bones of the legs. */
+    /// The bones of the legs.
     shanks: Vec<usize>,
 }
 

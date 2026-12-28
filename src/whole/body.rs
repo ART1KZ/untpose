@@ -6,48 +6,48 @@ use crate::{
 };
 use glam::{Mat3, Quat, Vec3};
 
-pub(super) struct Joint {
-    pub(super) node: usize,
-    pub(super) stay: Mat3,
+pub struct Joint {
+    pub node: usize,
+    pub stay: Mat3,
 }
 
 /// Skin of an arm or a leg that must stay out of everything else.
-pub(super) struct Limb {
-    pub(super) skin: Vec<Skin>,
-    /** Where it begins. */
-    pub(super) root: usize,
+pub struct Limb {
+    pub skin: Vec<Skin>,
+    /// Where it begins.
+    pub root: usize,
 }
 
-pub(super) struct Skin {
-    pub(super) bone: usize,
-    pub(super) at: Vec3,
-    pub(super) skip: u128,
-    pub(super) limits: usize,
-    pub(super) part: usize,
+pub struct Skin {
+    pub bone: usize,
+    pub at: Vec3,
+    pub skip: u128,
+    pub limits: usize,
+    pub part: usize,
 }
 
-pub(super) struct Body1 {
-    pub(super) joints: Vec<Joint>,
-    pub(super) chain: Vec<Vec<usize>>,
-    pub(super) hips: usize,
-    pub(super) limbs: Vec<Limb>,
-    pub(super) limits: Vec<Vec<f32>>,
-    pub(super) bends: Vec<([usize; 3], Vec3)>,
-    pub(super) ranges: Vec<Range>,
-    pub(super) sticks: Vec<Option<(usize, Vec3)>>,
-    pub(super) roots: Vec<usize>,
-    /** Two legs that begin side by side: a part of each, the two hips, and whether both are thighs. */
-    pub(super) beside: Vec<((usize, usize), [usize; 2], bool)>,
-    /** For every bone of an arm the last joint of the trunk above it. */
-    pub(super) shoulder: Vec<Option<usize>>,
-    pub(super) soles: Vec<feet::Sole>,
-    pub(super) unit: f32,
-    pub(super) ground: Ground,
-    /** Skin of the trunk and the head, for what stands in the room. */
-    pub(super) trunk: Vec<(usize, Vec3)>,
+pub struct Body1 {
+    pub joints: Vec<Joint>,
+    pub chain: Vec<Vec<usize>>,
+    pub hips: usize,
+    pub limbs: Vec<Limb>,
+    pub limits: Vec<Vec<f32>>,
+    pub bends: Vec<([usize; 3], Vec3)>,
+    pub ranges: Vec<Range>,
+    pub sticks: Vec<Option<(usize, Vec3)>>,
+    pub roots: Vec<usize>,
+    /// Two legs that begin side by side: a part of each, the two hips, and whether both are thighs.
+    pub beside: Vec<((usize, usize), [usize; 2], bool)>,
+    /// For every bone of an arm the last joint of the trunk above it.
+    pub shoulder: Vec<Option<usize>>,
+    pub soles: Vec<feet::Sole>,
+    pub unit: f32,
+    pub ground: Ground,
+    /// Skin of the trunk and the head, for what stands in the room.
+    pub trunk: Vec<(usize, Vec3)>,
 }
 
-pub(super) fn stiff(role: &str) -> Option<[f32; 3]> {
+pub fn stiff(role: &str) -> Option<[f32; 3]> {
     let base = role.split('.').next().unwrap_or(role);
     // About the hinge, along the bone, sideways: what a joint does not like is expensive.
     Some(match base {
@@ -67,7 +67,7 @@ pub(super) fn stiff(role: &str) -> Option<[f32; 3]> {
 }
 
 impl Body1 {
-    pub(super) fn of(
+    pub fn of(
         m: &Model,
         r: &Rig,
         b: &Body,
@@ -381,7 +381,7 @@ impl Body1 {
         }
     }
 
-    pub(super) fn size(&self) -> usize {
+    pub fn size(&self) -> usize {
         3 + self.joints.len() * 3
     }
 }

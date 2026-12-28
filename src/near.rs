@@ -14,11 +14,11 @@ use rayon::prelude::*;
 /// One point of a hand at one moment and the part of the body it is near to. Lengths are shares of the height of the pelvis.
 #[derive(Clone, Debug)]
 pub struct Near {
-    /** 0 is the left hand. */
+    /// 0 is the left hand.
     pub hand: usize,
-    /** The palm, or the ends of the fingers. */
+    /// The palm, or the ends of the fingers.
     pub tip: bool,
-    /** No hand at all but the middle of its forearm: that only tells on which side it is. */
+    /// No hand at all but the middle of its forearm: that only tells on which side it is.
     pub arm: bool,
     pub to: Part,
     /// How far along the part, and the way out of it, seen from the part: left, up, forward.
@@ -37,7 +37,7 @@ pub enum Part {
     Thigh(usize),
     Upper(usize),
     Fore(usize),
-    /** The other hand: here `way` is the whole distance between them. */
+    /// The other hand: here `way` is the whole distance between them.
     Hand,
 }
 
@@ -114,10 +114,10 @@ pub struct Stand<'a> {
     pub w: &'a World,
     pub rest: &'a World,
     pub r: &'a Rig,
-    /** From facing +Z to how this body faces. */
+    /// From facing +Z to how this body faces.
     pub face: Quat,
     pub k: f32,
-    /** The middle of the skull from its joint. */
+    /// The middle of the skull from its joint.
     pub skull: Vec3,
 }
 

@@ -21,9 +21,9 @@ struct Lump {
     often: f32,
     dies: f32,
     most: f32,
-    /** How much there is that can swing: a flat chest has hardly anything. */
+    /// How much there is that can swing: a flat chest has hardly anything.
     full: f32,
-    /** The joint and the middle of the flesh, from the bone it sits on. */
+    /// The joint and the middle of the flesh, from the bone it sits on.
     from: Vec3,
     middle: Vec3,
 }
