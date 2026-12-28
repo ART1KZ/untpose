@@ -3,7 +3,7 @@
 use crate::{
     check::Problem,
     field::{Fields, bit},
-    limb::{self, World},
+    limb::{self, World, smooth},
     model::{Clip, Model},
     rig::Rig,
     touch::{Body, Kind},
@@ -154,7 +154,7 @@ impl Stand<'_> {
 /// What the hands are near to in every frame of a recording.
 pub fn seen(m: &Model, r: &Rig, worlds: &[World], fps: f32) -> Vec<Vec<Near>> {
     let rest = World::of(m, &m.rest());
-    let face = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
+    let face = r.facing();
     let mut all: Vec<Vec<Near>> = worlds
         .par_iter()
         .map(|w| {
@@ -278,7 +278,7 @@ fn rested(r: &Rig, worlds: &[World], all: &mut [Vec<Near>], fps: f32) {
                         let (since, until) =
                             (if from == 0 { n } else { f - from }, if last + 1 == n { n } else { last - f });
                         let u = (since.min(until) as f32 / (fps * 0.35)).min(1.0);
-                        let u = u * u * (3.0 - 2.0 * u);
+                        let u = smooth(u);
                         l[i].gap *= 1.0 - u;
                         l[i].weight += (1.0 - l[i].weight) * u;
                     }
@@ -306,7 +306,7 @@ fn rested(r: &Rig, worlds: &[World], all: &mut [Vec<Near>], fps: f32) {
 
 fn near(gap: f32, to: Part) -> f32 {
     let u = ((to.far() - gap) / (to.far() - TOUCH)).clamp(0.0, 1.0);
-    u * u * (3.0 - 2.0 * u)
+    smooth(u)
 }
 /// Of the trunk and the head it counts from further away on which side of them a hand is.
 fn push(all: &mut Vec<Near>, x: Near) {
@@ -326,7 +326,7 @@ pub fn mirror(all: &mut [Vec<Near>]) {
 /// Moves the arms of a clip until its hands are as near to the same places as those of the recorded person. The elbow keeps its side.
 pub fn keep(m: &Model, r: &Rig, c: &mut Clip, all: &[Vec<Near>], body: &Body, fields: &Fields) {
     let rest = World::of(m, &m.rest());
-    let face = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
+    let face = r.facing();
     let part = |b: Option<usize>| b.and_then(|b| body.parts.iter().position(|p| p.bones.contains(&b)));
     let hair = body.parts.iter().enumerate().filter(|(_, p)| p.kind == Kind::Hair).fold(0u128, |s, (i, _)| s | bit(i));
     let limbs: Vec<Option<[usize; 3]>> = SIDES
@@ -436,7 +436,7 @@ pub fn keep(m: &Model, r: &Rig, c: &mut Clip, all: &[Vec<Near>], body: &Body, fi
 /// slim body leaves the arm inside of itself, the shortest way out may be the wrong one, and the arm ends up behind the back.
 pub fn sides(m: &Model, r: &Rig, all: &[Vec<Near>]) -> Vec<(usize, usize, usize, Vec3)> {
     let rest = World::of(m, &m.rest());
-    let face = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
+    let face = r.facing();
     let mut out = Vec::new();
     for hand in 0..2 {
         for part in [Part::Trunk, Part::Head] {

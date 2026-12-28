@@ -1,7 +1,7 @@
 //! Finds out what every bone is for: pelvis, spine, head, arms, legs, fingers, and which way the body faces.
 use crate::model::{Model, main_bone};
 use crate::shape;
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, serde::Serialize)]
@@ -116,6 +116,16 @@ impl Rig {
             .map(|x| if x.0 > 0.0 { x.1 } else { x.2 })
             .collect::<Vec<_>>()
             .join(" and ")
+    }
+
+    /// How much larger this body is than one of 1.65 m, in units of the model: every length that is said for people is multiplied by it.
+    pub fn unit(&self) -> f32 {
+        self.height / 1.65
+    }
+
+    /// The turn from a body that faces +Z, as the keys tell it, to this one.
+    pub fn facing(&self) -> Quat {
+        Quat::from_rotation_y(self.forward.x.atan2(self.forward.z))
     }
 
     pub fn get(&self, role: &str) -> Option<usize> {

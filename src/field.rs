@@ -205,7 +205,7 @@ impl Fields {
         let rest = m.rest();
         let w = World::of(m, &rest);
         let shape = b.shape(m, &rest);
-        let unit = r.height / 1.65;
+        let unit = r.unit();
         let mut jobs: Vec<(usize, usize, std::sync::Arc<(Solid, Solid)>, Vec<usize>)> = Vec::new(); // bone, part, surface, its own triangles
         let (mut shells, mut holders) = (0u128, Vec::new());
         for (p, part) in b.parts.iter().enumerate().take(128) {

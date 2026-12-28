@@ -5,7 +5,7 @@
 //! done before contacts are solved: feet, flight and cloth then follow the new rhythm by themselves.
 use crate::{
     Res,
-    limb::World,
+    limb::{World, smooth},
     model::{Clip, Model, Pose, Trs},
     rig::Rig,
 };
@@ -135,10 +135,6 @@ fn blend(a: &Pose, b: &Pose, u: f32) -> Pose {
 }
 fn mix(x: &Trs, y: &Trs, u: f32) -> Trs {
     Trs { t: x.t.lerp(y.t, u), r: x.r.slerp(y.r, u), s: x.s.lerp(y.s, u) }
-}
-fn smooth(x: f32) -> f32 {
-    let x = x.clamp(0.0, 1.0);
-    x * x * (3.0 - 2.0 * x)
 }
 fn between(a: f32, b: f32, u: f32) -> f32 {
     a + (b - a) * u

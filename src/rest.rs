@@ -1,7 +1,7 @@
 //! What of a body besides its soles lies on the ground: palms, elbows, knees, the seat, the back, the head. Who falls, crawls or sits down on
 //! the floor is carried by them, and on a body of other measures the same angles leave the hands in the air and the seat under the boards.
 use crate::{
-    limb::World,
+    limb::{World, smooth},
     model::{Clip, Model},
     near::Stand,
     rig::Rig,
@@ -90,7 +90,7 @@ pub fn floor(r: &Rig, all: &[Stand], feet: &[f32], fps: f32) -> Vec<f32> {
         .iter()
         .map(|y| {
             let u = ((FREE - (y - low) / r.hip_height) / (FREE - LIES)).clamp(0.0, 1.0);
-            u * u * (3.0 - 2.0 * u)
+            smooth(u)
         })
         .collect();
     let stands = percent(feet.iter().zip(&lies).filter(|x| *x.1 < 0.2).map(|x| *x.0).collect())
@@ -126,7 +126,7 @@ pub fn seen(r: &Rig, all: &[Stand], ground: &[f32], fps: f32) -> Vec<Vec<Down>> 
                     Some(Down {
                         part: k,
                         gap: (gap - LIES).max(0.0),
-                        weight: u * u * (3.0 - 2.0 * u),
+                        weight: smooth(u),
                         still: way < 0.2 * r.hip_height,
                     })
                 })
@@ -159,7 +159,7 @@ pub fn seen(r: &Rig, all: &[Stand], ground: &[f32], fps: f32) -> Vec<Vec<Down>> 
             for f in from..=last {
                 let (since, until) = (if from == 0 { n } else { f - from }, if last + 1 == n { n } else { last - f });
                 let u = (since.min(until) as f32 / (fps * 0.25)).min(1.0);
-                let u = u * u * (3.0 - 2.0 * u);
+                let u = smooth(u);
                 let gap = (high[f][k].unwrap_or(0.0) - ground[f] / r.hip_height - LIES).max(0.0);
                 match out[f].iter_mut().find(|d| d.part == k) {
                     Some(d) => {

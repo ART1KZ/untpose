@@ -1,7 +1,7 @@
 //! Motion in a rig-free form and its transfer to any model.
 use crate::{
     band::Band,
-    limb::World,
+    limb::{World, smooth},
     model::{Clip, Model},
     rig::Rig,
 };
@@ -112,7 +112,7 @@ pub fn settle(m: &Model, r: &Rig, c: &mut Clip) {
         .map(|f| {
             let d = (0..bad.len()).filter(|k| bad[*k]).map(|k| k.abs_diff(f)).min().map_or(f32::MAX, |d| d as f32);
             let x = (2.0 - d / far).clamp(0.0, 1.0);
-            x * x * (3.0 - 2.0 * x)
+            smooth(x)
         })
         .collect();
     let up: Vec<glam::Mat4> = c.frames.iter().map(above).collect();

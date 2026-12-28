@@ -150,7 +150,7 @@ impl Set<'_> {
         let chest = life::act(m, r, &mut clip, &at.breath, &shoulders);
         let lips = life::lips(&at.breath, clip.frames.len(), clip.fps);
         let mut plan = self.plan(mo, &mut clip, &at, start, &chest);
-        plan.stand(feet::stands(m, r, &clip, &contacts, &told), &crate::room::Ground::of(m, r), r.height / 1.65);
+        plan.stand(feet::stands(m, r, &clip, &contacts, &told), &crate::room::Ground::of(m, r), r.unit());
         trace.step("plan", m, r, Some(&clip));
         let mut notes = if s.round {
             whole::solve_round(m, r, &mut clip, body, fields, &plan)
@@ -293,7 +293,7 @@ impl Set<'_> {
                 continue;
             }
             let path: Vec<Vec3> = clip.frames.iter().map(|p| crate::limb::World::of(m, p).at(arm)).collect();
-            let unit = r.height / 1.65;
+            let unit = r.unit();
             let off = crate::soft::swing(&path, clip.fps, 0.95 / unit.max(0.1).sqrt() * r.metre.sqrt(), 0.3, s.round);
             plan.sway
                 .push((hand, off.into_iter().map(|v| (v.with_y(0.0) * 0.6).clamp_length_max(0.06 * unit)).collect()));
@@ -451,7 +451,7 @@ pub fn hands(m: &Model, r: &Rig, c: &mut Clip, keys: &[Key], recorded: bool) -> 
             let i = keys.partition_point(|k| k.t <= t + 1e-4).clamp(1, keys.len().max(2) - 1) - 1;
             let j = (i + 1).min(keys.len() - 1);
             let u = if i == j { 0.0 } else { ((t - keys[i].t) / (keys[j].t - keys[i].t)).clamp(0.0, 1.0) };
-            let u = u * u * (3.0 - 2.0 * u);
+            let u = crate::limb::smooth(u);
             for &b in &bones {
                 p.local[b].r = shapes[i].local[b].r.slerp(shapes[j].local[b].r, u);
             }
@@ -464,7 +464,6 @@ pub fn hands(m: &Model, r: &Rig, c: &mut Clip, keys: &[Key], recorded: bool) -> 
 mod tests {
     use super::*;
     use crate::limb::World;
-    use glam::Quat;
 
     /// The whole way from keys to a motion, on the plain body and without a net.
     fn played(text: &str) -> (Model, Rig, Made) {
@@ -539,7 +538,7 @@ mod tests {
             let low = lowest(&r, &m, &made);
             assert!(low > 0.8, "{who}: the pelvis sinks to {low:.2} of its height");
             let w = World::of(&m, made.clip.frames.last().unwrap());
-            let left = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z)) * Vec3::X;
+            let left = r.facing() * Vec3::X;
             for x in ["shin", "foot"] {
                 let far = (w.at(r.roles[format!("{x}.l").as_str()]) - w.at(r.roles[format!("{x}.r").as_str()]))
                     .dot(left)

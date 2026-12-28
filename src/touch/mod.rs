@@ -172,7 +172,7 @@ impl Body {
 
     /// An arm is as thick as an arm; what is more than that is a sleeve, and a sleeve gives way.
     fn sleeves(&mut self, m: &Model, r: &Rig, rest: &[Vec<Vec3>]) {
-        let (w, unit) = (World::of(m, &m.rest()), r.height / 1.65);
+        let (w, unit) = (World::of(m, &m.rest()), r.unit());
         for i in 0..self.parts.len() {
             let flesh = if self.parts[i].name.ends_with("upper arm") {
                 0.05
@@ -201,7 +201,7 @@ impl Body {
 
     /// So does a wide jacket under the arms: people let them hang in it, and only a doll holds them off.
     fn jacket(&mut self, m: &Model, r: &Rig, rest: &[Vec<Vec3>]) {
-        let (w, unit) = (World::of(m, &m.rest()), r.height / 1.65);
+        let (w, unit) = (World::of(m, &m.rest()), r.unit());
         if let (Some(hips), Some(l), Some(r_)) = (r.get("hips"), r.get("arm.l"), r.get("arm.r"))
             && let Some(p) = self.parts.iter_mut().find(|p| p.bones.contains(&hips))
         {
@@ -559,7 +559,7 @@ impl Body {
         c: &Clip,
         known: &(dyn Fn(usize) -> Option<Vec<Poke>> + Sync),
     ) -> Vec<Vec<Poke>> {
-        let unit = r.height / 1.65;
+        let unit = r.unit();
         let sewn = self.sewn_in(m, r);
         c.frames
             .par_iter()
@@ -664,7 +664,7 @@ impl Body {
     }
 
     pub fn hits(&self, m: &Model, r: &Rig, c: &Clip) -> Vec<Hit> {
-        let unit = r.height / 1.65;
+        let unit = r.unit();
         let sewn = self.sewn_in(m, r);
         let per: Vec<Vec<Hit>> = c
             .frames

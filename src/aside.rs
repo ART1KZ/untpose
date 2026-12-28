@@ -96,7 +96,7 @@ impl Skirt {
 fn skirts(m: &Model, r: &Rig, b: &Body) -> Vec<Skirt> {
     let rest = World::of(m, &m.rest());
     let shape = b.shape(m, &m.rest());
-    let unit = r.height / 1.65;
+    let unit = r.unit();
     cloth::skirts(m, r, b)
         .into_iter()
         .map(|strips| {
@@ -158,7 +158,7 @@ pub struct Room {
 
 impl Room {
     pub fn of(m: &Model, r: &Rig, b: &Body) -> Room {
-        let (skirts, unit) = (skirts(m, r, b), r.height / 1.65);
+        let (skirts, unit) = (skirts(m, r, b), r.unit());
         if skirts.is_empty() {
             return Room { skirts, arms: Vec::new(), unit };
         }

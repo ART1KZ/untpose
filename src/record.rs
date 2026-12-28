@@ -263,7 +263,7 @@ fn palms(mo: &mut Motion) {
 /// How a clip moves its body, told for a body that faces +Z.
 pub fn of(m: &Model, r: &Rig, c: &Clip, from: f32, to: f32, fps: f32) -> Motion {
     let rest = World::of(m, &m.rest());
-    let turn = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z)).inverse();
+    let turn = r.facing().inverse();
     let hips = r.roles["hips"];
     // Bones that only share a turn with their neighbours have a number in their name; the ones that matter do not.
     let roles: Vec<(String, usize)> = r
@@ -274,7 +274,7 @@ pub fn of(m: &Model, r: &Rig, c: &Clip, from: f32, to: f32, fps: f32) -> Motion 
         .collect();
     let n = ((to - from) * fps).round() as usize + 1;
     let worlds: Vec<World> = (0..n).map(|f| World::of(m, &at(c, from + f as f32 / fps))).collect();
-    let face = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
+    let face = r.facing();
     let people: Vec<crate::near::Stand> = worlds
         .iter()
         .map(|w| crate::near::Stand { w, rest: &rest, r, face, k: r.hip_height, skull: crate::near::SKULL })

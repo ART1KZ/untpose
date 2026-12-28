@@ -70,7 +70,7 @@ pub fn unsnap(r: &Rig, c: &mut Clip) {
             let (qa, qz) = (c.frames[a].local[b].r, c.frames[z].local[b].r);
             for k in a + 1..z {
                 let u = (k - a) as f32 / (z - a) as f32;
-                c.frames[k].local[b].r = qa.slerp(qz, u * u * (3.0 - 2.0 * u));
+                c.frames[k].local[b].r = qa.slerp(qz, crate::limb::smooth(u));
             }
         }
     }

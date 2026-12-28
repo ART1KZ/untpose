@@ -372,8 +372,7 @@ pub fn stands(
 /// Two feet that stand at the same time do not share a place. The spots come from a person in other shoes: where the soles of this body would lie in each
 /// other there, both go aside by half of it, each to its own hip. Held to spots they do not fit on, the legs wind around each other or drag the pelvis away.
 fn make_room(r: &Rig, soles: &[Sole], w: &[World], stands: &mut [(usize, usize, usize, Vec3)]) {
-    let ([Some(left), Some(right)], unit) = ([0, 1].map(|k| soles.iter().find(|s| s.side == k)), r.height / 1.65)
-    else {
+    let ([Some(left), Some(right)], unit) = ([0, 1].map(|k| soles.iter().find(|s| s.side == k)), r.unit()) else {
         return;
     };
     // A foot has its neighbours before and after a step, so what one of them needs is seen again after the other.

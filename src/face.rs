@@ -1,6 +1,6 @@
 //! The face: moods that build up and fade, eyes that lead the head, blinking, and lips that follow a text.
 use crate::{
-    limb::World,
+    limb::{World, smooth},
     model::{Clip, Model, Pose},
     rig::Rig,
 };
@@ -290,11 +290,6 @@ impl Dice {
     }
 }
 
-fn ease(u: f32) -> f32 {
-    let u = u.clamp(0.0, 1.0);
-    u * u * (3.0 - 2.0 * u)
-}
-
 /// Seconds until a feeling is all over the face: surprise and joy jump, anger gathers, sadness sinks in.
 fn pace(mood: &str) -> f32 {
     match mood {
@@ -314,9 +309,9 @@ fn life(t: f32, rise: f32, anime: f32, seed: f32, rest: f32) -> f32 {
     if t <= 0.0 {
         return 0.0;
     }
-    let up = ease(t / rise);
+    let up = smooth(t / rise);
     let peak = 1.0 + 0.12 * (1.0 - (t / rise - 1.0).abs()).max(0.0);
-    let hold = 1.0 - rest * (1.0 - 0.6 * anime) * ease((t - rise * 2.0) / 0.9);
+    let hold = 1.0 - rest * (1.0 - 0.6 * anime) * smooth((t - rise * 2.0) / 0.9);
     let drift = 1.0 + (1.0 - anime * 0.7) * 0.05 * ((t * 1.7 + seed).sin() + (t * 2.9 + seed * 2.0).sin());
     up * peak * hold * drift
 }
@@ -482,7 +477,7 @@ pub fn act(
                     n as f32 * 2.3 + if mouth { 1.0 } else { 0.0 },
                     if mouth { 0.15 } else { 0.0 },
                 );
-                on * (1.0 - ease((t - next - lag) / fall))
+                on * (1.0 - smooth((t - next - lag) / fall))
                     * x.2
                     * big
                     * if mouth && talk {
@@ -545,7 +540,7 @@ pub fn act(
         // Eyes jump to the new spot; tiny jumps never stop.
         let mut look = [0.0f32; 2];
         for g in &gaze {
-            let u = ease((t - g.t) / 0.05);
+            let u = smooth((t - g.t) / 0.05);
             for k in 0..2 {
                 look[k] += (g.to[k] - look[k]) * u;
             }
@@ -637,11 +632,11 @@ fn closed(blinks: &[f32], t: f32) -> f32 {
         let v = if d < 0.0 {
             0.0
         } else if d < down {
-            ease(d / down)
+            smooth(d / down)
         } else if d < down + hold {
             1.0
         } else {
-            1.0 - ease((d - down - hold) / up)
+            1.0 - smooth((d - down - hold) / up)
         };
         close = close.max(v * if n % 5 == 3 { 0.7 } else { 1.0 });
     }
@@ -655,8 +650,8 @@ fn mouth(speech: &[(f32, f32, Sound)], t: f32) -> ([f32; 5], f32) {
     for (a, b, s) in speech {
         let w = ((t - (a - 0.05)) / 0.06).min((b + 0.05 - t) / 0.06).clamp(0.0, 1.0);
         match s {
-            Sound::Vowel(v) => open[*v] = open[*v].max(ease(w)),
-            Sound::Closed => shut = shut.max(ease(w)),
+            Sound::Vowel(v) => open[*v] = open[*v].max(smooth(w)),
+            Sound::Closed => shut = shut.max(smooth(w)),
             Sound::Other => {}
         }
     }

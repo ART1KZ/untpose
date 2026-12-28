@@ -1,6 +1,10 @@
 //! Things that are lifted and go with the hands.
 use super::plan::Plan;
-use crate::{limb::World, model::Clip, model::Model};
+use crate::{
+    limb::{World, smooth},
+    model::Clip,
+    model::Model,
+};
 use glam::{Quat, Vec3};
 
 /// What is lifted off its place goes with the hands that hold it: its own way says only where it is meant to go. Two hands also turn it.
@@ -47,15 +51,11 @@ impl Carried {
     pub fn go(&self, m: &Model, c: &mut Clip, plan: &Plan, unit: f32, all: f32) {
         let n = self.home.len();
         let soft = 0.2 * c.fps;
-        let ease = |x: f32| {
-            let u = x.clamp(0.0, 1.0);
-            u * u * (3.0 - 2.0 * u)
-        };
         let mut off: Vec<(Vec3, Vec3)> = (0..n)
             .map(|f| {
                 let u = all
-                    * ease((f as f32 - self.from as f32) / soft)
-                    * if self.to == usize::MAX { 1.0 } else { ease((self.to as f32 - f as f32) / soft) };
+                    * smooth((f as f32 - self.from as f32) / soft)
+                    * if self.to == usize::MAX { 1.0 } else { smooth((self.to as f32 - f as f32) / soft) };
                 if u <= 0.0 {
                     return Default::default();
                 }

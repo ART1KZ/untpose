@@ -5,6 +5,12 @@ use crate::{
 };
 use glam::{Mat4, Quat, Vec3};
 
+/// From 0 to 1 without a jerk at either end, and still before and after.
+pub fn smooth(u: f32) -> f32 {
+    let u = u.clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
+}
+
 #[derive(Default)]
 pub struct World {
     pub m: Vec<Mat4>,
@@ -104,7 +110,7 @@ pub fn close_loop(c: &mut Clip) {
     let last = c.frames[n - 1].clone();
     for f in n - k..n {
         let u = (f + k + 1 - n) as f32 / k as f32;
-        let u = u * u * (3.0 - 2.0 * u);
+        let u = smooth(u);
         for (i, l) in c.frames[f].local.iter_mut().enumerate() {
             let gap = last.local[i].r.inverse() * first.local[i].r;
             l.r = (l.r * Quat::IDENTITY.slerp(gap, u)).normalize();

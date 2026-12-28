@@ -1,7 +1,7 @@
 //! Things that stand in the room: a bench, a step, a wall, the edge of a roof. All of them are boxes, which is enough for a body: it
 //! stands on their tops, sits on them, holds on to them and does not go through them.
 use crate::{
-    limb::World,
+    limb::{World, smooth},
     model::{Mesh, Model, Node, Trs, main_bone},
     rig::Rig,
 };
@@ -72,7 +72,7 @@ impl Block {
         for to in &self.path {
             if t <= to.0 {
                 let u = ((t - from.0) / (to.0 - from.0).max(1e-3)).clamp(0.0, 1.0);
-                let u = u * u * (3.0 - 2.0 * u);
+                let u = smooth(u);
                 (b.middle, b.turn) = (from.1.lerp(to.1, u), from.2.slerp(to.2, u));
                 return b;
             }
@@ -294,7 +294,7 @@ pub fn recall(m: &mut Model, blocks: Vec<Block>) {
 pub fn place(m: &Model, r: &Rig, all: &[Wish], start: [f32; 2], zero: f32) -> Result<Vec<Block>, String> {
     let rest = World::of(m, &m.rest());
     let hips = rest.at(r.roles["hips"]);
-    let turn = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
+    let turn = r.facing();
     let k = r.hip_height;
     let mut out: Vec<Block> = Vec::new();
     for w in all {

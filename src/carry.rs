@@ -63,7 +63,7 @@ pub fn carry(body_file: &Path, thing_file: &Path, out: &Path, m: &Model, r: &Rig
     }
 
     // How it lies: without a word as in its file, where things look at +Z just as people do.
-    let turn = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
+    let turn = r.facing();
     // In a hand it lies across the palm, its top at the thumb and its front away from the palm, as a phone or a cup does.
     let palm = ['l', 'r']
         .into_iter()
@@ -84,7 +84,7 @@ pub fn carry(body_file: &Path, thing_file: &Path, out: &Path, m: &Model, r: &Rig
             .ok_or("--along and --face point the same way: nothing can lie like that")?;
         basis(along, face) * basis(axis, broad).inverse()
     };
-    let metre = if (1.2..=2.6).contains(&(r.height / r.metre)) { r.metre } else { r.height / 1.65 };
+    let metre = if (1.2..=2.6).contains(&(r.height / r.metre)) { r.metre } else { r.unit() };
     let size = w.long.map_or(1.0, |l| l / long) * metre;
     let shape: Vec<Vec3> = points.iter().map(|p| lies * *p * size).collect();
     let (lo, hi) = shape.iter().fold((Vec3::MAX, Vec3::MIN), |b, p| (b.0.min(*p), b.1.max(*p)));

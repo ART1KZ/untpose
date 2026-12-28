@@ -2,7 +2,15 @@
 use super::plan::{Axis, Plan, Point, Stand, Wall};
 use super::{between, solve};
 use crate::{
-    feet, field::Fields, limb::World, model::Clip, model::Model, model::Pose, rig::Rig, room::Ground, touch::Body,
+    feet,
+    field::Fields,
+    limb::{World, smooth},
+    model::Clip,
+    model::Model,
+    model::Pose,
+    rig::Rig,
+    room::Ground,
+    touch::Body,
 };
 use glam::Vec3;
 
@@ -23,7 +31,7 @@ pub fn solve_loop(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields
     long.frames.extend(c.frames.iter().cloned());
     long.frames.extend(c.frames[1..=extra].iter().map(|p| moved(p, gone)));
     let mut p = Plan::default();
-    p.stand(feet::stands(m, r, &long, &[], &[]), &Ground::of(m, r), r.height / 1.65);
+    p.stand(feet::stands(m, r, &long, &[], &[]), &Ground::of(m, r), r.unit());
     // The same step on both ends of the loop stands on the same spot.
     let world = |v: Vec3| {
         let w = World::of(m, &c.frames[0]);
@@ -185,7 +193,7 @@ pub fn solve_long(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields
         let z = (a + PIECE).min(n);
         let mut piece = c.with(source[a..z].to_vec());
         let mut plan = Plan { before: 0.0, ..Default::default() };
-        plan.stand(feet::stands(m, r, &piece, &[], &[]), &Ground::of(m, r), r.height / 1.65);
+        plan.stand(feet::stands(m, r, &piece, &[], &[]), &Ground::of(m, r), r.unit());
         for x in solve(m, r, &mut piece, body, fields, &plan) {
             if !notes.contains(&x) {
                 notes.push(x);
@@ -194,7 +202,7 @@ pub fn solve_long(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields
         for (k, p) in piece.frames.into_iter().enumerate() {
             // Where two pieces overlap one fades into the other.
             let u = if a == 0 || k >= over { 1.0 } else { k as f32 / over as f32 };
-            c.frames[a + k] = if u < 1.0 { between(&c.frames[a + k], &p, u * u * (3.0 - 2.0 * u)) } else { p };
+            c.frames[a + k] = if u < 1.0 { between(&c.frames[a + k], &p, smooth(u)) } else { p };
         }
         if z == n {
             return notes;

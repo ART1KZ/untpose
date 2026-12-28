@@ -25,11 +25,7 @@ fn act(m: &Model, r: &Rig, keys: &str) -> (Clip, Vec<String>, Body) {
     let marks: Vec<usize> = s.keys.iter().map(|k| ((k.t - s.keys[0].t) * 30.0).round() as usize).collect();
     let mut p = plan(m, r, &s.keys, &marks, Vec3::from(mo[0].root[0]), None, false);
     p.within_reach(m, r, &c, &body, &fields);
-    p.stand(
-        feet::stands(m, r, &c, &[], &crate::fill::told(&s.keys, c.frames.len())),
-        &Ground::of(m, r),
-        r.height / 1.65,
-    );
+    p.stand(feet::stands(m, r, &c, &[], &crate::fill::told(&s.keys, c.frames.len())), &Ground::of(m, r), r.unit());
     let notes = solve(m, r, &mut c, &body, &fields, &p);
     (c, notes, body)
 }
@@ -144,11 +140,7 @@ fn the_same_pelvis_in_two_keys_stays() {
     let body = Body::of(&m, &r);
     let fields = Fields::of(&m, &r, &body);
     let mut p = plan(&m, &r, &k, &[0, 30], Vec3::from(mo[0].root[0]), None, false);
-    p.stand(
-        feet::stands(&m, &r, &c, &[], &crate::fill::told(&k, c.frames.len())),
-        &Ground::of(&m, &r),
-        r.height / 1.65,
-    );
+    p.stand(feet::stands(&m, &r, &c, &[], &crate::fill::told(&k, c.frames.len())), &Ground::of(&m, &r), r.unit());
     solve(&m, &r, &mut c, &body, &fields, &p);
     let at = |f: usize| World::of(&m, &c.frames[f]).at(hips);
     let far = (0..=30).map(|f| at(f).distance(at(0))).fold(0.0, f32::max);
@@ -199,11 +191,7 @@ fn a_loop_has_no_seam() {
     let body = Body::of(&m, &r);
     let fields = Fields::of(&m, &r, &body);
     let mut p = plan(&m, &r, &s.keys, &[0, 30, 60], Vec3::from(mo[0].root[0]), None, false);
-    p.stand(
-        feet::stands(&m, &r, &c, &[], &crate::fill::told(&s.keys, c.frames.len())),
-        &Ground::of(&m, &r),
-        r.height / 1.65,
-    );
+    p.stand(feet::stands(&m, &r, &c, &[], &crate::fill::told(&s.keys, c.frames.len())), &Ground::of(&m, &r), r.unit());
     solve_round(&m, &r, &mut c, &body, &fields, &p);
     assert!(crate::limb::is_loop(&c));
     let hand = r.get("hand.r").unwrap();
@@ -261,7 +249,7 @@ fn a_sole_lies_flat_on_a_wall_beside_the_body() {
             ),
         );
         let (bone, rest) = (r.get(near).unwrap(), World::of(&m, &m.rest()));
-        let turn = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
+        let turn = r.facing();
         let up = rest.rot(bone).inverse() * Vec3::Y;
         let sole = feet::soles(&m, &r).iter().find(|s| s.limb[2] == bone).unwrap();
         let at: Vec<(Vec3, Vec3)> = (12..=18)
@@ -325,7 +313,7 @@ fn laid(m: &Model, r: &Rig, keys: &str) -> (Clip, Plan, Body) {
     let marks: Vec<usize> = k.iter().map(|x| ((x.t - k[0].t) * 30.0).round() as usize).collect();
     let mut p = plan(m, r, &k, &marks, Vec3::from(mo[0].root[0]), None, false);
     p.lays = lays(m, r, &body, &k, &marks);
-    p.stand(feet::stands(m, r, &c, &[], &crate::fill::told(&k, c.frames.len())), &Ground::of(m, r), r.height / 1.65);
+    p.stand(feet::stands(m, r, &c, &[], &crate::fill::told(&k, c.frames.len())), &Ground::of(m, r), r.unit());
     solve(m, r, &mut c, &body, &fields, &p);
     (c, p, body)
 }

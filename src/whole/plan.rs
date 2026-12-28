@@ -1,8 +1,20 @@
 //! What a motion has to do: the wishes of the keys, of standing feet and of hands that lie somewhere.
 use super::chain_up;
 use crate::{
-    feet, field::Fields, field::bit, hand::Hand, limb::World, model::Clip, model::Model, prop::Prop, rest, rig::Rig,
-    room::Ground, solve::Key, touch::Body, touch::Kind,
+    feet,
+    field::Fields,
+    field::bit,
+    hand::Hand,
+    limb::{World, smooth},
+    model::Clip,
+    model::Model,
+    prop::Prop,
+    rest,
+    rig::Rig,
+    room::Ground,
+    solve::Key,
+    touch::Body,
+    touch::Kind,
 };
 use glam::{Quat, Vec3};
 use rayon::prelude::*;
@@ -155,7 +167,7 @@ impl Plan {
                 let sole = heel.to.with_y(0.0).distance(ball.to.with_y(0.0));
                 for f in a + 1..b {
                     let u = ((f as f32 - from) / long).clamp(0.0, 1.0);
-                    let s = u * u * (3.0 - 2.0 * u);
+                    let s = smooth(u);
                     // Up before it goes over an edge, and down only behind it.
                     let rise = ball_to.y - ball.to.y;
                     let h = if rise > 0.0 { (s * 2.0).min(1.0) } else { ((s - 0.5) * 2.0).max(0.0) };
@@ -208,10 +220,6 @@ impl Plan {
         if told.iter().all(|x| x.1.length() < 0.04 * r.hip_height) {
             return;
         }
-        let smooth = |u: f32| {
-            let u = u.clamp(0.0, 1.0);
-            u * u * (3.0 - 2.0 * u)
-        };
         let fade = |x: &(usize, Vec3), f: usize| x.1 * (1.0 - smooth(x.0.abs_diff(f) as f32 / (0.33 * c.fps)));
         let next = |f: usize| marks.iter().find(|k| **k > f).copied();
         let off: Vec<Vec3> = (0..c.frames.len())
@@ -245,7 +253,7 @@ impl Plan {
             let (a, b) = (w[0], w[1]);
             let ease = |f: usize| {
                 let u = (f - a) as f32 / (b - a) as f32;
-                u * u * (3.0 - 2.0 * u)
+                smooth(u)
             };
             for (role, weight) in [("hips", 12.0), ("hand.l", 10.0), ("hand.r", 10.0), ("head", 6.0)] {
                 let Some(bone) = r.get(role) else { continue };
@@ -298,7 +306,7 @@ impl Plan {
     /// The numbers of the keys are those of an average person. Where the arm of this body is shorter, the hand goes as far
     /// as it goes in that direction; the trunk does not bend double for a few centimetres nobody meant.
     pub fn within_reach(&mut self, m: &Model, r: &Rig, c: &Clip, body: &Body, fields: &Fields) {
-        let (rest, unit) = (World::of(m, &m.rest()), r.height / 1.65);
+        let (rest, unit) = (World::of(m, &m.rest()), r.unit());
         let limbs: Vec<[usize; 3]> = [
             ["arm.l", "forearm.l", "hand.l"],
             ["arm.r", "forearm.r", "hand.r"],
@@ -519,7 +527,7 @@ pub fn lays(m: &Model, r: &Rig, body: &Body, keys: &[Key], marks: &[usize]) -> V
                         {
                             for g in end + 1..*f {
                                 let u = (g - end) as f32 / (*f - end) as f32;
-                                out.push((g, g, was.toward(&l, u * u * (3.0 - 2.0 * u))));
+                                out.push((g, g, was.toward(&l, smooth(u))));
                             }
                         }
                         open = Some(out.len());
@@ -540,7 +548,7 @@ pub fn lays(m: &Model, r: &Rig, body: &Body, keys: &[Key], marks: &[usize]) -> V
 pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thing: Option<usize>, apart: bool) -> Plan {
     let rest = World::of(m, &m.rest());
     let hips = r.roles["hips"];
-    let turn = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
+    let turn = r.facing();
     let floor = rest.at(hips).y - r.hip_height;
     let to = Reader { m, r, rest, hips, turn, k: r.hip_height, floor, start };
     let mut p = Plan { apart, ..Default::default() };
@@ -852,7 +860,7 @@ impl Reader<'_> {
         for x in told.windows(2) {
             for f in x[0].0 + 1..x[1].0 {
                 let u = (f - x[0].0) as f32 / (x[1].0 - x[0].0) as f32;
-                p.blades.push((f, node, x[0].1.slerp(x[1].1, u * u * (3.0 - 2.0 * u))));
+                p.blades.push((f, node, x[0].1.slerp(x[1].1, smooth(u))));
             }
         }
     }
@@ -883,7 +891,7 @@ impl Reader<'_> {
             for f in x[0].0..x[1].0 {
                 let u = (f - x[0].0) as f32 / (x[1].0 - x[0].0) as f32;
                 let near = (u.min(1.0 - u) * 4.0).min(1.0);
-                p.looks.push((f, [x[0].1, x[1].1], u * u * (3.0 - 2.0 * u), 2.5 - 1.7 * near));
+                p.looks.push((f, [x[0].1, x[1].1], smooth(u), 2.5 - 1.7 * near));
             }
         }
         if let Some(x) = looks.last() {

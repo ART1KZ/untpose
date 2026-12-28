@@ -1,7 +1,7 @@
 //! What nobody asks for and everybody misses: breath, and shoulders that rise with fear and sink with relief.
 use crate::{
     hand::Hand,
-    limb::{self, World},
+    limb::{self, World, smooth},
     model::{Clip, Model},
     rig::Rig,
     solve::Key,
@@ -59,7 +59,7 @@ pub fn shoulders(keys: &[Key], marks: &[usize], n: usize, fps: f32) -> Vec<[f32;
             told.windows(2).fold(first.1, |now, x| {
                 let long = (x[1].0 - x[0].0).min(0.33 * fps).max(1.0);
                 let u = ((f as f32 - (x[1].0 - long)) / long).clamp(0.0, 1.0);
-                let u = u * u * (3.0 - 2.0 * u);
+                let u = smooth(u);
                 [0, 1].map(|i| now[i] + (x[1].1[i] - now[i]) * u)
             })
         })
@@ -68,19 +68,15 @@ pub fn shoulders(keys: &[Key], marks: &[usize], n: usize, fps: f32) -> Vec<[f32;
 
 /// How full the lungs are, frame by frame: 0 is the rest between two quiet breaths, 1 a chest full of air, below 0 pressed out.
 fn lungs(all: &[Breath], n: usize, fps: f32) -> Vec<f32> {
-    let ease = |x: f32| {
-        let x = x.clamp(0.0, 1.0);
-        x * x * (3.0 - 2.0 * x)
-    };
     // In is quicker than out, and after out comes a rest.
     let wave = |t: f32, long: f32, low: f32, high: f32| {
         let u = (t / long).fract();
-        low + (high - low) * if u < 0.38 { ease(u / 0.38) } else { 1.0 - ease((u - 0.38) / 0.47) }
+        low + (high - low) * if u < 0.38 { smooth(u / 0.38) } else { 1.0 - smooth((u - 0.38) / 0.47) }
     };
     let one = |kind: &str, s: f32, from: f32, t: f32| -> f32 {
         // Whatever comes goes on from where the breath was.
-        let on = |to: f32, long: f32| from + (to - from) * ease(t / long);
-        let into = |x: f32| from + (x - from) * ease(t / 0.3);
+        let on = |to: f32, long: f32| from + (to - from) * smooth(t / long);
+        let into = |x: f32| from + (x - from) * smooth(t / 0.3);
         match kind {
             "deep" => into(wave(t, 4.6, 0.0, 0.85 * s)),
             "fast" => into(wave(t, 1.5, 0.0, 0.6 * s)),
@@ -97,7 +93,7 @@ fn lungs(all: &[Breath], n: usize, fps: f32) -> Vec<f32> {
                 if t < 0.7 {
                     on(0.8 * s, 0.7)
                 } else {
-                    let u = ease((t - 0.7) / 1.6);
+                    let u = smooth((t - 0.7) / 1.6);
                     0.8 * s + (-0.3 * s - 0.8 * s) * u
                 }
             }
@@ -109,16 +105,16 @@ fn lungs(all: &[Breath], n: usize, fps: f32) -> Vec<f32> {
                     let left = 0.75 - 0.6 * u / 1.45;
                     into(s * (left + 0.42 * (1.0 - u / 2.2) * (1.0 - k).powi(2) - 0.12))
                 } else {
-                    s * (0.03 + 0.72 * ease((u - 1.45) / 0.4))
+                    s * (0.03 + 0.72 * smooth((u - 1.45) / 0.4))
                 }
             }
             "sob" => {
                 let u = t % 2.2;
                 if u < 0.7 {
                     let k = (u / 0.23).floor();
-                    into(0.25 * s * (k + ease((u - k * 0.23) / 0.12)))
+                    into(0.25 * s * (k + smooth((u - k * 0.23) / 0.12)))
                 } else {
-                    0.75 * s * (1.0 - ease((u - 0.7) / 1.2))
+                    0.75 * s * (1.0 - smooth((u - 0.7) / 1.2))
                 }
             }
             _ => into(wave(t, 3.8, 0.0, 0.4 * s)),
@@ -158,10 +154,6 @@ fn lungs(all: &[Breath], n: usize, fps: f32) -> Vec<f32> {
 /// A quiet breath goes through the nose.
 pub fn lips(all: &[Breath], n: usize, fps: f32) -> Vec<[f32; 2]> {
     let full = lungs(all, n, fps);
-    let ramp = |x: f32| {
-        let x = x.clamp(0.0, 1.0);
-        x * x * (3.0 - 2.0 * x)
-    };
     // Who laughs keeps the mouth open: shut and opened again with every push of air it would clap.
     let laughs = |f: usize| all.iter().rev().find(|b| b.t <= f as f32 / fps).is_some_and(|b| b.breath == "laugh");
     (0..n)
@@ -171,7 +163,7 @@ pub fn lips(all: &[Breath], n: usize, fps: f32) -> Vec<[f32; 2]> {
             }
             let (a, z) = (f.saturating_sub(2), (f + 2).min(n - 1));
             let flow = (full[z] - full[a]) * fps / (z - a).max(1) as f32;
-            [ramp((flow - 0.55) / 0.8), ramp((-flow - 0.42) / 0.35)]
+            [smooth((flow - 0.55) / 0.8), smooth((-flow - 0.42) / 0.35)]
         })
         .collect()
 }

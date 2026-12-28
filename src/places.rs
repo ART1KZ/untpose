@@ -1,7 +1,7 @@
 //! Places on a body by name, so that a hand can be told to lie on the belly instead of at a point somewhere in front of it.
 use crate::{
     hand::Hand,
-    limb::World,
+    limb::{World, smooth},
     model::Model,
     rig::Rig,
     solve::Key,
@@ -256,8 +256,7 @@ pub fn find(m: &Model, r: &Rig, keys: &mut [Key]) -> Result<(), String> {
             let mid = if near.is_empty() { at } else { (mid.0 + mid.1) * 0.5 };
             // The front of what stands in the room is the side the body is on.
             let here = Vec3::from(k.hips.unwrap_or([start[0], 1.0, start[1]])) - Vec3::new(start[0], 0.0, start[1]);
-            let here = rest.at(r.roles["hips"]).with_y(r.floor)
-                + glam::Quat::from_rotation_y(r.forward.x.atan2(r.forward.z)) * here * r.hip_height;
+            let here = rest.at(r.roles["hips"]).with_y(r.floor) + r.facing() * here * r.hip_height;
             let toward = block.map(|b| {
                 let d = here - b.middle;
                 let d = Vec3::new(d.x, 0.0, d.z);
@@ -315,7 +314,7 @@ pub fn find(m: &Model, r: &Rig, keys: &mut [Key]) -> Result<(), String> {
             let bone = if block.is_some() { node } else { holder(m, r, node) };
             let stood = block.map_or(rest.m[bone], |b| glam::Mat4::from_rotation_translation(b.turn, b.middle));
             let q = block.map_or(rest.rot(bone), |b| b.turn).inverse();
-            let turn = glam::Quat::from_rotation_y(r.forward.x.atan2(r.forward.z)).inverse();
+            let turn = r.facing().inverse();
             *spot = Some(Found {
                 node,
                 bone,
@@ -479,7 +478,7 @@ impl Lay {
         let (a, e, h) = (w.at(self.arm[0]), w.at(self.arm[1]), w.at(self.hand));
         let wrist = w.m[self.bone].transform_point3(self.spot) + h - w.m[self.hand].transform_point3(self.at);
         let u = ((wrist.distance(a) - (a.distance(e) + e.distance(h)) * 0.97) / (0.05 * unit) + 0.6).clamp(0.0, 1.0);
-        u * u * (3.0 - 2.0 * u)
+        smooth(u)
     }
 
     /// Where a hand is that does nothing. The numbers are those of fourteen recorded people: the elbow is bent by 14 degrees, the arm is
@@ -513,7 +512,7 @@ impl Lay {
         let bone = joints.iter().find_map(|j| r.get(j))?;
         let rest = World::of(m, &m.rest());
         let shape = body.shape(m, &m.rest());
-        let turn = glam::Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
+        let turn = r.facing();
         let k = r.hip_height;
         // Arms of real files hang a little lower than those of the plain body: a place on an arm turns with it.
         let arm = joints[0].contains("arm") || joints[0].starts_with("hand");

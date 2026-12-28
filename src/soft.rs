@@ -138,7 +138,7 @@ pub fn settle(m: &Model, r: &Rig, c: &mut Clip, looped: bool, amount: f32) -> us
                 && p.local[i].t.distance(c.frames[0].local[i].t) < 1e-5
         })
     };
-    let unit = r.height / 1.65;
+    let unit = r.unit();
     let all: Vec<Lump> = lumps(m, r, unit).into_iter().filter(|l| still(l.bone)).collect();
     if all.is_empty() {
         return 0;

@@ -300,7 +300,7 @@ impl Figure {
     pub fn of(m: &Model, r: &Rig, b: &Body, fields: &Fields, lays: &[(usize, usize, crate::places::Lay)]) -> Figure {
         let rest = m.rest();
         let w = World::of(m, &rest);
-        let unit = r.height / 1.65;
+        let unit = r.unit();
         let hips = r.roles["hips"];
         let joints = joints(m, r, &w);
         let chain = (0..m.nodes.len())

@@ -2,7 +2,7 @@
 use crate::{
     aside,
     field::{Fields, Near, Placed, bit},
-    limb::World,
+    limb::{World, smooth},
     model::{Clip, Model, Pose},
     rig::Rig,
     room::Ground,
@@ -751,7 +751,7 @@ impl<'a> Wear<'a> {
                 (t.t * s, t.r)
             })
             .collect();
-        let unit = r.height / 1.65;
+        let unit = r.unit();
         // A fringe keeps the shape it was drawn with, hair down to the waist only hangs.
         let hold: Vec<f32> = ch
             .iter()
@@ -910,7 +910,7 @@ impl<'a> Wear<'a> {
             .map(|f| {
                 let t = (f as f32 / sheet::DRESSING as f32).min(1.0);
                 let mut w = World::default();
-                w.between(m, &start, first, t * t * (3.0 - 2.0 * t));
+                w.between(m, &start, first, smooth(t));
                 w
             })
             .collect()
@@ -1160,7 +1160,7 @@ mod tests {
                         &mut p,
                         &w,
                         thigh,
-                        Quat::from_rotation_x(-(t * t * (3.0 - 2.0 * t)) * angle.to_radians()) * w.rot(thigh),
+                        Quat::from_rotation_x(-(smooth(t)) * angle.to_radians()) * w.rot(thigh),
                     );
                     p
                 })
@@ -1192,7 +1192,7 @@ mod tests {
             (0..80)
                 .map(|f| {
                     let t = (f as f32 / 25.0).min((70 - f.min(70)) as f32 / 25.0).min(1.0);
-                    let t = t * t * (3.0 - 2.0 * t);
+                    let t = smooth(t);
                     let mut p = m.rest();
                     let w = World::of(&m, &p);
                     crate::limb::set_rot(
@@ -1253,7 +1253,7 @@ mod tests {
         let high = World::of(&m, &m.rest()).at(hips).y - r.floor;
         let sits = |f: usize| {
             let t = (f as f32 / 25.0).min(1.0);
-            let t = t * t * (3.0 - 2.0 * t);
+            let t = smooth(t);
             let mut p = m.rest();
             let w = World::of(&m, &p);
             p.local[hips].t += m.nodes[hips].parent.map_or(Quat::IDENTITY, |k| w.rot(k)).inverse()
@@ -1315,10 +1315,7 @@ mod tests {
                         let t = (f as f32 / 25.0).min(1.0);
                         let mut p = m.rest();
                         let w = World::of(&m, &p);
-                        let turn = Quat::from_axis_angle(
-                            Vec3::Y.cross(r.forward),
-                            (t * t * (3.0 - 2.0 * t) * lean).to_radians(),
-                        );
+                        let turn = Quat::from_axis_angle(Vec3::Y.cross(r.forward), (smooth(t) * lean).to_radians());
                         crate::limb::set_rot(&m, &mut p, &w, hips, turn * w.rot(hips));
                         // The legs stay where they are.
                         for l in &r.legs {

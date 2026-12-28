@@ -1,6 +1,6 @@
 //! Walking for any number of legs: the order of the steps, the swing of the body, and feet that hold the ground.
 use crate::{
-    limb::World,
+    limb::{World, smooth},
     model::{Clip, Model, Pose, main_bone},
     rig::Rig,
 };
@@ -124,7 +124,7 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
                 base + fwd * travel * (0.5 - u / stand)
             } else {
                 let s = (u - stand) / (1.0 - stand);
-                let e = s * s * (3.0 - 2.0 * s);
+                let e = smooth(s);
                 let up = (s * std::f32::consts::PI).sin().powf(0.8) * (1.0 - 0.25 * s);
                 base + fwd * travel * (e - 0.5)
                     + Vec3::Y

@@ -119,10 +119,7 @@ impl<'a> Setup<'a> {
         let long = if plan.apart { 0.0 } else { (0.17 * c.fps).powi(4) as f64 };
         let root_stay = (0.8f32 / unit).powi(2) as f64;
         let head = r.get("head").map(|h| (h, rest.rot(h).inverse() * r.forward));
-        let ribs = r
-            .get("upperchest")
-            .or(r.get("chest"))
-            .map(|c| (c, rest.rot(c).inverse() * Quat::from_rotation_y(r.forward.x.atan2(r.forward.z))));
+        let ribs = r.get("upperchest").or(r.get("chest")).map(|c| (c, rest.rot(c).inverse() * r.facing()));
         let above = head.map_or(0, |(h, _)| {
             let c = &b.chain[h];
             let top = ribs.and_then(|x| c.iter().position(|j| b.joints[*j].node == x.0));
