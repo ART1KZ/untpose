@@ -3,7 +3,6 @@
 //! Space: metres of a person whose pelvis stands at 1.0. +Y up, +Z forward, +X to the left of the body.
 use glam::{Mat3, Quat, Vec3};
 use serde::Deserialize;
-use std::collections::BTreeMap;
 
 /// Name, parent, rest offset from the pelvis, stiffness about the bone's x, y and z axes.
 const BODY: [(&str, usize, [f32; 3], [f32; 3]); 22] = [
@@ -70,9 +69,9 @@ pub struct Key {
     #[serde(rename = "hand.l")] pub hand_l: Option<[f32; 3]>, #[serde(rename = "hand.r")] pub hand_r: Option<[f32; 3]>,
     /// A place on the own body the hand lies on: it wins over a point in the room.
     #[serde(rename = "touch.l")] pub touch_l: Option<String>, #[serde(rename = "touch.r")] pub touch_r: Option<String>,
-    /// A place on a thing the body carries, found on the model: see `places::find`.
     /// The hand got here along the skin, without leaving it: "~cheek".
     #[serde(skip)] pub slid: [bool; 2],
+    /// A place on a thing the body carries, found on the model: see `places::find`.
     #[serde(skip)] pub spot_l: Option<crate::places::Found>, #[serde(skip)] pub spot_r: Option<crate::places::Found>,
     #[serde(rename = "elbow.l")] pub elbow_l: Option<[f32; 3]>, #[serde(rename = "elbow.r")] pub elbow_r: Option<[f32; 3]>,
     #[serde(rename = "knee.l")] pub knee_l: Option<[f32; 3]>, #[serde(rename = "knee.r")] pub knee_r: Option<[f32; 3]>,
@@ -106,7 +105,7 @@ enum Goal { Point(usize, Vec3, f32), Axis(usize, Vec3, Vec3, f32),
     Lay(usize, Vec3, f32), Turn(usize, Vec3, Vec3, f32) }
 
 #[derive(Clone)]
-pub struct Solved { pub root: Vec3, pub world: [Quat; N], #[cfg_attr(not(test), allow(dead_code))] pub pos: [Vec3; N], #[cfg_attr(not(test), allow(dead_code))] pub misses: BTreeMap<&'static str, f32>,
+pub struct Solved { pub root: Vec3, pub world: [Quat; N],
     /// Joints whose place and joints whose turn the key speaks about.
     pub points: Vec<&'static str>, pub turns: Vec<&'static str>, pub heading: bool }
 
@@ -168,7 +167,10 @@ fn forward(root: Vec3, local: &[Quat; N]) -> ([Quat; N], [Vec3; N]) {
 
 /// Damped least squares over all joints at once, so the whole body takes part in every reach. With `from`, a pose that was
 /// already thought of, it changes only what the key wants different; without it the rest of the body stands at ease.
-pub fn solve(k: &Key, from: Option<(Vec3, &[Quat])>) -> Solved {
+pub fn solve(k: &Key, from: Option<(Vec3, &[Quat])>) -> Solved { reach(k, from).0 }
+
+/// The pose, where every joint is in it, and what was wanted of it.
+fn reach(k: &Key, from: Option<(Vec3, &[Quat])>) -> (Solved, [Vec3; N], Vec<Goal>) {
     let mut goals = goals(k);
     let mut root = k.hips.map(Vec3::from).or(from.map(|s| s.0)).unwrap_or(Vec3::Y);
     let look = match &k.look { Some(Look::Point(p)) => Some(Vec3::from(*p)), _ => None };
@@ -295,10 +297,8 @@ pub fn solve(k: &Key, from: Option<(Vec3, &[Quat])>) -> Solved {
         if step > 8 && big < 2e-3 { break; }
     }
     let (world, pos) = forward(root, &local);
-    let mut misses = BTreeMap::new();
-    for g in &goals { if let Goal::Point(j, t, 1.0..) = g { let e = t.distance(pos[*j]); if e > 0.02 { misses.insert(BODY[*j].0, e); } } }
     let (points, turns) = asked(k);
-    Solved { root, world, pos, misses, points, turns, heading: k.heading().is_some() }
+    (Solved { root, world, points, turns, heading: k.heading().is_some() }, pos, goals)
 }
 
 /// The hands and feet a key speaks about, by place and by turn: the motion brain learned these, together with the pelvis,
@@ -367,19 +367,24 @@ pub fn head_way(ahead: Vec3, to: Vec3) -> Vec3 {
 mod tests {
     use super::*;
 
+    /// The joints that end more than two centimetres from where the key wants them.
+    fn missed(k: &Key) -> Vec<&'static str> {
+        let (_, pos, goals) = reach(k, None);
+        goals.iter().filter_map(|g| match g { Goal::Point(j, to, 1.0..) if to.distance(pos[*j]) > 0.02 => Some(BODY[*j].0), _ => None }).collect()
+    }
+
     #[test]
     fn reaches_what_it_is_asked_for() {
         let foot = |x, z| Some(Foot { at: [x, z], yaw: 0.0, heel: 0.0, side: 0.0, up: 0.0, on: 0.0 });
         let k = Key { hips: Some([0.0, 0.85, 0.0]), foot_l: foot(0.1, 0.25), foot_r: foot(-0.1, -0.2), hand_r: Some([-0.05, 1.3, 0.5]), ..Key::default() };
-        let s = solve(&k, None);
-        assert!(s.misses.is_empty(), "{:?}", s.misses);
+        assert!(missed(&k).is_empty(), "{:?}", missed(&k));
     }
 
     #[test]
     fn knees_never_bend_backwards() {
         let k = Key { hips: Some([0.0, 0.6, 0.0]), foot_l: Some(Foot { at: [0.1, 0.0], yaw: 0.0, heel: 0.0, side: 0.0, up: 0.0, on: 0.0 }), foot_r: Some(Foot { at: [-0.1, 0.0], yaw: 0.0, heel: 0.0, side: 0.0, up: 0.0, on: 0.0 }), ..Key::default() };
-        let s = solve(&k, None);
-        for side in ["l", "r"] { assert!(s.pos[id(&format!("shin.{side}"))].z > s.pos[id(&format!("foot.{side}"))].z); }
+        let (_, pos, _) = reach(&k, None);
+        for side in ["l", "r"] { assert!(pos[id(&format!("shin.{side}"))].z > pos[id(&format!("foot.{side}"))].z); }
     }
 
     #[test]
@@ -397,10 +402,10 @@ mod tests {
     #[test]
     fn with_no_wishes_it_stands_upright_over_its_feet() {
         let foot = |x| Some(Foot { at: [x, 0.02], yaw: 0.0, heel: 0.0, side: 0.0, up: 0.0, on: 0.0 });
-        let s = solve(&Key { foot_l: foot(0.1), foot_r: foot(-0.1), ..Key::default() }, None);
+        let (s, pos, _) = reach(&Key { foot_l: foot(0.1), foot_r: foot(-0.1), ..Key::default() }, None);
         assert!(s.root.y > 0.95, "sits at {}", s.root.y);
         assert!((s.root.z - 0.02).abs() < 0.05, "hips are {} m behind the feet", 0.02 - s.root.z);
-        assert!((s.pos[id("head")].z - s.root.z).abs() < 0.12);
+        assert!((pos[id("head")].z - s.root.z).abs() < 0.12);
     }
 
     #[test]
@@ -415,7 +420,7 @@ mod tests {
     #[test]
     fn an_impossible_reach_is_reported() {
         let k = Key { hips: Some([0.0, 1.0, 0.0]), hand_l: Some([0.0, 1.4, 3.0]), ..Key::default() };
-        assert!(solve(&k, None).misses.contains_key("hand.l"));
+        assert!(missed(&k).contains(&"hand.l"));
     }
 }
 

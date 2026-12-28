@@ -258,7 +258,7 @@ fn reach(m: &Model, r: &Rig, p: &mut crate::model::Pose, w: &World, limb: [usize
     let u = (l1 * l1 - l2 * l2 + d * d) / (2.0 * d);
     let (joint, end) = (a + dir * u + side * (l1 * l1 - u * u).max(0.0).sqrt(), a + dir * d);
     let arc = |from: Vec3, to: Vec3| Quat::from_rotation_arc(from.normalize_or(dir), to.normalize_or(dir));
-    limb::turn(m, p, w, limb, &limb::Bend { upper: arc(b - a, joint - a), lower: arc(c - b, end - joint), joint, end }, w.rot(limb[2]));
+    limb::turn(m, p, w, limb, &limb::Bend { upper: arc(b - a, joint - a), lower: arc(c - b, end - joint), end }, w.rot(limb[2]));
 }
 
 /// Where the finished motion has left the recorded person: the check knows what a body can do, but only the person knows what they did.

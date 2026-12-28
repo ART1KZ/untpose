@@ -16,9 +16,9 @@ pub struct Script { pub keys: Vec<Key>, pub thing: Option<prop::Prop>, pub mood:
     /// The clip ends as it begins.
     pub round: bool }
 
-/// What a script may hold beside its keys.
 /// Where a server of these commands tells the folder it serves: what a script names lies there, not beside the script.
 pub const FOLDER: &str = "UNTPOSE_FOLDER";
+/// What a script may hold beside its keys.
 pub const FIELDS: [&str; 11] = ["keys", "prop", "face", "style", "breath", "recording", "room", "soft", "off", "loop", "about"];
 
 /// What comes by itself and can be left out: somebody has another program for the hair, or wants a statue that does not breathe.

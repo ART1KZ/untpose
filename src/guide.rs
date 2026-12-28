@@ -80,9 +80,12 @@ BREATH "breath": [{"t":0,"breath":"calm|deep|fast|pant|gasp|hold|out|sigh|sob|la
 FACE   {"moods":[{"t":0,"mood":"calm|smile|laugh|smirk|serious|angry|tired|sad|surprised","strength":1}],
         or a mixture: flinch scared brave shy relief pain effort shout disgust yawn
         "gaze":[{"t":1,"to":[left,up] degrees}], "say":[{"t":0.5,"text":"..."}], "anime":0..1}
+        "time" in a line of "say" is how many seconds it takes, guessed from the text without it; "seed" lets somebody blink at other moments;
+        "still": true keeps the lids where the mood has them
 
 LOOP   "loop": 4.0     one round takes four seconds and ends as it began, with fingers, breath, hair and cloth: waiting, walking, breathing. The first
-       key is the last one too, say it once; no key at the end
+       key is the last one too, say it once; no key at the end. "loop": true if your last key is the first one again already
+ABOUT  "about": "..."  a line for people who read the file; it does nothing
 OFF    "off": ["breath", "blink", "hair", "cloth", "soft", "wrists"]   all of these come by themselves; what is named here is left alone, for example
        when the game moves the hair by its own physics. The same for a finished clip: fix ... --off hair,cloth
 SOFT   "soft": 0..1    chest, belly and seat swing a little after the body and settle, where the model has bones for them; 1 by default, 0 keeps them still
@@ -145,6 +148,28 @@ pub fn example(name: &str) -> Result<&'static str, String> {
 
 #[cfg(test)]
 mod tests {
+    /// The words a part of the keys may say: whoever is asked about one that is not there tells all of them.
+    fn words<T: serde::de::DeserializeOwned>() -> Vec<String> {
+        let why = serde_json::from_str::<T>(r#"{"?":0}"#).err().map_or(String::new(), |e| e.to_string());
+        why.split('`').skip(3).step_by(2).map(str::to_owned).collect()
+    }
+
+    /// A field nobody can read about is not there.
+    #[test]
+    fn every_field_is_in_the_guide() {
+        let all = [("a script", crate::make::FIELDS.map(str::to_owned).to_vec()), ("a key", words::<crate::solve::Key>()), ("a foot", words::<crate::solve::Foot>()),
+            ("the face", words::<crate::face::Face>()), ("a mood", words::<crate::face::Mood>()), ("a gaze", words::<crate::face::Gaze>()), ("a line", words::<crate::face::Line>()),
+            ("a breath", words::<crate::life::Breath>()), ("the prop", words::<crate::prop::Prop>()), ("a recording", words::<crate::record::Recording>()),
+            ("the room", words::<crate::room::Wish>()), ("a step of a thing", words::<crate::room::Step>()), ("a style", words::<crate::style::Style>()), ("a feel", words::<crate::style::Feel>())];
+        let told: std::collections::HashSet<&str> = super::GUIDE.split(|c: char| !(c.is_alphanumeric() || "_.".contains(c))).map(|w| w.trim_matches('.')).collect();
+        // "elbow.l/r" tells of two.
+        let both = |w: &str| w.strip_suffix(".r").is_some_and(|x| super::GUIDE.contains(&format!("{x}.l/r")));
+        for (of, words) in all {
+            assert!(!words.is_empty(), "{of} takes any word");
+            for w in words { assert!(told.contains(&w.as_str()) || both(&w), "the guide says nothing about \"{w}\" of {of}"); }
+        }
+    }
+
     #[test]
     fn every_example_can_be_read() {
         for (name, text) in super::EXAMPLES {

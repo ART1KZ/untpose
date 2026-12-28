@@ -61,7 +61,6 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
     let beat = beat * (wish / stride).clamp(1.0, 1.6);
     let fps = 30.0;
     let frames = crate::memory::frames(o.time, fps, m.nodes.len())?;
-    if !(0.05..=5.0).contains(&o.speed) { return Err(format!("speed {} is outside 0.05..5", o.speed)); }
     let hips = r.roles["hips"];
     let spine: Vec<usize> = ["spine", "chest"].iter().filter_map(|x| r.get(x)).collect();
     let noise = |t: f32, k: f32| ((t * 1.3 + k + o.seed as f32).sin() + (t * 2.17 + k * 1.7 + o.seed as f32 * 0.7).sin()) * 0.5;

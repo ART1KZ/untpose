@@ -132,9 +132,8 @@ pub fn tube(rings: &[(f32, f32)], flat: f32, color: [f32; 3], node: usize, name:
 }
 
 /// Puts the other hand on the handle in every frame. When it cannot reach, the main hand comes to meet it.
-/// Returns the largest distance left open, in metres.
-pub fn second_hand(m: &Model, r: &Rig, c: &mut Clip, p: &Prop, node: usize) -> Result<f32, String> {
-    let Some(down) = p.second else { return Ok(0.0) };
+pub fn second_hand(m: &Model, r: &Rig, c: &mut Clip, p: &Prop, node: usize) -> Result<(), String> {
+    let Some(down) = p.second else { return Ok(()) };
     let s = if p.hand == 'r' { 'l' } else { 'r' };
     let h = Hand::of(m, r, s).ok_or("the other hand has no fingers")?;
     let arm = |s: char| -> Result<[usize; 3], String> {
@@ -147,7 +146,6 @@ pub fn second_hand(m: &Model, r: &Rig, c: &mut Clip, p: &Prop, node: usize) -> R
     let hold = h.handle(p.radius * cm);
     let start = c.frames.clone();
     let mut give = vec![Vec3::ZERO; start.len()];
-    let mut worst = 0.0f32;
     for round in 0..4 {
         for (f, pose) in start.iter().enumerate() {
             let mut q = pose.clone();
@@ -175,7 +173,7 @@ pub fn second_hand(m: &Model, r: &Rig, c: &mut Clip, p: &Prop, node: usize) -> R
             })
         }).collect();
         let way = ring_path(&cost);
-        worst = 0.0;
+        let mut worst = 0.0f32;
         let mut miss = vec![Vec3::ZERO; start.len()];
         for (f, w) in worlds.iter().enumerate() {
             let d = turn(w, way[f]);
@@ -188,7 +186,7 @@ pub fn second_hand(m: &Model, r: &Rig, c: &mut Clip, p: &Prop, node: usize) -> R
         let reach = ((c.fps * 0.15) as usize).max(2);
         for (g, x) in give.iter_mut().zip(crate::arms::ease(&miss, &|v: Vec3| v.length(), Vec3::ZERO, reach)) { *g += x; }
     }
-    Ok(worst)
+    Ok(())
 }
 
 /// The cheapest way through all frames; the last angle is next to the first one.

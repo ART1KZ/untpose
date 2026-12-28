@@ -191,9 +191,22 @@ fn call(root: &Path, job: &Job, name: &str, a: &Value) -> Result<Vec<Value>, Str
         args.extend(view[1..].iter().map(|x| (*x).to_owned()));
         run(args)?;
     }
+    let drawn = pictures(&here.0);
+    if drawn.len() > MOST_PICTURES { said += &format!("\nonly the first {MOST_PICTURES} of {} pictures are shown: name one clip to see its own", drawn.len()); }
     let mut answer = vec![json!({"type": "text", "text": said})];
-    if let Ok(d) = std::fs::read(&picture) { answer.push(json!({"type": "image", "data": base64(&d), "mimeType": "image/jpeg"})); }
+    for d in drawn.iter().take(MOST_PICTURES).filter_map(|p| std::fs::read(p).ok()) { answer.push(json!({"type": "image", "data": base64(&d), "mimeType": "image/jpeg"})); }
     Ok(answer)
+}
+
+/// Every picture is read by an agent before it answers.
+const MOST_PICTURES: usize = 6;
+
+/// What a command has drawn: `check` makes a picture for every clip of a file and puts the number of the clip into its name.
+fn pictures(folder: &Path) -> Vec<PathBuf> {
+    let number = |p: &Path| p.file_stem()?.to_str()?.strip_prefix("picture").map(|x| x.trim_start_matches('-').split('-').next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0));
+    let mut all: Vec<(usize, PathBuf)> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jpg")).filter_map(|p| Some((number(&p)?, p))).collect();
+    all.sort();
+    all.into_iter().map(|x| x.1).collect()
 }
 
 /// A folder for one call that goes away with it, whatever happens.
@@ -309,6 +322,18 @@ mod tests {
         for (t, p) in [("carry", "thing"), ("carry", "along"), ("face", "face"), ("film", "out"), ("move", "takes"), ("pose", "keys"), ("sheet", "at"), ("demo", "kind"), ("example", "name"), ("walk", "gait")] { assert!(has(t, p), "{t} has no {p}"); }
         for c in cli::COMMANDS.iter().filter(|c| !["rig", "apply", "brain", "licences", "mcp"].contains(&c.name)) { assert!(TOOLS.iter().any(|t| t.0 == c.name), "{} is no tool", c.name); }
         assert!(tools().to_string().len() < 14_000, "{} letters are read by every agent before it begins", tools().to_string().len());
+    }
+
+    /// A file with two clips came back without any picture: they lay there under names nobody had looked for.
+    #[test]
+    fn every_clip_that_was_drawn_is_shown() {
+        let t = Temp::new().unwrap();
+        for f in ["picture-10-run.jpg", "picture-2-walk.jpg", "picture-0-7-steps.jpg", "spec.json"] { std::fs::write(t.0.join(f), "x").unwrap(); }
+        let names: Vec<String> = pictures(&t.0).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["picture-0-7-steps.jpg", "picture-2-walk.jpg", "picture-10-run.jpg"]);
+        let one = Temp::new().unwrap();
+        std::fs::write(one.0.join("picture.jpg"), "x").unwrap();
+        assert_eq!(pictures(&one.0).len(), 1);
     }
 
     #[test]

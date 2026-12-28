@@ -25,8 +25,8 @@ pub fn set_rot(m: &Model, p: &mut Pose, w: &World, bone: usize, world: Quat) {
     p.local[bone].r = (parent.inverse() * world).normalize();
 }
 
-/// New turns of the two bones of a limb and the new places of its joint and its end.
-pub struct Bend { pub upper: Quat, pub lower: Quat, #[cfg_attr(not(test), allow(dead_code))] pub joint: Vec3, pub end: Vec3 }
+/// New turns of the two bones of a limb and the new place of its end.
+pub struct Bend { pub upper: Quat, pub lower: Quat, pub end: Vec3 }
 
 /// Takes the end of a limb to `target` and swings its joint around by `swing`.
 /// The whole limb turns as one thing first and only then opens or closes, so nothing twists, not even a straight arm.
@@ -47,7 +47,7 @@ pub fn bend(a: Vec3, b: Vec3, c: Vec3, target: Vec3, hinge: Vec3, swing: f32) ->
     let joint = a + dir * u + side * (l1 * l1 - u * u).max(0.0).sqrt();
     let end = a + dir * d;
     let set = |from: Vec3, to: Vec3| Quat::from_rotation_arc((whole * from).normalize_or(dir), to.normalize_or(dir)) * whole;
-    Bend { upper: set(b - a, joint - a), lower: set(c - b, end - joint), joint, end }
+    Bend { upper: set(b - a, joint - a), lower: set(c - b, end - joint), end }
 }
 
 /// Moves the end of a limb to `target`, keeps the side the joint bends to and the world rotation `end` of the tip.
@@ -101,8 +101,9 @@ mod tests {
         for i in 0..24 {
             let g = i as f32 * 0.8;
             let b = Vec3::new(0.3, 0.0006 * g.sin(), 0.0006 * g.cos());
-            let x = bend(Vec3::ZERO, b, Vec3::new(0.6, 0.0, 0.0), Vec3::new(0.5, 0.1, 0.0), Vec3::NEG_Z, 0.0);
-            assert!((x.upper * b).distance(x.joint) < 2e-3 && x.end.distance(Vec3::new(0.5, 0.1, 0.0)) < 1e-3);
+            let c = Vec3::new(0.6, 0.0, 0.0);
+            let x = bend(Vec3::ZERO, b, c, Vec3::new(0.5, 0.1, 0.0), Vec3::NEG_Z, 0.0);
+            assert!((x.upper * b + x.lower * (c - b)).distance(x.end) < 2e-3 && x.end.distance(Vec3::new(0.5, 0.1, 0.0)) < 1e-3);
             if let Some(q) = last { assert!(q.angle_between(x.upper) < 0.03, "{}", q.angle_between(x.upper)); }
             last = Some(x.upper);
         }

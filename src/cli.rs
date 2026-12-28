@@ -56,7 +56,7 @@ pub const COMMANDS: &[Command] = &[
         opt("steps", Number(1.0, 100.0), "how long the brain thinks; 10 by default and at most, 4 for a quick draft"),
         opt("follow", Number(1.0, 3.0), "how hard the brain is pulled to the keys; 1 by default, more takes twice the time"),
         TRACE]] },
-    Command { name: "pose", files: &["model.glb", "keys.json", "out.glb"], about: "single poses from a few hints, pose number n at second n", opts: &[&[opt("show", Text("out.jpg"), "every pose from two sides"), TRACE]] },
+    Command { name: "pose", files: &["model.glb", "keys.json", "out.glb"], about: "single poses from a few hints, pose number n at second n", opts: &[&[opt("show", Text("out.jpg"), "every pose from two sides")]] },
     Command { name: "fix", files: &["model.glb", "out.glb"], about: "clean an existing clip: feet, elbows, snaps, hair and cloth", opts: &[CLIP, &[
         opt("hands", Text("shape"), "one hand shape for the whole clip, such as fist"),
         SNAP,
@@ -73,7 +73,7 @@ pub const COMMANDS: &[Command] = &[
     Command { name: "face", files: &["model.glb", "face.json", "out.glb"], about: "moods, gaze, blinking and lips, over a clip or over the rest pose", opts: &[CLIP, &[opt("time", Number(0.1, 120.0), "seconds, when the model has no clip; 4 by default")]] },
     Command { name: "walk", files: &["model.glb", "out.glb"], about: "walking on any number of legs", opts: &[&[
         opt("gait", Text("walk|trot|gallop"), "walk by default"),
-        opt("speed", Number(0.05, 10.0), "1 by default"),
+        opt("speed", Number(0.05, 5.0), "1 by default"),
         opt("time", Number(0.2, 120.0), "seconds; 3 by default"),
         OFF,
         SEED]] },

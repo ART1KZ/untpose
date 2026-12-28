@@ -6,15 +6,22 @@ For people and agents who want to change it. Every rule below was paid for with 
 
 `make.rs` holds the whole way: keys → `fill.rs` asks the brain → `motion.rs` puts the answer on the model → `whole.rs` fits it → `face.rs`, `cloth.rs` → `check.rs` judges → the best take wins.
 
-**The brain hears only what a key says.** Pinning a whole invented pose made it snap by 150 degrees to reach joints nobody had asked for. `solve::asked` decides what is told. The first and the last key also ask for an upright trunk, otherwise a motion begins bent.
+**The brain hears only what a key says.** Pinning a whole invented pose made it snap by 150 degrees to reach joints nobody had asked for. `solve::asked` decides what is told. Of a trunk nobody speaks about the sketch of the pose says that it is upright, otherwise a motion begins bent.
 
 **No guidance above 1.** Stronger guidance did not bring the motion closer to the keys, it only added glitches, and it takes twice the time.
 
 ## One calculation
 
-`whole.rs` changes the whole clip at once. Unknown are the move of the pelvis and a small turn of every joint in every frame. Every wish is a row of a least squares system: a point that should be somewhere, a direction, a contact, the ground, the centre of mass on a parabola, a joint past its range. Two terms hold it together: stay near the source, and if you have to leave it, leave and come back smoothly (the second difference of the correction). A frame touches only two neighbours on each side, so the system is narrow and `band.rs` solves it in milliseconds. Sixteen rounds, because the world is not linear.
+`whole.rs` changes the whole clip at once. Unknown are the move of the pelvis and a small turn of every joint in every frame. Every wish is a row of a least squares system: a point that should be somewhere, a direction, a contact, the ground, the centre of mass on a parabola, a joint past its range. Two terms hold it together: stay near the source, and if you have to leave it, leave and come back smoothly (the second difference of the correction). A frame touches only two neighbours on each side, so the system is narrow and `band.rs` solves it in milliseconds. It goes round after round, `ROUNDS` at most, because the world is not linear.
 
 Seven separate repairs used to run one after another here. Each undid part of the one before. Do not add a repair after `whole::solve`; add a wish to it.
+
+Four things still come after it. The list is there to become shorter, not longer:
+
+- `life::supple` lets loose wrists and fingers trail behind the arm. It is an addition, not a repair, and leaves a hand alone that lies on something or holds it.
+- `fingers::give_way` opens fingers that ended in the body: the solve knows the hand, not every joint of every finger.
+- `limb::close_loop` makes the last frame of a loop the first one to the last bit. The solve brings both ends nearly together.
+- `aside::make_room` takes an arm out of a skirt, see below. The cloth is laid only when the legs are done, so nobody knows earlier where it will hang.
 
 - **Contacts** come from `field.rs`: for each bone a small grid of distances to the skin it carries, measured once in the rest pose and kept on disk. A question costs nanoseconds.
 - **Which side.** The nearest way out of an arm turns around in the middle of a crossing. For two limbs the direction is across both bones, taken anew every round, and only the sign is chosen for the whole crossing. A direction remembered in the room dragged a hand over the head.

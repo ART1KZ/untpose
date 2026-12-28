@@ -48,8 +48,6 @@ impl Plan {
         let told: Vec<(usize, usize, usize)> = self.points.iter().filter(|p| !p.name.is_empty()).map(|p| (p.bone, p.frame, p.frame)).chain(self.lays.iter().map(|l| (l.2.hand, l.0, l.1))).collect();
         for (f, l) in self.rests.iter_mut().enumerate() { l.retain(|x| !told.iter().any(|(b, from, to)| f + near >= *from && f <= to + near && chain_up(m, *b).take(3).any(|k| k == x.bone))); }
     }
-    /// The numbers of the keys are those of an average person. Where the arm of this body is shorter, the hand goes as far
-    /// as it goes in that direction; the trunk does not bend double for a few centimetres nobody meant.
     /// Without a net nobody knows how a foot gets from one key to the next: it stands, comes off with the heel first, goes in an arc over what lies in between
     /// and is set down. When both feet have to go, the one that is behind goes first. A foot that is up in one of the two keys kicks or is held there on purpose.
     pub fn step(&mut self, keys: &[Key], marks: &[usize], fps: f32, k: f32, flies: &[bool]) {
@@ -145,6 +143,8 @@ impl Plan {
         self.axes.extend(axes);
     }
 
+    /// The numbers of the keys are those of an average person. Where the arm of this body is shorter, the hand goes as far
+    /// as it goes in that direction; the trunk does not bend double for a few centimetres nobody meant.
     pub fn within_reach(&mut self, m: &Model, r: &Rig, c: &Clip, body: &Body, fields: &Fields) {
         let (rest, unit) = (World::of(m, &m.rest()), r.height / 1.65);
         let limbs: Vec<[usize; 3]> = [["arm.l", "forearm.l", "hand.l"], ["arm.r", "forearm.r", "hand.r"], ["thigh.l", "shin.l", "foot.l"], ["thigh.r", "shin.r", "foot.r"]].iter()
@@ -678,7 +678,6 @@ pub fn solve_round(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Field
     notes
 }
 
-/// Bends the motion as little and as smoothly as it takes to fulfil the plan. Returns what could not be fulfilled.
 /// What is lifted off its place goes with the hands that hold it: its own way says only where it is meant to go. Two hands also turn it.
 /// `home` is that way, frame by frame.
 struct Carried { node: usize, home: Vec<(Vec3, Quat)>, /** Between these it is off the ground. */ from: usize, to: usize }
@@ -724,6 +723,7 @@ impl Carried {
     }
 }
 
+/// Bends the motion as little and as smoothly as it takes to fulfil the plan. Returns what could not be fulfilled.
 pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, plan: &Plan) -> Vec<String> {
     let carried = Carried::all(m, plan, c);
     let b = Body1::of(m, r, body, fields, &plan.lays);
@@ -1520,7 +1520,6 @@ pub fn unturned(m: &Model, r: &Rig, c: &Clip, plan: &Plan) -> Vec<String> {
     }).collect()
 }
 
-/// Turns keys, told in metres of a person facing +Z, into wishes for this body.
 /// How far the head is from the pelvis on the person of the keys.
 const HEAD: f32 = 0.6;
 
@@ -1566,6 +1565,7 @@ pub fn lays(m: &Model, r: &Rig, body: &Body, keys: &[Key], marks: &[usize]) -> V
     out
 }
 
+/// Turns keys, told in metres of a person facing +Z, into wishes for this body.
 pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thing: Option<usize>, apart: bool) -> Plan {
     let rest = World::of(m, &m.rest());
     let hips = r.roles["hips"];
@@ -1889,7 +1889,7 @@ mod tests {
 
     /// Eighteen things and tilts; half a minute, so only when asked: cargo test --release any_thing -- --ignored --nocapture
     #[test]
-    #[ignore]
+    #[ignore = "takes half a minute"]
     fn any_thing_can_be_held() {
         use rayon::prelude::*;
         let lute: &[(f32, f32)] = &[(-0.2, 0.05), (-0.12, 0.17), (0.12, 0.13), (0.18, 0.025), (0.8, 0.025)];

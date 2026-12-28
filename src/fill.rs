@@ -196,51 +196,49 @@ fn frames_of(keys: &[Key]) -> Result<(Vec<usize>, usize), Box<dyn std::error::Er
 
 fn through(keys: &[Key], poses: &[Solved], o: &Options) -> Result<(Vec<Motion>, String), Box<dyn std::error::Error>> {
     let (at, n) = frames_of(keys)?;
-    {
-        if n > 301 { return Err(format!("{:.1} s is too long for the motion brain: at most 10 s at a time", n as f32 / FPS).into()); }
-        let start = std::time::Instant::now();
-        let mut asked = false;
-        let mut think = |poses: &[Solved], whole: bool, takes: usize| -> Result<Vec<Motion>, Box<dyn std::error::Error>> {
-            // The weights are opened once; without them there is nothing to remember either.
-            let known = if matches!(o.brain, Brain::Here) { crate::brain::sum() } else { None };
-            let here = if matches!(o.brain, Brain::Here) && known.is_none() { Some(crate::brain::here()?.ok_or("the motion brain is not installed: untpose brain get")?) } else { None };
-            let mut job = json!({"frames": n, "roles": solve::roles(), "seed": o.seed, "takes": takes, "steps": o.steps, "follow": o.follow, "brain": 4, "keys":
-                poses.iter().zip(&at).map(|(p, f)| json!({"frame": f, "root": p.root.to_array(), "rotations": p.world.iter().map(|q| q.to_array()).collect::<Vec<_>>(),
-                    "points": p.points, "turns": p.turns, "heading": p.heading, "whole": whole})).collect::<Vec<_>>()});
-            if let Brain::At(b) = &o.brain { job["at"] = json!(b); }
-            if let Some(s) = known.or(here.map(|m| m.sum)) { job["weights"] = json!(s); }
-            remembered(&job.to_string(), || {
-                asked = true;
-                // Now they are needed, all of them, and whether they are whole is found out here.
-                let here = if known.is_some() { crate::brain::here()? } else { here };
-                match (&o.brain, here) {
-                    (Brain::At(b), _) => {
-                        let a = post(b, &job)?;
-                        a["takes"].as_array().ok_or("this is not an answer of a motion brain")?.iter().map(|t| {
-                            let mut mo = empty();
-                            mo.root = serde_json::from_value(t["root"].clone())?;
-                            mo.rotations = serde_json::from_value(t["rotations"].clone())?;
-                            mo.contacts = serde_json::from_value(t["contacts"].clone())?;
-                            if mo.root.len() != n || mo.rotations.len() != n || mo.rotations.iter().any(|r| r.len() != mo.roles.len()) { return Err("the motion brain sent an incomplete motion".into()); }
-                            mo.calm();
-                            Ok(mo)
-                        }).collect()
-                    }
-                    (_, Some(m)) => Ok(m.invent(poses, &at, n, whole, takes, Will { steps: (o.steps as usize).clamp(1, STEPS), follow: o.follow }, &|take, window, n| noise(o.seed, take, window, n))),
-                    _ => Err("no motion brain".into()),
+    if n > 301 { return Err(format!("{:.1} s is too long for the motion brain: at most 10 s at a time", n as f32 / FPS).into()); }
+    let start = std::time::Instant::now();
+    let mut asked = false;
+    let mut think = |poses: &[Solved], whole: bool, takes: usize| -> Result<Vec<Motion>, Box<dyn std::error::Error>> {
+        // The weights are opened once; without them there is nothing to remember either.
+        let known = if matches!(o.brain, Brain::Here) { crate::brain::sum() } else { None };
+        let here = if matches!(o.brain, Brain::Here) && known.is_none() { Some(crate::brain::here()?.ok_or("the motion brain is not installed: untpose brain get")?) } else { None };
+        let mut job = json!({"frames": n, "roles": solve::roles(), "seed": o.seed, "takes": takes, "steps": o.steps, "follow": o.follow, "brain": 4, "keys":
+            poses.iter().zip(&at).map(|(p, f)| json!({"frame": f, "root": p.root.to_array(), "rotations": p.world.iter().map(|q| q.to_array()).collect::<Vec<_>>(),
+                "points": p.points, "turns": p.turns, "heading": p.heading, "whole": whole})).collect::<Vec<_>>()});
+        if let Brain::At(b) = &o.brain { job["at"] = json!(b); }
+        if let Some(s) = known.or(here.map(|m| m.sum)) { job["weights"] = json!(s); }
+        remembered(&job.to_string(), || {
+            asked = true;
+            // Now they are needed, all of them, and whether they are whole is found out here.
+            let here = if known.is_some() { crate::brain::here()? } else { here };
+            match (&o.brain, here) {
+                (Brain::At(b), _) => {
+                    let a = post(b, &job)?;
+                    a["takes"].as_array().ok_or("this is not an answer of a motion brain")?.iter().map(|t| {
+                        let mut mo = empty();
+                        mo.root = serde_json::from_value(t["root"].clone())?;
+                        mo.rotations = serde_json::from_value(t["rotations"].clone())?;
+                        mo.contacts = serde_json::from_value(t["contacts"].clone())?;
+                        if mo.root.len() != n || mo.rotations.len() != n || mo.rotations.iter().any(|r| r.len() != mo.roles.len()) { return Err("the motion brain sent an incomplete motion".into()); }
+                        mo.calm();
+                        Ok(mo)
+                    }).collect()
                 }
-            })
-        };
-        // The brain knows hands, feet, the pelvis and whole poses. What a key says about the trunk, an elbow or a knee is
-        // put into the pose the brain itself has drawn there, so that it comes back as something a body does. The other keys
-        // then hold their drawn poses too: otherwise a bow that was asked for would begin long before its time.
-        let done = if keys.iter().any(Key::whole) {
-            think(poses, false, 1).and_then(|d| think(&redraw(keys, &at, &d[0]), true, o.takes))
-        } else { think(poses, false, o.takes) };
-        match done {
-            Err(e) => Err(e),
-            Ok(takes) => Ok((takes, if asked { format!("motion brain took {:.1} s", start.elapsed().as_secs_f32()) } else { "same idea as before, the motion brain was not needed".to_owned() })),
-        }
+                (_, Some(m)) => Ok(m.invent(poses, &at, n, whole, takes, Will { steps: (o.steps as usize).clamp(1, STEPS), follow: o.follow }, &|take, window, n| noise(o.seed, take, window, n))),
+                _ => Err("no motion brain".into()),
+            }
+        })
+    };
+    // The brain knows hands, feet, the pelvis and whole poses. What a key says about the trunk, an elbow or a knee is
+    // put into the pose the brain itself has drawn there, so that it comes back as something a body does. The other keys
+    // then hold their drawn poses too: otherwise a bow that was asked for would begin long before its time.
+    let done = if keys.iter().any(Key::whole) {
+        think(poses, false, 1).and_then(|d| think(&redraw(keys, &at, &d[0]), true, o.takes))
+    } else { think(poses, false, o.takes) };
+    match done {
+        Err(e) => Err(e),
+        Ok(takes) => Ok((takes, if asked { format!("motion brain took {:.1} s", start.elapsed().as_secs_f32()) } else { "same idea as before, the motion brain was not needed".to_owned() })),
     }
 }
 

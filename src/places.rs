@@ -160,7 +160,6 @@ pub fn find(m: &Model, r: &Rig, keys: &mut [Key]) -> Result<(), String> {
         let q = block.map_or(rest.rot(bone), |b| b.turn).inverse();
         let turn = glam::Quat::from_rotation_y(r.forward.x.atan2(r.forward.z)).inverse();
         *spot = Some(Found { node, bone, around: match block { None => side != "front", Some(_) => grip.as_deref().is_some_and(|g| g.starts_with("grip:")) }, spot: stood.inverse().transform_point3(spot_at + out * 0.002 * k_), out: q * out, fingers: q * fingers, axis: q * axis, plain: (turn * (spot_at - rest.at(r.roles["hips"])) / k_, turn * out, turn * fingers) });
-        let _ = s;
         // The first sketch of the pose is told where the wrist goes in the room, for the pelvis moves and the thing does not.
         if block.is_some() {
             let f = spot.as_ref().map(|f| f.plain);
