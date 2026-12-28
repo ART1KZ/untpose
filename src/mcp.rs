@@ -97,7 +97,7 @@ fn tool(c: &Command) -> Value {
             need.push(name.clone());
         }
         if f.ends_with("keys.json") {
-            for x in crate::make::FIELDS {
+            for x in crate::script::FIELDS {
                 props.insert(x.into(), field(x));
             }
             continue;
@@ -186,7 +186,7 @@ impl Job {
         let mut c = Command::new(me)
             .args(args)
             .env(ORPHAN, std::process::id().to_string())
-            .env(crate::make::FOLDER, root)
+            .env(crate::script::FOLDER, root)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -338,7 +338,7 @@ fn call(root: &Path, job: &Job, name: &str, a: &Value) -> Result<Vec<Value>, Str
         if f.ends_with(".json") {
             let mut body = json!({});
             if slot == "keys" {
-                for x in crate::make::FIELDS {
+                for x in crate::script::FIELDS {
                     if let Some(v) = given.get(x).filter(|v| !v.is_null()) {
                         body[x] = v.clone();
                         told.push(x.into());
@@ -621,7 +621,7 @@ mod tests {
                 .find(|x| x["name"] == t)
                 .is_some_and(|x| !x["inputSchema"]["properties"][p].is_null())
         };
-        for f in crate::make::FIELDS {
+        for f in crate::script::FIELDS {
             assert!(has("move", f), "move has no {f}");
         }
         for (t, p) in [

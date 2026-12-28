@@ -2,7 +2,7 @@
 //! stands on their tops, sits on them, holds on to them and does not go through them.
 use crate::{
     limb::World,
-    model::{Mesh, Model, Node, Trs},
+    model::{Mesh, Model, Node, Trs, main_bone},
     rig::Rig,
 };
 use glam::{Mat4, Quat, Vec3};
@@ -380,7 +380,7 @@ pub fn seat(m: &Model, r: &Rig) -> f32 {
         x.pos
             .iter()
             .zip(&x.skin)
-            .filter(|(_, s)| s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).is_some_and(|b| b.0 as usize == hips))
+            .filter(|(_, s)| main_bone(s) == hips)
             .map(|(p, _)| (w.m[hips] * x.bind.get(hips).copied().unwrap_or(Mat4::IDENTITY)).transform_point3(*p))
     });
     let low = shape

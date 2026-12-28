@@ -623,16 +623,7 @@ mod tests {
             .copied()
             .filter(|i| r.roles.iter().any(|(k, b)| b == i && !k.contains(|c: char| c.is_ascii_digit())))
             .collect();
-        let up = |i: usize| {
-            let mut k = m.nodes[i].parent;
-            while let Some(p) = k {
-                if keep.contains(&p) {
-                    return Some(p);
-                }
-                k = m.nodes[p].parent;
-            }
-            None
-        };
+        let up = |i: usize| m.up(i).skip(1).find(|p| keep.contains(p));
         let name = |i: usize| m.nodes[i].name.clone();
         let mut head = String::from("HIERARCHY\n");
         let mut columns = Vec::new();

@@ -1,7 +1,7 @@
 //! Walking for any number of legs: the order of the steps, the swing of the body, and feet that hold the ground.
 use crate::{
     limb::World,
-    model::{Clip, Model, Pose},
+    model::{Clip, Model, Pose, main_bone},
     rig::Rig,
 };
 use glam::{Quat, Vec3};
@@ -43,45 +43,7 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
     if n < 2 {
         return Err("walking needs at least two legs that reach the ground".into());
     }
-    let mid = r.legs.iter().map(|l| w.at(l.bones[0]).dot(fwd)).sum::<f32>() / n as f32;
-    let mut legs: Vec<Leg> = r
-        .legs
-        .iter()
-        .map(|l| {
-            let tip_bone = l.bones[l.bones.len() - 1];
-            // The lowest skin of the last bone is what touches the ground.
-            let mut low = w.at(tip_bone);
-            for (k, mesh) in m.meshes.iter().enumerate() {
-                let v = m.deform(mesh, k, &rest, &w.m);
-                for (p, s) in v.iter().zip(&mesh.skin) {
-                    if p.y < low.y
-                        && s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).is_some_and(|x| x.0 as usize == tip_bone)
-                    {
-                        low = *p;
-                    }
-                }
-            }
-            let home = Vec3::new(w.at(tip_bone).x * 0.3 + low.x * 0.7, low.y, w.at(tip_bone).z * 0.3 + low.z * 0.7);
-            Leg {
-                bones: l.bones.clone(),
-                tip: w.m[tip_bone].inverse().transform_point3(home),
-                tip_bone,
-                home,
-                phase: 0.0,
-                front: w.at(l.bones[0]).dot(fwd) - mid,
-            }
-        })
-        .collect();
-    let sides: Vec<bool> = legs.iter().map(|l| l.home.dot(left) > 0.0).collect();
-    for i in 0..n {
-        legs[i].phase = if n == 4 {
-            phases[usize::from(legs[i].front < 0.0) * 2 + usize::from(!sides[i])]
-        } else {
-            // Many legs: neighbours on a side follow each other, the sides alternate.
-            let place = (0..n).filter(|k| sides[*k] == sides[i] && legs[*k].front < legs[i].front).count();
-            (place as f32 * 0.5 + if sides[i] { 0.0 } else { 0.5 }).fract() + place as f32 * 0.04
-        };
-    }
+    let legs = legs(m, r, &w, phases);
     let long = legs.iter().map(|l| w.at(l.bones[0]).y - l.home.y).sum::<f32>() / n as f32;
     // Bigger animals step slower: the pendulum rule.
     let beat = 0.42
@@ -104,22 +66,7 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
             "trot" => 1.35,
             _ => 2.6,
         } * o.speed;
-    // A foot stands still only as far as its leg can follow the body: legs that are spread wide make short steps, but more of them.
-    let reach = legs
-        .iter()
-        .map(|l| {
-            let ends: Vec<Vec3> = l.bones.iter().map(|b| w.at(*b)).chain([l.home]).collect();
-            let full = ends.windows(2).map(|x| x[0].distance(x[1])).sum::<f32>() * 0.96;
-            let far = |d: f32| (l.home + fwd * d).distance(ends[0] - Vec3::Y * long * 0.03);
-            (0..40)
-                .map(|k| k as f32 * 0.05 * long)
-                .take_while(|d| far(*d) <= full && far(-*d) <= full)
-                .last()
-                .unwrap_or(0.0)
-                * 2.0
-        })
-        .fold(f32::MAX, f32::min)
-        .max(0.12 * long);
+    let reach = reach(&legs, &w, fwd, long);
     let (wish, stride) = (stride, stride.min(reach / stand));
     let beat = beat * (wish / stride).clamp(1.0, 1.6);
     let fps = 30.0;
@@ -166,32 +113,9 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
             let b = World::of(m, &p);
             crate::limb::set_rot(m, &mut p, &b, head, look * w.rot(head));
         }
-        // Arms hang and swing against the legs.
-        for (s, side) in [("l", 1.0f32), ("r", -1.0)] {
-            let (Some(a), Some(e), Some(h)) =
-                (r.get(&format!("arm.{s}")), r.get(&format!("forearm.{s}")), r.get(&format!("hand.{s}")))
-            else {
-                continue;
-            };
-            // Arms far longer than the legs are wings, and a bird on foot keeps them still.
-            if w.at(a).distance(w.at(e)) + w.at(e).distance(w.at(h)) > 1.3 * long {
-                continue;
-            }
-            let swing = 0.42 * o.speed.min(1.6) * side * (c * TAU + 0.35).sin() + 0.02 * noise(t, side * 4.0);
-            let along = (w.at(e) - w.at(a)).normalize_or(Vec3::NEG_Y);
-            let bone = |down: Vec3, b: usize| {
-                Quat::from_rotation_arc((w.at(if b == a { e } else { h }) - w.at(b)).normalize_or(along), down)
-                    * w.rot(b)
-            };
-            let down = (Vec3::NEG_Y + left * side * 0.16 + fwd * swing).normalize();
-            let fore = (down + fwd * (0.28 + swing.max(0.0) * 0.5)).normalize();
-            let x = World::of(m, &p);
-            crate::limb::set_rot(m, &mut p, &x, a, turn * bone(down, a));
-            let x = World::of(m, &p);
-            crate::limb::set_rot(m, &mut p, &x, e, turn * bone(fore, e));
-            let x = World::of(m, &p);
-            crate::limb::set_rot(m, &mut p, &x, h, turn * bone(fore, e) * w.rot(e).inverse() * w.rot(h));
-        }
+        swing_arms(m, r, &mut p, &w, turn, long, &|side| {
+            0.42 * o.speed.min(1.6) * side * (c * TAU + 0.35).sin() + 0.02 * noise(t, side * 4.0)
+        });
         for (i, l) in legs.iter().enumerate() {
             let u = (c + l.phase + 0.008 * noise(t, i as f32 * 2.0)).rem_euclid(1.0);
             let travel = stride * stand;
@@ -223,6 +147,98 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
         out.push(p);
     }
     Ok(Clip::new(&o.gait, fps, out))
+}
+
+/// The legs with the spot each of them stands on, and when in a step it is its turn.
+fn legs(m: &Model, r: &Rig, w: &World, phases: [f32; 4]) -> Vec<Leg> {
+    let (rest, fwd, n) = (m.rest(), r.forward, r.legs.len());
+    let left = Vec3::Y.cross(fwd);
+    let mid = r.legs.iter().map(|l| w.at(l.bones[0]).dot(fwd)).sum::<f32>() / n as f32;
+    let mut legs: Vec<Leg> = r
+        .legs
+        .iter()
+        .map(|l| {
+            let tip_bone = l.bones[l.bones.len() - 1];
+            // The lowest skin of the last bone is what touches the ground.
+            let mut low = w.at(tip_bone);
+            for (k, mesh) in m.meshes.iter().enumerate() {
+                let v = m.deform(mesh, k, &rest, &w.m);
+                for (p, s) in v.iter().zip(&mesh.skin) {
+                    if p.y < low.y && main_bone(s) == tip_bone {
+                        low = *p;
+                    }
+                }
+            }
+            let home = Vec3::new(w.at(tip_bone).x * 0.3 + low.x * 0.7, low.y, w.at(tip_bone).z * 0.3 + low.z * 0.7);
+            Leg {
+                bones: l.bones.clone(),
+                tip: w.m[tip_bone].inverse().transform_point3(home),
+                tip_bone,
+                home,
+                phase: 0.0,
+                front: w.at(l.bones[0]).dot(fwd) - mid,
+            }
+        })
+        .collect();
+    let sides: Vec<bool> = legs.iter().map(|l| l.home.dot(left) > 0.0).collect();
+    for i in 0..n {
+        legs[i].phase = if n == 4 {
+            phases[usize::from(legs[i].front < 0.0) * 2 + usize::from(!sides[i])]
+        } else {
+            // Many legs: neighbours on a side follow each other, the sides alternate.
+            let place = (0..n).filter(|k| sides[*k] == sides[i] && legs[*k].front < legs[i].front).count();
+            (place as f32 * 0.5 + if sides[i] { 0.0 } else { 0.5 }).fract() + place as f32 * 0.04
+        };
+    }
+    legs
+}
+
+/// A foot stands still only as far as its leg can follow the body: legs that are spread wide make short steps, but more of them.
+fn reach(legs: &[Leg], w: &World, fwd: Vec3, long: f32) -> f32 {
+    legs.iter()
+        .map(|l| {
+            let ends: Vec<Vec3> = l.bones.iter().map(|b| w.at(*b)).chain([l.home]).collect();
+            let full = ends.windows(2).map(|x| x[0].distance(x[1])).sum::<f32>() * 0.96;
+            let far = |d: f32| (l.home + fwd * d).distance(ends[0] - Vec3::Y * long * 0.03);
+            (0..40)
+                .map(|k| k as f32 * 0.05 * long)
+                .take_while(|d| far(*d) <= full && far(-*d) <= full)
+                .last()
+                .unwrap_or(0.0)
+                * 2.0
+        })
+        .fold(f32::MAX, f32::min)
+        .max(0.12 * long)
+}
+
+/// Arms hang and swing against the legs, `swing` says how far for the left side, 1, and the right one, -1.
+fn swing_arms(m: &Model, r: &Rig, p: &mut Pose, w: &World, turn: Quat, long: f32, swing: &dyn Fn(f32) -> f32) {
+    let fwd = r.forward;
+    let left = Vec3::Y.cross(fwd);
+    for (s, side) in [("l", 1.0f32), ("r", -1.0)] {
+        let (Some(a), Some(e), Some(h)) =
+            (r.get(&format!("arm.{s}")), r.get(&format!("forearm.{s}")), r.get(&format!("hand.{s}")))
+        else {
+            continue;
+        };
+        // Arms far longer than the legs are wings, and a bird on foot keeps them still.
+        if w.at(a).distance(w.at(e)) + w.at(e).distance(w.at(h)) > 1.3 * long {
+            continue;
+        }
+        let swing = swing(side);
+        let along = (w.at(e) - w.at(a)).normalize_or(Vec3::NEG_Y);
+        let bone = |down: Vec3, b: usize| {
+            Quat::from_rotation_arc((w.at(if b == a { e } else { h }) - w.at(b)).normalize_or(along), down) * w.rot(b)
+        };
+        let down = (Vec3::NEG_Y + left * side * 0.16 + fwd * swing).normalize();
+        let fore = (down + fwd * (0.28 + swing.max(0.0) * 0.5)).normalize();
+        let x = World::of(m, p);
+        crate::limb::set_rot(m, p, &x, a, turn * bone(down, a));
+        let x = World::of(m, p);
+        crate::limb::set_rot(m, p, &x, e, turn * bone(fore, e));
+        let x = World::of(m, p);
+        crate::limb::set_rot(m, p, &x, h, turn * bone(fore, e) * w.rot(e).inverse() * w.rot(h));
+    }
 }
 
 /// Reaches with a limb of any number of bones and keeps every joint bent the way it is at rest.

@@ -71,11 +71,11 @@ mod tests {
     #[test]
     fn every_piece_plays() {
         for p in PIECES {
-            let s = crate::make::Script::parse(p.keys.as_bytes()).unwrap_or_else(|e| panic!("{}: {e}", p.name));
+            let s = crate::script::Script::parse(p.keys.as_bytes()).unwrap_or_else(|e| panic!("{}: {e}", p.name));
             if let Some(f) = &s.mood {
                 assert!(f.moods.iter().all(|x| crate::face::known(&x.mood)), "{}: no such mood", p.name);
             }
-            let mut told = crate::make::Script::parse(p.keys.as_bytes()).unwrap();
+            let mut told = crate::script::Script::parse(p.keys.as_bytes()).unwrap();
             told.record("").unwrap_or_else(|e| panic!("{}: {e}", p.name));
             let w = s.recording.unwrap_or_else(|| panic!("{} plays nobody", p.name));
             assert_eq!(w.file, format!("{INSIDE}{}", p.name));

@@ -182,11 +182,7 @@ impl Room {
                 for p in b.parts.iter().filter(|p| p.bones.iter().any(|b| under(*b))) {
                     for v in &p.verts {
                         let (mesh, x) = (&m.meshes[v.0 as usize], shape[v.0 as usize][v.1 as usize]);
-                        let bone = mesh
-                            .skin
-                            .get(v.1 as usize)
-                            .and_then(|s| s.iter().max_by(|a, b| a.1.total_cmp(&b.1)))
-                            .map_or(mesh.node, |x| x.0 as usize);
+                        let bone = mesh.bone_at(v.1 as usize);
                         let k = (x / (0.012 * unit)).floor().as_ivec3();
                         if under(bone) && seen.insert((k.x, k.y, k.z)) {
                             skin.push((bone, rest.m[bone].inverse().transform_point3(x)));

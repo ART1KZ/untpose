@@ -30,6 +30,13 @@ struct Chain {
 
 fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
     let w = World::of(m, &m.rest());
+    let mut out = strands(m, r, &w);
+    rings(m, r, b, &w, &mut out);
+    out
+}
+
+/// Bones that follow each other and carry some skin, each strand by itself.
+fn strands(m: &Model, r: &Rig, w: &World) -> Vec<Chain> {
     let loose = |i: usize| r.loose.contains(&i);
     let used: Vec<bool> = {
         // Only bones that move some skin are worth the time.
@@ -83,11 +90,15 @@ fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
         rest.push(rest[n - 1] + (rest[n - 1] - rest[n - 2]) * 1.2);
         out.push(Chain { bones, parent: p, ring: false, legs: 0, outside: 0, next: None, rest, hold: p, up: Vec3::Y });
     }
+    out
+}
+
+/// Strands that hang around one bone at the same height are one thing: a skirt.
+fn rings(m: &Model, r: &Rig, b: &Body, w: &World, out: &mut [Chain]) {
     // A short skirt may be tied halfway down the thigh: what counts is where the skin of a leg is, not where its joint is.
     let shape = b.shape(m, &m.rest());
     let leg = |p: &touch::Part| p.bones.iter().any(|b| r.legs.iter().any(|l| l.bones.contains(b)));
     let lowest = |p: &touch::Part| p.verts.iter().map(|v| shape[v.0 as usize][v.1 as usize].y).fold(f32::MAX, f32::min);
-    // Chains that hang around one bone at the same height form a skirt.
     for i in 0..out.len() {
         // Files tie the strips of one skirt to the pelvis or to the nearer thigh; around the waist they are one thing.
         let waist = |k: usize| {
@@ -169,15 +180,7 @@ fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
                     && (p.bones.iter().any(|b| w.at(*b).y < mid.y + r.height * 0.02) || leg(p) && lowest(p) < mid.y)
             })
             .fold(0, |s, (k, _)| s | bit(k));
-        let arm = |mut i: usize| loop {
-            if ["arm.l", "arm.r"].iter().any(|a| r.get(a) == Some(i)) {
-                return true;
-            }
-            match m.nodes[i].parent {
-                Some(p) => i = p,
-                None => return false,
-            }
-        };
+        let arm = |i: usize| m.up(i).any(|i| ["arm.l", "arm.r"].iter().any(|a| r.get(a) == Some(i)));
         out[i].outside = b
             .parts
             .iter()
@@ -187,7 +190,6 @@ fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
         out[i].ring = true;
         out[i].next = next;
     }
-    out
 }
 
 /// One step of the simulation: the body as it stands then.
@@ -668,7 +670,7 @@ pub fn dress(
     looped: bool,
     b: &Body,
     fields: &Fields,
-    off: crate::make::Off,
+    off: crate::script::Off,
 ) -> usize {
     crate::follow::settle(m, c);
     let ch = without(chains(m, r, b), |h| {
@@ -891,11 +893,7 @@ impl<'a> Wear<'a> {
         let Some(hold) = self.ch.iter().find(|h| h.ring).map(|h| h.hold) else { return Vec::new() };
         let mut start = m.rest();
         // Where the body stands and which way it faces is that of the clip.
-        let mut above = vec![hold];
-        while let Some(p) = m.nodes[above[above.len() - 1]].parent {
-            above.push(p);
-        }
-        for i in above {
+        for i in m.up(hold) {
             start.local[i] = first.local[i];
         }
         let (now, w) = (World::of(m, first), World::of(m, &start));
@@ -920,14 +918,12 @@ impl<'a> Wear<'a> {
 
     /// With `looped` the cloth first plays the whole clip once, so its end flows into its start.
     fn follow(&self, c: &mut Clip, looped: bool, last: &mut Last<'a>, pokes: &[Vec<Poke>]) {
-        let Wear { m, fields, unit, ch, rest_w, local, hold, held, probes, groups, .. } = self;
+        let Wear { m, fields, unit, ch, rest_w, local, hold, probes, groups, .. } = self;
         let (m, fields, unit) = (*m, *fields, *unit);
         let tip = |h: &Chain, k: usize| self.tip(h, k);
         let worlds: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
         let least = 0.002 * unit;
         let dt = 1.0 / (c.fps * SUB as f32);
-        let steady = (240.0 / (c.fps * SUB as f32)).max(0.1);
-        let weight = 9.8 * self.metre * dt * dt;
         let still = (c.fps * 0.5) as usize;
         let seq: Vec<usize> = std::iter::repeat_n(0, still)
             .chain(0..if looped { c.frames.len() } else { 0 })
@@ -992,74 +988,7 @@ impl<'a> Wear<'a> {
                 if same {
                     return Vec::new();
                 }
-                let mut now: Vec<Vec<Vec3>> = g
-                    .iter()
-                    .map(|i| {
-                        let h = &ch[*i];
-                        let (mut p, mut q) = moments[0].root[*i];
-                        h.bones
-                            .iter()
-                            .enumerate()
-                            .map(|(k, b)| {
-                                p += q * local[*b].0;
-                                q *= local[*b].1;
-                                p + q * tip(h, k)
-                            })
-                            .collect()
-                    })
-                    .collect();
-                let mut old = now.clone();
-                // How every bone is turned in the world.
-                let mut face: Vec<Vec<Quat>> = g.iter().map(|i| vec![Quat::IDENTITY; ch[*i].bones.len()]).collect();
-                let mut swung: Vec<Vec<Vec<Quat>>> = Vec::with_capacity(seq.len() - warm);
-                for n in 0..seq.len() {
-                    for s in 0..SUB {
-                        let mo = &moments[n * SUB + s];
-                        for (a, i) in g.iter().enumerate() {
-                            let h = &ch[*i];
-                            let (mut p, mut q) = mo.root[*i];
-                            for k in 0..h.bones.len() {
-                                let b = h.bones[k];
-                                // A strand continues the bone above it.
-                                p += q * local[b].0;
-                                q *= local[b].1;
-                                let aim = q * tip(h, k);
-                                let l = aim.length();
-                                if l < least {
-                                    now[a][k] = p + aim;
-                                    old[a][k] = p + aim;
-                                    face[a][k] = q;
-                                    continue;
-                                }
-                                let x = now[a][k];
-                                let drop = (Vec3::NEG_Y - mo.root[*i].1 * held[*i][k]) * weight;
-                                let mut y = x + (x - old[a][k]) * HAIR_KEEP.powf(steady) + drop;
-                                let pull = HAIR_PULL - 0.05 * k.min(1) as f32;
-                                y = y.lerp(p + aim, 1.0 - (1.0 - pull * hold[*i]).powf(steady));
-                                let loose = y;
-                                y = p + (y - p).normalize_or(aim / l) * l;
-                                let free = y;
-                                // Here it only swings and hangs; `drape` lays it on the body afterwards, for the whole clip at once.
-                                y = p
-                                    + (bent(aim, y - p, if k == 0 { ROOT } else { FOLD } * (1.0 - FIRM * hold[*i])))
-                                        .normalize_or(aim / l)
-                                        * l;
-                                old[a][k] = x + (y - free) * 0.95;
-                                // A bone that is dragged along pulls back at the one that drags it (Müller, Kim and Chentanez 2012);
-                                // without that the tip of a strand cracks like a whip.
-                                if k > 0 {
-                                    old[a][k - 1] += (y - loose) * 0.9;
-                                }
-                                q = turn(aim, y - p, least) * q;
-                                face[a][k] = q;
-                                now[a][k] = y;
-                            }
-                        }
-                    }
-                    if n >= warm {
-                        swung.push(face.clone());
-                    }
-                }
+                let mut swung = self.swing(g, moments, seq.len(), warm, c.fps);
                 Strands { g, ch, probes, local, tip: &tip, shells: fields.shells, unit, least, firm: hold }
                     .drape(&ends, &mut swung, looped);
                 ends.iter()
@@ -1091,6 +1020,85 @@ impl<'a> Wear<'a> {
             }
         }
     }
+
+    /// How strands swing and hang, without the body in their way: the turn of every bone in the world for every frame after `warm`.
+    fn swing(&self, g: &[usize], moments: &[Moment], all: usize, warm: usize, fps: f32) -> Vec<Vec<Vec<Quat>>> {
+        let Wear { ch, local, hold, held, .. } = self;
+        let tip = |h: &Chain, k: usize| self.tip(h, k);
+        let least = 0.002 * self.unit;
+        let dt = 1.0 / (fps * SUB as f32);
+        let steady = (240.0 / (fps * SUB as f32)).max(0.1);
+        let weight = 9.8 * self.metre * dt * dt;
+        let mut now: Vec<Vec<Vec3>> = g
+            .iter()
+            .map(|i| {
+                let h = &ch[*i];
+                let (mut p, mut q) = moments[0].root[*i];
+                h.bones
+                    .iter()
+                    .enumerate()
+                    .map(|(k, b)| {
+                        p += q * local[*b].0;
+                        q *= local[*b].1;
+                        p + q * tip(h, k)
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut old = now.clone();
+        // How every bone is turned in the world.
+        let mut face: Vec<Vec<Quat>> = g.iter().map(|i| vec![Quat::IDENTITY; ch[*i].bones.len()]).collect();
+        let mut swung: Vec<Vec<Vec<Quat>>> = Vec::with_capacity(all - warm);
+        for n in 0..all {
+            for s in 0..SUB {
+                let mo = &moments[n * SUB + s];
+                for (a, i) in g.iter().enumerate() {
+                    let h = &ch[*i];
+                    let (mut p, mut q) = mo.root[*i];
+                    for k in 0..h.bones.len() {
+                        let b = h.bones[k];
+                        // A strand continues the bone above it.
+                        p += q * local[b].0;
+                        q *= local[b].1;
+                        let aim = q * tip(h, k);
+                        let l = aim.length();
+                        if l < least {
+                            now[a][k] = p + aim;
+                            old[a][k] = p + aim;
+                            face[a][k] = q;
+                            continue;
+                        }
+                        let x = now[a][k];
+                        let drop = (Vec3::NEG_Y - mo.root[*i].1 * held[*i][k]) * weight;
+                        let mut y = x + (x - old[a][k]) * HAIR_KEEP.powf(steady) + drop;
+                        let pull = HAIR_PULL - 0.05 * k.min(1) as f32;
+                        y = y.lerp(p + aim, 1.0 - (1.0 - pull * hold[*i]).powf(steady));
+                        let loose = y;
+                        y = p + (y - p).normalize_or(aim / l) * l;
+                        let free = y;
+                        // Here it only swings and hangs; `drape` lays it on the body afterwards, for the whole clip at once.
+                        y = p
+                            + (bent(aim, y - p, if k == 0 { ROOT } else { FOLD } * (1.0 - FIRM * hold[*i])))
+                                .normalize_or(aim / l)
+                                * l;
+                        old[a][k] = x + (y - free) * 0.95;
+                        // A bone that is dragged along pulls back at the one that drags it (Müller, Kim and Chentanez 2012);
+                        // without that the tip of a strand cracks like a whip.
+                        if k > 0 {
+                            old[a][k - 1] += (y - loose) * 0.9;
+                        }
+                        q = turn(aim, y - p, least) * q;
+                        face[a][k] = q;
+                        now[a][k] = y;
+                    }
+                }
+            }
+            if n >= warm {
+                swung.push(face.clone());
+            }
+        }
+        swung
+    }
 }
 
 #[cfg(test)]
@@ -1107,7 +1115,7 @@ mod tests {
         let body = Body::of(&m, &r);
         let fields = Fields::of(&m, &r, &body);
         let rest = m.rest();
-        let moved = |off: crate::make::Off| -> (usize, usize) {
+        let moved = |off: crate::script::Off| -> (usize, usize) {
             let mut c = Clip::new(
                 "off",
                 30.0,
@@ -1132,9 +1140,9 @@ mod tests {
         };
         let (hair, cloth) = moved(Default::default());
         assert!(hair > 0 && cloth > 0, "{hair} {cloth}");
-        assert_eq!(moved(crate::make::Off { hair: true, ..Default::default() }).0, 0);
-        assert!(moved(crate::make::Off { hair: true, ..Default::default() }).1 > 0);
-        assert_eq!(moved(crate::make::Off { cloth: true, hair: true, ..Default::default() }), (0, 0));
+        assert_eq!(moved(crate::script::Off { hair: true, ..Default::default() }).0, 0);
+        assert!(moved(crate::script::Off { hair: true, ..Default::default() }).1 > 0);
+        assert_eq!(moved(crate::script::Off { cloth: true, hair: true, ..Default::default() }), (0, 0));
     }
 
     /// Lifts the right thigh, holds it and puts it down again; tells how deep it goes into the skirt, in centimetres, and

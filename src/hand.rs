@@ -1,7 +1,7 @@
 //! Fingers: ready shapes, and a grip that closes around a handle of any thickness.
 use crate::{
     limb::World,
-    model::{Model, Pose},
+    model::{Model, Pose, main_bone},
     rig::Rig,
 };
 use glam::{Quat, Vec3};
@@ -85,8 +85,7 @@ impl Hand {
                     .iter()
                     .zip(at)
                     .filter_map(|(s, x)| {
-                        let b = s.iter().max_by(|a, b| a.1.total_cmp(&b.1))?.0 as usize;
-                        let (f, k) = whose.get(&b)?;
+                        let (f, k) = whose.get(&main_bone(s))?;
                         Some((*f, *k, x))
                     })
                     .collect::<Vec<_>>()

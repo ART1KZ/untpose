@@ -244,6 +244,10 @@ pub struct Call {
 }
 
 impl Call {
+    /// The file or the name at this place of the line, nothing if it was left out.
+    pub fn file(&self, i: usize) -> &str {
+        self.files.get(i).map_or("", String::as_str)
+    }
     pub fn text(&self, n: &str) -> Option<&String> {
         debug_assert!(self.known(n));
         self.given.iter().rev().find(|g| g.0 == n).map(|g| &g.1)

@@ -2,7 +2,7 @@
 use crate::{
     balance, feet, joint,
     limb::World,
-    model::{Clip, Model},
+    model::{Clip, Model, main_bone},
     rig::Rig,
     touch::{self, Body, Kind},
 };
@@ -249,7 +249,7 @@ impl Exam<'_> {
     fn second_hand(&self) -> Vec<Problem> {
         let (m, r, c, w, cm) = (self.m, self.r, self.c, &self.w, self.cm);
         let mut out = Vec::new();
-        if let Some((hand, far)) = crate::prop::loose_hand(m, r, &w).filter(|_| c.origin.both_hands) {
+        if let Some((hand, far)) = crate::prop::loose_hand(m, r, w).filter(|_| c.origin.both_hands) {
             let (f, d) = far.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
             if d > r.height * 0.02 {
                 out.push(
@@ -482,8 +482,7 @@ impl Exam<'_> {
                         .iter()
                         .filter_map(|v| {
                             let mesh = &m.meshes[v.0 as usize];
-                            let bone =
-                                mesh.skin.get(v.1 as usize)?.iter().max_by(|a, b| a.1.total_cmp(&b.1))?.0 as usize;
+                            let bone = main_bone(mesh.skin.get(v.1 as usize)?);
                             let x = (rest.m[bone] * *mesh.bind.get(bone)?).transform_point3(mesh.pos[v.1 as usize]);
                             let k = (x / (0.02 * r.height)).floor().as_ivec3();
                             seen.insert((k.x, k.y, k.z)).then(|| (bone, rest.m[bone].inverse().transform_point3(x)))
@@ -543,7 +542,7 @@ impl Exam<'_> {
                     .flat_map(|p| p.verts.iter().step_by(4))
                     .filter_map(|v| {
                         let mesh = &m.meshes[v.0 as usize];
-                        let bone = mesh.skin.get(v.1 as usize)?.iter().max_by(|a, b| a.1.total_cmp(&b.1))?.0 as usize;
+                        let bone = main_bone(mesh.skin.get(v.1 as usize)?);
                         Some((bone, mesh.bind.get(bone)?.transform_point3(mesh.pos[v.1 as usize])))
                     })
                     .collect();
@@ -699,14 +698,7 @@ fn touching(m: &Model, r: &Rig) -> Vec<(String, Vec<(usize, Vec3)>)> {
                 .enumerate()
                 .flat_map(|(k, mesh)| {
                     let pos = m.deform(mesh, k, &m.rest(), &w.m);
-                    mesh.skin
-                        .iter()
-                        .zip(pos)
-                        .filter(|(s, _)| {
-                            s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).is_some_and(|x| x.0 as usize == tip)
-                        })
-                        .map(|x| x.1)
-                        .collect::<Vec<_>>()
+                    mesh.skin.iter().zip(pos).filter(|(s, _)| main_bone(s) == tip).map(|x| x.1).collect::<Vec<_>>()
                 })
                 .map(|p| (tip, w.m[tip].inverse().transform_point3(p)))
                 .collect();

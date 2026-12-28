@@ -4,6 +4,10 @@ use std::path::{Path, PathBuf};
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
+/// What a model may be called, and a picture.
+pub const MODELS: &[&str] = &["glb", "vrm"];
+pub const PICTURES: &[&str] = &["jpg", "jpeg", "png"];
+
 pub fn read(path: &Path) -> Res<Vec<u8>> {
     std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()).into())
 }

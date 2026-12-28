@@ -177,7 +177,7 @@ mod tests {
     #[test]
     fn every_field_is_in_the_guide() {
         let all = [
-            ("a script", crate::make::FIELDS.map(str::to_owned).to_vec()),
+            ("a script", crate::script::FIELDS.map(str::to_owned).to_vec()),
             ("a key", words::<crate::solve::Key>()),
             ("a foot", words::<crate::solve::Foot>()),
             ("the face", words::<crate::face::Face>()),
@@ -209,7 +209,7 @@ mod tests {
     #[test]
     fn every_example_can_be_read() {
         for (name, text) in super::EXAMPLES {
-            let s = crate::make::Script::parse(text.as_bytes()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let s = crate::script::Script::parse(text.as_bytes()).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(s.keys.len() >= 3 && s.keys.windows(2).all(|k| k[1].t > k[0].t), "{name}");
         }
     }

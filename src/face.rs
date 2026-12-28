@@ -1,7 +1,7 @@
 //! The face: moods that build up and fade, eyes that lead the head, blinking, and lips that follow a text.
 use crate::{
     limb::World,
-    model::{Clip, Model},
+    model::{Clip, Model, Pose},
     rig::Rig,
 };
 use glam::{Quat, Vec3};
@@ -436,65 +436,11 @@ pub fn act(
     let mut order: Vec<usize> = (0..f.moods.len()).collect();
     order.sort_by(|a, b| f.moods[*a].t.total_cmp(&f.moods[*b].t));
     let end = c.frames.len() as f32 / c.fps;
-    let mut dice = Dice(f.seed.wrapping_add(0x9e37_79b9_7f4a_7c15));
-
-    // Blinks: on their own, together with a big look away, and just before a new mood.
-    let mut blinks: Vec<f32> = Vec::new();
-    let mut t = 0.6 + dice.next() * 1.6;
-    while t < end {
-        blinks.push(t);
-        if dice.next() < 0.18 {
-            blinks.push(t + 0.28);
-        }
-        t += 1.6 + dice.next() * 3.4;
-    }
     let mut gaze = f.gaze.clone();
     gaze.sort_by(|a, b| a.t.total_cmp(&b.t));
-    let mut from = [0.0f32; 2];
-    // Where they look in the first moment they have looked all along.
-    if let Some(g) = gaze.first().filter(|g| g.t < 0.15) {
-        from = g.to;
-    }
-    for g in &gaze {
-        if (g.to[0] - from[0]).hypot(g.to[1] - from[1]) > 14.0 {
-            blinks.push(g.t - 0.02);
-        }
-        from = g.to;
-    }
-    // A new feeling may begin behind a blink, but not when it comes on the heels of the last one or opens the eyes wide.
-    for (i, x) in f.moods.iter().enumerate().filter(|x| x.1.t > 0.2) {
-        let hurried = i > 0 && x.t - f.moods[i - 1].t < 0.9;
-        if hurried || matches!(x.mood.as_str(), "surprised" | "scared" | "shout" | "effort" | "flinch" | "angry") {
-            blinks.retain(|b| (b - x.t).abs() > 0.4);
-        } else {
-            blinks.push(x.t - 0.1);
-        }
-    }
-    blinks.sort_by(f32::total_cmp);
-    blinks.dedup_by(|a, b| *a - *b < 0.25);
+    let blinks = blinks(f, &gaze, end);
 
-    if f.still {
-        blinks.clear();
-    }
-    blinks.retain(|b| !f.quiet.iter().any(|q| (q.0..q.1).contains(b)));
-
-    let mut speech: Vec<(f32, f32, Sound)> = Vec::new();
-    for l in &f.say {
-        let s = sounds(&l.text);
-        let sum: f32 = s.iter().map(|x| x.1).sum::<f32>().max(1e-3);
-        let k = l.time.map_or(1.0, |t| t / sum);
-        let mut at = l.t;
-        for (x, d) in s {
-            speech.push((at, at + d * k, x));
-            at += d * k;
-        }
-        if at > end + 0.05 {
-            notes.push(format!(
-                "the line '{}' ends at {at:.1} s, after the clip",
-                l.text.chars().take(24).collect::<String>()
-            ));
-        }
-    }
+    let speech = speech(f, end, &mut notes);
     if !speech.is_empty() && !shapes.none() && shapes.vowels.iter().all(Vec::is_empty) {
         notes.push("this face has no mouth shapes for speech".into());
     }
@@ -502,7 +448,6 @@ pub fn act(
     let soon = 1.0 - 0.5 * f.anime;
     let big = 1.0 + 0.1 * f.anime;
     let eyes: Vec<usize> = ["eye.l", "eye.r"].iter().filter_map(|e| r.get(e)).collect();
-    let head = r.get("head");
     for (i, p) in c.frames.iter_mut().enumerate() {
         let t = i as f32 / c.fps;
         // Lips and moods of drawn animation change on every second frame of 24.
@@ -570,21 +515,7 @@ pub fn act(
             sunk = sunk.max(eyes * x.1.lids);
         }
 
-        let mut close = 0.0f32;
-        for (n, b) in blinks.iter().enumerate() {
-            let d = t - b;
-            let (down, hold, up) = (0.07, 0.03, 0.13);
-            let v = if d < 0.0 {
-                0.0
-            } else if d < down {
-                ease(d / down)
-            } else if d < down + hold {
-                1.0
-            } else {
-                1.0 - ease((d - down - hold) / up)
-            };
-            close = close.max(v * if n % 5 == 3 { 0.7 } else { 1.0 });
-        }
+        let close = closed(&blinks, t);
         let close = (close * (1.0 - lids).max(0.0)).max(sunk);
         if shapes.blink.is_empty() {
             for x in shapes.left.iter().chain(&shapes.right) {
@@ -602,17 +533,7 @@ pub fn act(
             }
         }
 
-        // Neighbouring sounds melt into each other, closed lips always win.
-        let mut open = [0.0f32; 5];
-        let mut shut = 0.0f32;
-        for (a, b, s) in &speech {
-            let w = ((tm - (a - 0.05)) / 0.06).min((b + 0.05 - tm) / 0.06).clamp(0.0, 1.0);
-            match s {
-                Sound::Vowel(v) => open[*v] = open[*v].max(ease(w)),
-                Sound::Closed => shut = shut.max(ease(w)),
-                Sound::Other => {}
-            }
-        }
+        let (open, shut) = mouth(&speech, tm);
         let total: f32 = open.iter().sum::<f32>().max(1.0);
         for (v, list) in shapes.vowels.iter().enumerate() {
             let loud = 0.62 + 0.2 * (t * 5.1 + v as f32).sin().abs() + 0.12 * f.anime;
@@ -637,30 +558,135 @@ pub fn act(
         if eyes.is_empty() {
             continue;
         }
-        let w = World::of(m, p);
-        let rest = World::of(m, &m.rest());
-        if let Some(h) = head {
-            let turn = w.rot(h) * rest.rot(h).inverse();
-            let wide = 1.0 - 0.5 * f.anime; // Large drawn irises reach the corner sooner.
-            let left = Vec3::Y.cross(r.forward);
-            // The head does most of the way to what the keys look at, the eyes do the rest.
-            if let Some(x) = seen.get(i).copied().flatten() {
-                let from = eyes.iter().map(|e| w.at(*e)).sum::<Vec3>() / eyes.len() as f32;
-                let v = turn.inverse() * (x - from);
-                if v.dot(r.forward) > 0.0 {
-                    look[0] += v.dot(left).atan2(v.dot(r.forward)).to_degrees() / wide;
-                    look[1] += (v.y / v.length().max(1e-6)).clamp(-1.0, 1.0).asin().to_degrees() / wide;
-                }
-            }
-            let q = turn
-                * Quat::from_axis_angle(Vec3::Y, (look[0] * wide).clamp(-30.0, 30.0).to_radians())
-                * Quat::from_axis_angle(left, -(look[1] * wide).clamp(-18.0, 18.0).to_radians());
-            for &e in &eyes {
-                crate::limb::set_rot(m, p, &w, e, q * rest.rot(e));
-            }
-        }
+        turn_eyes(m, r, p, &eyes, look, seen.get(i).copied().flatten(), f.anime);
     }
     Ok(notes)
+}
+
+/// When the eyes close: on their own, together with a big look away, and just before a new mood.
+fn blinks(f: &Face, gaze: &[Gaze], end: f32) -> Vec<f32> {
+    let mut dice = Dice(f.seed.wrapping_add(0x9e37_79b9_7f4a_7c15));
+
+    let mut blinks: Vec<f32> = Vec::new();
+    let mut t = 0.6 + dice.next() * 1.6;
+    while t < end {
+        blinks.push(t);
+        if dice.next() < 0.18 {
+            blinks.push(t + 0.28);
+        }
+        t += 1.6 + dice.next() * 3.4;
+    }
+    let mut from = [0.0f32; 2];
+    // Where they look in the first moment they have looked all along.
+    if let Some(g) = gaze.first().filter(|g| g.t < 0.15) {
+        from = g.to;
+    }
+    for g in gaze {
+        if (g.to[0] - from[0]).hypot(g.to[1] - from[1]) > 14.0 {
+            blinks.push(g.t - 0.02);
+        }
+        from = g.to;
+    }
+    // A new feeling may begin behind a blink, but not when it comes on the heels of the last one or opens the eyes wide.
+    for (i, x) in f.moods.iter().enumerate().filter(|x| x.1.t > 0.2) {
+        let hurried = i > 0 && x.t - f.moods[i - 1].t < 0.9;
+        if hurried || matches!(x.mood.as_str(), "surprised" | "scared" | "shout" | "effort" | "flinch" | "angry") {
+            blinks.retain(|b| (b - x.t).abs() > 0.4);
+        } else {
+            blinks.push(x.t - 0.1);
+        }
+    }
+    blinks.sort_by(f32::total_cmp);
+    blinks.dedup_by(|a, b| *a - *b < 0.25);
+
+    if f.still {
+        blinks.clear();
+    }
+    blinks.retain(|b| !f.quiet.iter().any(|q| (q.0..q.1).contains(b)));
+    blinks
+}
+
+/// Every sound of the lines with its begin and its end.
+fn speech(f: &Face, end: f32, notes: &mut Vec<String>) -> Vec<(f32, f32, Sound)> {
+    let mut speech: Vec<(f32, f32, Sound)> = Vec::new();
+    for l in &f.say {
+        let s = sounds(&l.text);
+        let sum: f32 = s.iter().map(|x| x.1).sum::<f32>().max(1e-3);
+        let k = l.time.map_or(1.0, |t| t / sum);
+        let mut at = l.t;
+        for (x, d) in s {
+            speech.push((at, at + d * k, x));
+            at += d * k;
+        }
+        if at > end + 0.05 {
+            notes.push(format!(
+                "the line '{}' ends at {at:.1} s, after the clip",
+                l.text.chars().take(24).collect::<String>()
+            ));
+        }
+    }
+    speech
+}
+
+/// How far a blink has the eyes closed at this moment.
+fn closed(blinks: &[f32], t: f32) -> f32 {
+    let mut close = 0.0f32;
+    for (n, b) in blinks.iter().enumerate() {
+        let d = t - b;
+        let (down, hold, up) = (0.07, 0.03, 0.13);
+        let v = if d < 0.0 {
+            0.0
+        } else if d < down {
+            ease(d / down)
+        } else if d < down + hold {
+            1.0
+        } else {
+            1.0 - ease((d - down - hold) / up)
+        };
+        close = close.max(v * if n % 5 == 3 { 0.7 } else { 1.0 });
+    }
+    close
+}
+
+/// How open the mouth is for every vowel, and how closed the lips are. Neighbouring sounds melt into each other, closed lips always win.
+fn mouth(speech: &[(f32, f32, Sound)], t: f32) -> ([f32; 5], f32) {
+    let mut open = [0.0f32; 5];
+    let mut shut = 0.0f32;
+    for (a, b, s) in speech {
+        let w = ((t - (a - 0.05)) / 0.06).min((b + 0.05 - t) / 0.06).clamp(0.0, 1.0);
+        match s {
+            Sound::Vowel(v) => open[*v] = open[*v].max(ease(w)),
+            Sound::Closed => shut = shut.max(ease(w)),
+            Sound::Other => {}
+        }
+    }
+    (open, shut)
+}
+
+/// Eyes that sit on bones turn to `look`, left and up in degrees from the head, and to the point the keys look at.
+fn turn_eyes(m: &Model, r: &Rig, p: &mut Pose, eyes: &[usize], mut look: [f32; 2], seen: Option<Vec3>, anime: f32) {
+    let w = World::of(m, p);
+    let rest = World::of(m, &m.rest());
+    if let Some(h) = r.get("head") {
+        let turn = w.rot(h) * rest.rot(h).inverse();
+        let wide = 1.0 - 0.5 * anime; // Large drawn irises reach the corner sooner.
+        let left = Vec3::Y.cross(r.forward);
+        // The head does most of the way to what the keys look at, the eyes do the rest.
+        if let Some(x) = seen {
+            let from = eyes.iter().map(|e| w.at(*e)).sum::<Vec3>() / eyes.len() as f32;
+            let v = turn.inverse() * (x - from);
+            if v.dot(r.forward) > 0.0 {
+                look[0] += v.dot(left).atan2(v.dot(r.forward)).to_degrees() / wide;
+                look[1] += (v.y / v.length().max(1e-6)).clamp(-1.0, 1.0).asin().to_degrees() / wide;
+            }
+        }
+        let q = turn
+            * Quat::from_axis_angle(Vec3::Y, (look[0] * wide).clamp(-30.0, 30.0).to_radians())
+            * Quat::from_axis_angle(left, -(look[1] * wide).clamp(-18.0, 18.0).to_radians());
+        for &e in eyes {
+            crate::limb::set_rot(m, p, &w, e, q * rest.rot(e));
+        }
+    }
 }
 
 #[cfg(test)]

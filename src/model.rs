@@ -61,7 +61,16 @@ pub struct Mesh {
     pub flat: bool,
 }
 
+/// The bone that moves a point of the skin most.
+pub fn main_bone(s: &[(u32, f32); 4]) -> usize {
+    s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |x| x.0 as usize)
+}
+
 impl Mesh {
+    /// The same for a point by its number; a mesh without skin moves with its own node.
+    pub fn bone_at(&self, v: usize) -> usize {
+        self.skin.get(v).map_or(self.node, main_bone)
+    }
     pub fn same(&self) -> &[u32] {
         self.same.get_or_init(|| {
             let mut seen: std::collections::HashMap<[i32; 3], u32> = Default::default();
@@ -430,27 +439,7 @@ impl Model {
     }
 
     fn of((mut json, buffers): (serde_json::Value, Vec<Vec<u8>>), path: &Path, pictures: bool) -> Res<Self> {
-        // Textures that exist only in a newer format have no plain source; the reader insists on one.
-        let images = json["images"].as_array().map_or(0, Vec::len);
-        for t in json["textures"].as_array_mut().into_iter().flatten().filter(|t| t["source"].is_null()) {
-            let other =
-                t["extensions"].as_object().and_then(|e| e.values().find_map(|x| x["source"].as_u64())).unwrap_or(0);
-            t["source"] = serde_json::json!(other);
-        }
-        if images == 0 {
-            for m in json["materials"].as_array_mut().into_iter().flatten() {
-                if let Some(p) = m["pbrMetallicRoughness"].as_object_mut() {
-                    p.remove("baseColorTexture");
-                }
-            }
-            if let Some(o) = json.as_object_mut() {
-                o.remove("textures");
-            }
-        }
-        // Asking for a list that is not there leaves an empty word in its place.
-        if let Some(o) = json.as_object_mut() {
-            o.retain(|_, v| !v.is_null());
-        }
+        mend(&mut json);
         let doc =
             gltf::Document::from_json_without_validation(gltf::json::Root::from_slice(&serde_json::to_vec(&json)?)?);
         let mut nodes: Vec<Node> = doc
@@ -494,24 +483,7 @@ impl Model {
         if doc.skins().len() == 0 && doc.meshes().len() == 0 {
             is_bone.fill(true);
         }
-        // A missing or unknown picture must not stop anyone from animating.
-        // Only a picture with holes says something about the shape of a body; the others matter to those who draw.
-        let seen =
-            |m: gltf::Material| Some(m.pbr_metallic_roughness().base_color_texture()?.texture().source().index());
-        let holes: Vec<usize> =
-            doc.materials().filter(|m| m.alpha_mode() != gltf::material::AlphaMode::Opaque).filter_map(seen).collect();
-        let drawn: Vec<usize> = if pictures { doc.materials().filter_map(seen).collect() } else { Vec::new() };
-        let grey = || Texture { w: 1, h: 1, px: vec![[170, 170, 170, 255]] };
-        let textures: Vec<Texture> = (0..doc.images().len())
-            .into_par_iter()
-            .map(|i| {
-                if drawn.contains(&i) || holes.contains(&i) {
-                    picture(path, &doc, i, &buffers).unwrap_or_else(|_| grey())
-                } else {
-                    grey()
-                }
-            })
-            .collect();
+        let textures = pictures_of(path, &doc, &buffers, pictures);
         let mut meshes = Vec::new();
         // Which mesh and which node of the file every piece comes from.
         let mut pieces: Vec<(usize, usize)> = Vec::new();
@@ -519,82 +491,8 @@ impl Model {
             let Some(mesh) = n.mesh() else { continue };
             let joints: Option<Vec<u32>> = n.skin().map(|s| s.joints().map(|j| j.index() as u32).collect());
             for prim in mesh.primitives() {
-                let rd = prim.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
-                let Some(p) = rd.read_positions() else { continue };
-                let pos: Vec<Vec3> = p.map(Vec3::from).collect();
-                let tris = match rd.read_indices() {
-                    Some(i) => triples(i.into_u32()),
-                    None => triples(0..pos.len() as u32),
-                };
-                let skin = match (&joints, rd.read_joints(0), rd.read_weights(0)) {
-                    (Some(js), Some(j), Some(w)) => j
-                        .into_u16()
-                        .zip(w.into_f32())
-                        .map(|(j, w)| {
-                            let sum: f32 = w.iter().sum::<f32>().max(1e-6);
-                            std::array::from_fn(|k| (js.get(j[k] as usize).copied().unwrap_or(0), w[k] / sum))
-                        })
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                // Some files name the shapes at the mesh, others at each of its pieces.
-                let called = |e: &gltf::json::Extras| -> Option<Vec<String>> {
-                    serde_json::from_value(
-                        serde_json::from_str::<serde_json::Value>(e.as_ref()?.get()).ok()?.get("targetNames")?.clone(),
-                    )
-                    .ok()
-                };
-                let names = called(prim.extras())
-                    .or_else(|| called(mesh.extras()))
-                    .or_else(|| mesh.primitives().find_map(|p| called(p.extras())))
-                    .unwrap_or_default();
-                let shapes = rd
-                    .read_morph_targets()
-                    .enumerate()
-                    .map(|(i, (d, _, _))| Shape {
-                        name: names.get(i).cloned().unwrap_or_else(|| format!("shape{i}")),
-                        delta: d.map(|d| d.map(Vec3::from).collect()).unwrap_or_else(|| vec![Vec3::ZERO; pos.len()]),
-                    })
-                    .collect();
-                let pbr = prim.material().pbr_metallic_roughness();
-                let c = pbr.base_color_factor();
-                let cut = match prim.material().alpha_mode() {
-                    gltf::material::AlphaMode::Opaque => 0.0,
-                    gltf::material::AlphaMode::Mask => prim.material().alpha_cutoff().unwrap_or(0.5), // Real gaps in blended pictures are empty; a constant third is some other data kept in the same channel.
-                    gltf::material::AlphaMode::Blend => 0.08,
-                };
-                // A drawn outline is a dark shell turned inside out: only its far side is meant to be seen, which a picture this simple cannot show.
-                let inside = || {
-                    tris.iter()
-                        .map(|t: &[u32; 3]| {
-                            let [a, b, c] = t.map(|i| pos.get(i as usize).copied().unwrap_or_default());
-                            a.dot(b.cross(c))
-                        })
-                        .sum::<f32>()
-                        < 0.0
-                };
-                let outline = !prim.material().double_sided()
-                    && pbr.base_color_texture().is_none()
-                    && c[..3].iter().all(|x| *x < 0.05)
-                    && inside();
-                let mut one = Mesh {
-                    name: n.name().or(mesh.name()).unwrap_or("mesh").to_owned(),
-                    node: n.index(),
-                    uv: rd
-                        .read_tex_coords(0)
-                        .map(|t| t.into_f32().map(Vec2::from).collect())
-                        .unwrap_or_else(|| vec![Vec2::ZERO; pos.len()]),
-                    bind: n.skin().map_or_else(|| still.clone(), |s| binds[s.index()].clone()),
-                    pos,
-                    skin,
-                    tris,
-                    color: [c[0], c[1], c[2]],
-                    cut: if outline || cut > 0.0 && c[3] < 0.05 { 2.0 } else { cut },
-                    texture: pbr.base_color_texture().map(|t| t.texture().source().index()),
-                    shapes,
-                    same: Default::default(),
-                    flat: prim.material().index().is_some_and(|i| flat(&json, i)),
-                };
+                let Some(mut one) = piece(&json, &buffers, &n, &mesh, &prim, joints.as_deref()) else { continue };
+                one.bind = n.skin().map_or_else(|| still.clone(), |s| binds[s.index()].clone());
                 drop_unseen(&mut one, &textures);
                 pieces.push((mesh.index(), n.index()));
                 meshes.push(own_vertices(one));
@@ -649,17 +547,8 @@ impl Model {
             self.apart.push((*c, self.nodes[*c].parent));
             self.nodes[*c].parent = Some(*up);
         }
-        let deep = |i: usize| {
-            let (mut k, mut n) = (self.nodes[i].parent, 0);
-            while let Some(p) = k {
-                n += 1;
-                if n > self.nodes.len() {
-                    break;
-                }
-                k = self.nodes[p].parent;
-            }
-            n
-        };
+        // A file may join its bones in a ring: nobody goes around it for ever.
+        let deep = |i: usize| self.up(i).skip(1).take(self.nodes.len() + 1).count();
         let depth: Vec<usize> = (0..self.nodes.len()).map(deep).collect();
         self.order.sort_by_key(|i| depth[*i]);
     }
@@ -682,7 +571,15 @@ impl Model {
         let own = self.under(top);
         self.order.iter().copied().filter(|i| own[*i]).collect()
     }
-    /// Whether each node hangs on one, itself included. Parents come first in the order, so one look at each is enough.
+    /// A node and everything it hangs on, up to the root.
+    pub fn up(&self, i: usize) -> impl Iterator<Item = usize> {
+        std::iter::successors(Some(i), |k| self.nodes[*k].parent)
+    }
+    /// Whether a node hangs on another one, on itself too.
+    pub fn hangs_on(&self, i: usize, top: usize) -> bool {
+        self.up(i).any(|k| k == top)
+    }
+    /// `hangs_on` for every node. Parents come first in the order, so one look at each is enough.
     pub fn under(&self, top: usize) -> Vec<bool> {
         let mut own = vec![false; self.nodes.len()];
         for &i in &self.order {
@@ -742,6 +639,137 @@ impl Model {
         }
         pos
     }
+}
+
+/// What the reader stumbles over although it says nothing about the body.
+fn mend(json: &mut serde_json::Value) {
+    // Textures that exist only in a newer format have no plain source; the reader insists on one.
+    let images = json["images"].as_array().map_or(0, Vec::len);
+    for t in json["textures"].as_array_mut().into_iter().flatten().filter(|t| t["source"].is_null()) {
+        let other =
+            t["extensions"].as_object().and_then(|e| e.values().find_map(|x| x["source"].as_u64())).unwrap_or(0);
+        t["source"] = serde_json::json!(other);
+    }
+    if images == 0 {
+        for m in json["materials"].as_array_mut().into_iter().flatten() {
+            if let Some(p) = m["pbrMetallicRoughness"].as_object_mut() {
+                p.remove("baseColorTexture");
+            }
+        }
+        if let Some(o) = json.as_object_mut() {
+            o.remove("textures");
+        }
+    }
+    // Asking for a list that is not there leaves an empty word in its place.
+    if let Some(o) = json.as_object_mut() {
+        o.retain(|_, v| !v.is_null());
+    }
+}
+
+/// The pictures somebody looks at. A missing or unknown one must not stop anyone from animating.
+fn pictures_of(path: &Path, doc: &gltf::Document, buffers: &[Vec<u8>], all: bool) -> Vec<Texture> {
+    // Only a picture with holes says something about the shape of a body; the others matter to those who draw.
+    let seen = |m: gltf::Material| Some(m.pbr_metallic_roughness().base_color_texture()?.texture().source().index());
+    let holes: Vec<usize> =
+        doc.materials().filter(|m| m.alpha_mode() != gltf::material::AlphaMode::Opaque).filter_map(seen).collect();
+    let drawn: Vec<usize> = if all { doc.materials().filter_map(seen).collect() } else { Vec::new() };
+    let grey = || Texture { w: 1, h: 1, px: vec![[170, 170, 170, 255]] };
+    (0..doc.images().len())
+        .into_par_iter()
+        .map(|i| {
+            if drawn.contains(&i) || holes.contains(&i) {
+                picture(path, doc, i, buffers).unwrap_or_else(|_| grey())
+            } else {
+                grey()
+            }
+        })
+        .collect()
+}
+
+/// One piece of a mesh, as it is drawn with one material. Its bind matrices are those of the skin and come later.
+fn piece(
+    json: &serde_json::Value,
+    buffers: &[Vec<u8>],
+    n: &gltf::Node,
+    mesh: &gltf::Mesh,
+    prim: &gltf::Primitive,
+    joints: Option<&[u32]>,
+) -> Option<Mesh> {
+    let rd = prim.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
+    let pos: Vec<Vec3> = rd.read_positions()?.map(Vec3::from).collect();
+    let tris = match rd.read_indices() {
+        Some(i) => triples(i.into_u32()),
+        None => triples(0..pos.len() as u32),
+    };
+    let skin = match (joints, rd.read_joints(0), rd.read_weights(0)) {
+        (Some(js), Some(j), Some(w)) => j
+            .into_u16()
+            .zip(w.into_f32())
+            .map(|(j, w)| {
+                let sum: f32 = w.iter().sum::<f32>().max(1e-6);
+                std::array::from_fn(|k| (js.get(j[k] as usize).copied().unwrap_or(0), w[k] / sum))
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    // Some files name the shapes at the mesh, others at each of its pieces.
+    let called = |e: &gltf::json::Extras| -> Option<Vec<String>> {
+        serde_json::from_value(
+            serde_json::from_str::<serde_json::Value>(e.as_ref()?.get()).ok()?.get("targetNames")?.clone(),
+        )
+        .ok()
+    };
+    let names = called(prim.extras())
+        .or_else(|| called(mesh.extras()))
+        .or_else(|| mesh.primitives().find_map(|p| called(p.extras())))
+        .unwrap_or_default();
+    let shapes = rd
+        .read_morph_targets()
+        .enumerate()
+        .map(|(i, (d, _, _))| Shape {
+            name: names.get(i).cloned().unwrap_or_else(|| format!("shape{i}")),
+            delta: d.map(|d| d.map(Vec3::from).collect()).unwrap_or_else(|| vec![Vec3::ZERO; pos.len()]),
+        })
+        .collect();
+    let pbr = prim.material().pbr_metallic_roughness();
+    let c = pbr.base_color_factor();
+    let cut = match prim.material().alpha_mode() {
+        gltf::material::AlphaMode::Opaque => 0.0,
+        gltf::material::AlphaMode::Mask => prim.material().alpha_cutoff().unwrap_or(0.5), // Real gaps in blended pictures are empty; a constant third is some other data kept in the same channel.
+        gltf::material::AlphaMode::Blend => 0.08,
+    };
+    // A drawn outline is a dark shell turned inside out: only its far side is meant to be seen, which a picture this simple cannot show.
+    let inside = || {
+        tris.iter()
+            .map(|t: &[u32; 3]| {
+                let [a, b, c] = t.map(|i| pos.get(i as usize).copied().unwrap_or_default());
+                a.dot(b.cross(c))
+            })
+            .sum::<f32>()
+            < 0.0
+    };
+    let outline = !prim.material().double_sided()
+        && pbr.base_color_texture().is_none()
+        && c[..3].iter().all(|x| *x < 0.05)
+        && inside();
+    Some(Mesh {
+        name: n.name().or(mesh.name()).unwrap_or("mesh").to_owned(),
+        node: n.index(),
+        uv: rd
+            .read_tex_coords(0)
+            .map(|t| t.into_f32().map(Vec2::from).collect())
+            .unwrap_or_else(|| vec![Vec2::ZERO; pos.len()]),
+        bind: Default::default(),
+        pos,
+        skin,
+        tris,
+        color: [c[0], c[1], c[2]],
+        cut: if outline || cut > 0.0 && c[3] < 0.05 { 2.0 } else { cut },
+        texture: pbr.base_color_texture().map(|t| t.texture().source().index()),
+        shapes,
+        same: Default::default(),
+        flat: prim.material().index().is_some_and(|i| flat(json, i)),
+    })
 }
 
 fn topological(nodes: &[Node]) -> Res<Vec<usize>> {

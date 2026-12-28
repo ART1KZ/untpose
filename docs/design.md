@@ -4,7 +4,7 @@ For people and agents who want to change it. Every rule below was paid for with 
 
 ## The way of a motion
 
-`make.rs` holds the whole way: keys → `fill.rs` asks the brain → `motion.rs` puts the answer on the model → `whole.rs` fits it → `face.rs`, `cloth.rs` → `check.rs` judges → the best take wins.
+`script.rs` reads what an agent wrote, and `make.rs` holds the whole way: keys → `fill.rs` asks the brain → `motion.rs` puts the answer on the model → `whole/` fits it → `face.rs`, `cloth.rs` → `check.rs` judges → the best take wins.
 
 **The brain hears only what a key says.** Pinning a whole invented pose made it snap by 150 degrees to reach joints nobody had asked for. `solve::asked` decides what is told. Of a trunk nobody speaks about the sketch of the pose says that it is upright, otherwise a motion begins bent.
 
@@ -12,7 +12,9 @@ For people and agents who want to change it. Every rule below was paid for with 
 
 ## One calculation
 
-`whole.rs` changes the whole clip at once. Unknown are the move of the pelvis and a small turn of every joint in every frame. Every wish is a row of a least squares system: a point that should be somewhere, a direction, a contact, the ground, the centre of mass on a parabola, a joint past its range. Two terms hold it together: stay near the source, and if you have to leave it, leave and come back smoothly (the second difference of the correction). A frame touches only two neighbours on each side, so the system is narrow and `band.rs` solves it in milliseconds. It goes round after round, `ROUNDS` at most, because the world is not linear.
+`whole/` changes the whole clip at once. Unknown are the move of the pelvis and a small turn of every joint in every frame. Every wish is a row of a least squares system: a point that should be somewhere, a direction, a contact, the ground, the centre of mass on a parabola, a joint past its range. Two terms hold it together: stay near the source, and if you have to leave it, leave and come back smoothly (the second difference of the correction). A frame touches only two neighbours on each side, so the system is narrow and `band.rs` solves it in milliseconds. It goes round after round, `ROUNDS` at most, because the world is not linear.
+
+Its files are its steps: `plan.rs` says what the motion has to do; `setup.rs` finds out what stays the same and `rounds.rs` what changes from round to round, by which side things pass each other (`sides.rs`) among it; `wishes.rs` writes the rows, one function for every wish; `step.rs` solves them and decides how far to go; `report.rs` says what could not be fulfilled. A new wish is a function in `wishes.rs`.
 
 Seven separate repairs used to run one after another here. Each undid part of the one before. Do not add a repair after `whole::solve`; add a wish to it.
 

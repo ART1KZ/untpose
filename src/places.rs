@@ -89,6 +89,11 @@ fn longest(r: &Rig, tris: &[[Vec3; 3]]) -> (Vec3, Vec3, f32) {
     }
 }
 
+/// The bone a thing hangs from: the nearest one above it that the body is known to have.
+fn holder(m: &Model, r: &Rig, node: usize) -> usize {
+    m.up(node).skip(1).find(|b| r.roles.values().any(|x| x == b)).unwrap_or(r.roles["hips"])
+}
+
 /// What eyes can rest on, as a bone and a place from it.
 fn eyes_on(m: &Model, r: &Rig, rest: &World, name: &str) -> Result<(usize, Vec3), String> {
     let (hips, k) = (r.roles["hips"], r.hip_height);
@@ -118,14 +123,7 @@ fn eyes_on(m: &Model, r: &Rig, rest: &World, name: &str) -> Result<(usize, Vec3)
     match (node, along) {
         (Some(node), Some(a)) => {
             let (start, axis, long) = longest(r, &shape_of(m, rest, node));
-            let mut bone = m.nodes[node].parent;
-            while let Some(b) = bone {
-                if r.roles.values().any(|x| *x == b) {
-                    break;
-                }
-                bone = m.nodes[b].parent;
-            }
-            Ok(from(bone.unwrap_or(hips), start + axis * long * a))
+            Ok(from(holder(m, r, node), start + axis * long * a))
         }
         _ => Err(format!(
             "nothing called '{name}' to look at: say [x,y,z], ahead, down, a part like hand.l, or a thing the body carries like Name:0.7"
@@ -314,18 +312,7 @@ pub fn find(m: &Model, r: &Rig, keys: &mut [Key]) -> Result<(), String> {
                 _ => r.forward,
             };
             let fingers = (want - axis * want.dot(axis) - out * want.dot(out)).normalize_or(axis);
-            let bone = if block.is_some() {
-                node
-            } else {
-                let mut b = m.nodes[node].parent;
-                while let Some(i) = b {
-                    if r.roles.values().any(|x| *x == i) {
-                        break;
-                    }
-                    b = m.nodes[i].parent;
-                }
-                b.unwrap_or(r.roles["hips"])
-            };
+            let bone = if block.is_some() { node } else { holder(m, r, node) };
             let stood = block.map_or(rest.m[bone], |b| glam::Mat4::from_rotation_translation(b.turn, b.middle));
             let q = block.map_or(rest.rot(bone), |b| b.turn).inverse();
             let turn = glam::Quat::from_rotation_y(r.forward.x.atan2(r.forward.z)).inverse();

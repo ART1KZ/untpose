@@ -132,15 +132,7 @@ fn joints(m: &Model, w: &World, p: &Pose, open: &Pose, chain: &[usize; 3], u: f3
     let mut last = m.nodes[chain[0]].parent;
     for (i, b) in chain.iter().enumerate() {
         // Some hands have more bones than joints that matter: what lies between keeps its place.
-        let mut between_: Vec<usize> = Vec::new();
-        let mut k = m.nodes[*b].parent;
-        while let Some(x) = k {
-            if Some(x) == last {
-                break;
-            }
-            between_.push(x);
-            k = m.nodes[x].parent;
-        }
+        let between_: Vec<usize> = m.up(*b).skip(1).take_while(|x| Some(*x) != last).collect();
         for x in between_.iter().rev() {
             at *= p.local[*x].mat();
         }

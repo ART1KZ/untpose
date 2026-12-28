@@ -351,76 +351,11 @@ fn reach(k: &Key, from: Option<(Vec3, &[Quat])>) -> (Solved, [Vec3; N], Vec<Goal
     for step in 0..80 {
         let (w, p) = forward(root, &local);
         goals.truncate(fixed);
-        if let Some(l) = look {
-            let way = head_way(w[id("chest")] * Vec3::Z, l - p[id("head")] - Vec3::Y * 0.08);
-            goals.push(Goal::Axis(id("head"), Vec3::Z, way, 1.0));
-            // Eyes that look somewhere keep the horizon level: a head may only fall to a shoulder when somebody says so.
-            goals.push(Goal::Axis(id("head"), Vec3::X, Vec3::Y.cross(way).normalize_or(Vec3::X), 0.4));
-        }
-        for s in ['l', 'r'] {
-            let Some((joint, at, palm, fingers)) = crate::places::sketch(k, s) else { continue };
-            let (j, h) = (id(&joint), id(&format!("hand.{s}")));
-            goals.push(Goal::Lay(h, p[j] + w[j] * at, 6.0));
-            // Only the hand turns to fit: nobody twists the head to suit a palm.
-            goals.push(Goal::Turn(h, Vec3::NEG_Y, w[j] * palm, 0.7));
-            // The elbow hangs as low as the place allows: held up it is work for the shoulder.
-            if (if s == 'l' { k.elbow_l } else { k.elbow_r }).is_none() {
-                // To the back of the neck a hand goes past the ear, with the elbow up in front; from behind the back nobody gets there.
-                let over = if s == 'l' { &k.touch_l } else { &k.touch_r }.as_deref() == Some("nape");
-                let out = if s == 'l' { 0.1 } else { -0.1 };
-                goals.push(if over {
-                    Goal::Lay(h - 1, p[h - 2] + w[id("chest")] * Vec3::new(out, 0.1, 0.24), 2.0)
-                } else {
-                    Goal::Lay(h - 1, p[h - 1] - Vec3::Y * 0.1, 1.2)
-                });
-            }
-            goals.push(Goal::Turn(h, if s == 'l' { Vec3::X } else { Vec3::NEG_X }, w[j] * fingers, 0.2));
-        }
+        goals_on_the_way(k, look, &w, &p, &mut goals);
         let mut a = vec![0.0f32; DOF * DOF];
         let mut b = vec![0.0f32; DOF];
         for g in &goals {
-            let (j, err, arm, weight, moves) = match *g {
-                Goal::Point(j, t, w) => (j, t - p[j], None, w, true),
-                Goal::Lay(j, t, w) => (j, t - p[j], None, w, false),
-                Goal::Axis(j, ax, t, wt) | Goal::Turn(j, ax, t, wt) => {
-                    let v = w[j] * ax;
-                    (j, t - v, Some(v), wt, false)
-                }
-            };
-            let mut row = [Vec3::ZERO; N];
-            let mut i = j;
-            loop {
-                // d(point) = angle x lever, angle taken in world space.
-                row[i] += arm.unwrap_or(p[j] - p[i]);
-                if i == 0
-                    || matches!(g, Goal::Turn(..)) && BODY[i].0.starts_with("arm.")
-                    || matches!(g, Goal::Lay(..)) && BODY[i].0.starts_with("clavicle.")
-                {
-                    break;
-                }
-                i = BODY[i].1;
-            }
-            let ww = weight * weight;
-            let skew = |v: Vec3| {
-                Mat3::from_cols(Vec3::new(0.0, -v.z, v.y), Vec3::new(v.z, 0.0, -v.x), Vec3::new(-v.y, v.x, 0.0))
-            };
-            let js: Vec<(usize, Mat3)> = (0..N).filter(|i| row[*i] != Vec3::ZERO).map(|i| (i, skew(row[i]))).collect();
-            let blocks: Vec<(usize, Mat3)> =
-                js.into_iter().map(|(i, m)| (i * 3, m)).chain(moves.then_some((N * 3, Mat3::IDENTITY))).collect();
-            for (c0, m0) in &blocks {
-                let r = m0.transpose() * err * ww;
-                for x in 0..3 {
-                    b[c0 + x] += r[x];
-                }
-                for (c1, m1) in &blocks {
-                    let q = m0.transpose() * *m1 * ww;
-                    for x in 0..3 {
-                        for y in 0..3 {
-                            a[(c0 + x) * DOF + c1 + y] += q.col(y)[x];
-                        }
-                    }
-                }
-            }
+            pull(g, &w, &p, &mut a, &mut b);
         }
         for i in 0..N {
             // Pull towards the relaxed pose, stronger about the axes a joint does not like.
@@ -459,6 +394,80 @@ fn reach(k: &Key, from: Option<(Vec3, &[Quat])>) -> (Solved, [Vec3; N], Vec<Goal
     let (world, pos) = forward(root, &local);
     let (points, turns) = asked(k);
     (Solved { root, world, points, turns, heading: k.heading().is_some() }, pos, goals)
+}
+
+/// What depends on where the body is at the moment: the head turns to what it looks at, and a hand goes to a place on the body, wherever that is by now.
+fn goals_on_the_way(k: &Key, look: Option<Vec3>, w: &[Quat; N], p: &[Vec3; N], goals: &mut Vec<Goal>) {
+    if let Some(l) = look {
+        let way = head_way(w[id("chest")] * Vec3::Z, l - p[id("head")] - Vec3::Y * 0.08);
+        goals.push(Goal::Axis(id("head"), Vec3::Z, way, 1.0));
+        // Eyes that look somewhere keep the horizon level: a head may only fall to a shoulder when somebody says so.
+        goals.push(Goal::Axis(id("head"), Vec3::X, Vec3::Y.cross(way).normalize_or(Vec3::X), 0.4));
+    }
+    for s in ['l', 'r'] {
+        let Some((joint, at, palm, fingers)) = crate::places::sketch(k, s) else { continue };
+        let (j, h) = (id(&joint), id(&format!("hand.{s}")));
+        goals.push(Goal::Lay(h, p[j] + w[j] * at, 6.0));
+        // Only the hand turns to fit: nobody twists the head to suit a palm.
+        goals.push(Goal::Turn(h, Vec3::NEG_Y, w[j] * palm, 0.7));
+        // The elbow hangs as low as the place allows: held up it is work for the shoulder.
+        if (if s == 'l' { k.elbow_l } else { k.elbow_r }).is_none() {
+            // To the back of the neck a hand goes past the ear, with the elbow up in front; from behind the back nobody gets there.
+            let over = if s == 'l' { &k.touch_l } else { &k.touch_r }.as_deref() == Some("nape");
+            let out = if s == 'l' { 0.1 } else { -0.1 };
+            goals.push(if over {
+                Goal::Lay(h - 1, p[h - 2] + w[id("chest")] * Vec3::new(out, 0.1, 0.24), 2.0)
+            } else {
+                Goal::Lay(h - 1, p[h - 1] - Vec3::Y * 0.1, 1.2)
+            });
+        }
+        goals.push(Goal::Turn(h, if s == 'l' { Vec3::X } else { Vec3::NEG_X }, w[j] * fingers, 0.2));
+    }
+}
+
+/// Adds what one goal asks of every joint above it to the equations.
+fn pull(g: &Goal, w: &[Quat; N], p: &[Vec3; N], a: &mut [f32], b: &mut [f32]) {
+    let (j, err, arm, weight, moves) = match *g {
+        Goal::Point(j, t, w) => (j, t - p[j], None, w, true),
+        Goal::Lay(j, t, w) => (j, t - p[j], None, w, false),
+        Goal::Axis(j, ax, t, wt) | Goal::Turn(j, ax, t, wt) => {
+            let v = w[j] * ax;
+            (j, t - v, Some(v), wt, false)
+        }
+    };
+    let mut row = [Vec3::ZERO; N];
+    let mut i = j;
+    loop {
+        // d(point) = angle x lever, angle taken in world space.
+        row[i] += arm.unwrap_or(p[j] - p[i]);
+        if i == 0
+            || matches!(g, Goal::Turn(..)) && BODY[i].0.starts_with("arm.")
+            || matches!(g, Goal::Lay(..)) && BODY[i].0.starts_with("clavicle.")
+        {
+            break;
+        }
+        i = BODY[i].1;
+    }
+    let ww = weight * weight;
+    let skew =
+        |v: Vec3| Mat3::from_cols(Vec3::new(0.0, -v.z, v.y), Vec3::new(v.z, 0.0, -v.x), Vec3::new(-v.y, v.x, 0.0));
+    let js: Vec<(usize, Mat3)> = (0..N).filter(|i| row[*i] != Vec3::ZERO).map(|i| (i, skew(row[i]))).collect();
+    let blocks: Vec<(usize, Mat3)> =
+        js.into_iter().map(|(i, m)| (i * 3, m)).chain(moves.then_some((N * 3, Mat3::IDENTITY))).collect();
+    for (c0, m0) in &blocks {
+        let r = m0.transpose() * err * ww;
+        for x in 0..3 {
+            b[c0 + x] += r[x];
+        }
+        for (c1, m1) in &blocks {
+            let q = m0.transpose() * *m1 * ww;
+            for x in 0..3 {
+                for y in 0..3 {
+                    a[(c0 + x) * DOF + c1 + y] += q.col(y)[x];
+                }
+            }
+        }
+    }
 }
 
 /// The hands and feet a key speaks about, by place and by turn: the motion brain learned these, together with the pelvis,

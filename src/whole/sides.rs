@@ -28,10 +28,27 @@ pub fn choose_sides(b: &Figure, now: &[Now], fps: f32, old: &Sides, own_side: &[
             v
         })
         .collect();
+    let gap = (fps * 0.08) as usize;
+    passing(b, now, &own, gap, old, &mut out);
+    // Two legs that begin side by side go past each other each on the side of its own hip, until the motion itself has one crossed over. Left to the
+    // nearest way out they stay wound around each other and pull the pelvis down.
+    for (&((p, q), [hip, other], _), own) in b.beside.iter().zip(own_side) {
+        let way = out.entry((p, q)).or_insert_with(|| vec![None; n]);
+        for (i, x) in way.iter_mut().enumerate() {
+            if own[i / FINE] {
+                *x = Some((now[i].w.at(hip) - now[i].w.at(other)).normalize_or(Vec3::X));
+            }
+        }
+    }
+    around_the_trunk(b, now, &own, gap, &mut out);
+    out
+}
+
+/// Two sticks can only pass across both of them. What is remembered is which one is on top, not a direction in the room.
+fn passing(b: &Figure, now: &[Now], own: &[Vec<usize>], gap: usize, old: &Sides, out: &mut Sides) {
+    let n = now.len();
     let line =
         |q: usize, i: usize| b.sticks[q].map(|(bone, end)| (now[i].w.at(bone), now[i].w.m[bone].transform_point3(end)));
-    let gap = (fps * 0.08) as usize;
-    // Two sticks can only pass across both of them. What is remembered is which one is on top, not a direction in the room.
     let pairs: Vec<(usize, usize)> = own
         .iter()
         .flat_map(|mine| {
@@ -75,17 +92,11 @@ pub fn choose_sides(b: &Figure, now: &[Now], fps: f32, old: &Sides, own_side: &[
         })
         .collect();
     out.extend(pairs.into_iter().zip(passed).filter_map(|(k, v)| Some((k, v?))));
-    // Two legs that begin side by side go past each other each on the side of its own hip, until the motion itself has one crossed over. Left to the
-    // nearest way out they stay wound around each other and pull the pelvis down.
-    for (&((p, q), [hip, other], _), own) in b.beside.iter().zip(own_side) {
-        let way = out.entry((p, q)).or_insert_with(|| vec![None; n]);
-        for (i, x) in way.iter_mut().enumerate() {
-            if own[i / FINE] {
-                *x = Some((now[i].w.at(hip) - now[i].w.at(other)).normalize_or(Vec3::X));
-            }
-        }
-    }
-    // The trunk and the head: only when a limb goes so deep that the nearest way out turns around on the way.
+}
+
+/// The trunk and the head: only when a limb goes so deep that the nearest way out turns around on the way.
+fn around_the_trunk(b: &Figure, now: &[Now], own: &[Vec<usize>], gap: usize, out: &mut Sides) {
+    let n = now.len();
     for (l, mine) in own.iter().enumerate() {
         for &p in mine {
             let seen: Vec<Vec<(usize, f32, Vec3)>> = (0..n)
@@ -176,7 +187,6 @@ pub fn choose_sides(b: &Figure, now: &[Now], fps: f32, old: &Sides, own_side: &[
             }
         }
     }
-    out
 }
 
 /// By which side a hand has come is not always a matter of what is near: the keys and the recorded person say it. What comes later here wins.

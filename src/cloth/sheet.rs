@@ -273,6 +273,25 @@ fn nearest(a: &Mat3, mut q: Quat) -> Quat {
     q
 }
 
+/// The frame before or after this one; in a loop the last one comes before the first.
+fn beside(f: usize, by: isize, n: usize, looped: bool) -> usize {
+    if looped {
+        (f as isize + by).rem_euclid(n as isize) as usize
+    } else {
+        (f as isize + by).clamp(0, n as isize - 1) as usize
+    }
+}
+
+/// What does not change while the bones are laid: where the net has every spot of the drawn cloth and which way is out there, what other bones
+/// give to it, where the bones should begin and how they should be turned.
+struct Still {
+    aim: Vec<Vec3>,
+    out: Vec<Vec3>,
+    held: Vec<Vec3>,
+    begin: Vec<Vec3>,
+    turned: Vec<Mat3>,
+}
+
 impl<'a> Sheet<'a> {
     pub(super) fn of(w: &'a Wear<'a>, g: &'a [usize]) -> Sheet<'a> {
         let mine: Vec<&Spot> = w.spots.iter().filter(|s| s.chain.iter().any(|x| g.contains(&x.0))).collect();
@@ -610,13 +629,7 @@ impl<'a> Sheet<'a> {
     /// nothing jumps.
     pub(super) fn settle(&self, path: &mut Path, ends: &[&Moment], looped: bool) -> Vec<Turned> {
         let n = ends.len();
-        let near = |f: usize, by: isize| {
-            if looped {
-                (f as isize + by).rem_euclid(n as isize) as usize
-            } else {
-                (f as isize + by).clamp(0, n as isize - 1) as usize
-            }
-        };
+        let near = |f: usize, by: isize| beside(f, by, n, looped);
         let soft =
             |f: usize, of: &(dyn Fn(usize) -> Vec3 + Sync)| of(f) * 0.5 + (of(near(f, -1)) + of(near(f, 1))) * 0.25;
         // The net trembles a little where skin and floor push it to and fro. Seen from the pelvis that is made calm.
@@ -638,15 +651,6 @@ impl<'a> Sheet<'a> {
                     *x = p + q * soft(f, &|f| own[f][k]);
                 }
             });
-        }
-        /// What does not change while the bones are laid: where the net has every spot of the drawn cloth and which way is out there, what other bones
-        /// give to it, where the bones should begin and how they should be turned.
-        struct Still {
-            aim: Vec<Vec3>,
-            out: Vec<Vec3>,
-            held: Vec<Vec3>,
-            begin: Vec<Vec3>,
-            turned: Vec<Mat3>,
         }
         let still: Vec<Still> = now
             .par_iter()
@@ -753,7 +757,14 @@ impl<'a> Sheet<'a> {
                 }
             });
         }
-        // The bones themselves are made calm last: what the net wants from frame to frame is smooth, how few bones follow it best is not always.
+        self.calm(path, ends, looped);
+        path.lies.iter().zip(ends).map(|(l, mo)| self.pose(&l.bones, mo)).collect()
+    }
+
+    /// The bones themselves are made calm last: what the net wants from frame to frame is smooth, how few bones follow it best is not always.
+    fn calm(&self, path: &mut Path, ends: &[&Moment], looped: bool) {
+        let n = ends.len();
+        let near = |f: usize, by: isize| beside(f, by, n, looped);
         let own = |f: usize| -> Vec<(Vec3, Quat)> {
             let (q, to) = self.held(ends[f]);
             let (p, back) = (to(self.net.mid), Quat::from_mat3(&q).inverse());
@@ -786,7 +797,6 @@ impl<'a> Sheet<'a> {
                 bones[k] = (at, turn * own[k].1);
             }
         }
-        path.lies.iter().zip(ends).map(|(l, mo)| self.pose(&l.bones, mo)).collect()
     }
 
     /// Turns the bones of one frame so that the skin they carry comes closest to where the net has it, one bone after the other from the waist down;

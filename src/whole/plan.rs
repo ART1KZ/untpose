@@ -541,21 +541,62 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
     let rest = World::of(m, &m.rest());
     let hips = r.roles["hips"];
     let turn = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
-    let (k, floor) = (r.hip_height, rest.at(hips).y - r.hip_height);
-    let place = |p: [f32; 3]| {
-        let d = Vec3::from(p) - Vec3::new(start.x, 0.0, start.z);
-        turn * (d * k) + Vec3::new(rest.at(hips).x, floor, rest.at(hips).z)
-    };
-    let local = |bone: usize, v: Vec3| rest.rot(bone).inverse() * v;
-    let aim = |yaw: f32, lean: f32| {
-        let (y, l) = (yaw.to_radians(), lean.to_radians());
-        turn * Vec3::new(y.sin() * l.cos(), -l.sin(), y.cos() * l.cos())
-    };
-    let soles = feet::soles(m, r);
+    let floor = rest.at(hips).y - r.hip_height;
+    let to = Reader { m, r, rest, hips, turn, k: r.hip_height, floor, start };
     let mut p = Plan { apart, ..Default::default() };
     // Where each foot stood last: a foot that stays on its spot turns on its ball, not around its middle.
     let mut stood: [Option<([f32; 2], Vec3)>; 2] = [None; 2];
     for (key, &frame) in keys.iter().zip(marks) {
+        to.spots(&mut p, key, frame);
+        to.aims(&mut p, key, frame, thing);
+        to.feet(&mut p, key, frame, &mut stood);
+    }
+    if !apart {
+        for (x, at) in keys.windows(2).zip(marks.windows(2)) {
+            to.stays(&mut p, x, at);
+        }
+        for (x, at) in keys.windows(2).zip(marks.windows(2)) {
+            to.stays_on_the_wall(&mut p, x, at);
+        }
+        for (x, at) in keys.windows(2).zip(marks.windows(2)) {
+            to.goes_on_pointing(&mut p, x, at);
+        }
+        if let Some(node) = thing {
+            to.blade(&mut p, keys, marks, node);
+        }
+    }
+    to.looks(&mut p, keys, marks);
+    p
+}
+
+/// Reads keys for one body: where a place that a key names is for it, and which way it means.
+struct Reader<'a> {
+    m: &'a Model,
+    r: &'a Rig,
+    rest: World,
+    hips: usize,
+    turn: Quat,
+    /// A metre of the keys, in units of the model.
+    k: f32,
+    floor: f32,
+    start: Vec3,
+}
+
+impl Reader<'_> {
+    fn place(&self, p: [f32; 3]) -> Vec3 {
+        let d = Vec3::from(p) - Vec3::new(self.start.x, 0.0, self.start.z);
+        self.turn * (d * self.k) + Vec3::new(self.rest.at(self.hips).x, self.floor, self.rest.at(self.hips).z)
+    }
+    fn local(&self, bone: usize, v: Vec3) -> Vec3 {
+        self.rest.rot(bone).inverse() * v
+    }
+    fn aim(&self, yaw: f32, lean: f32) -> Vec3 {
+        let (y, l) = (yaw.to_radians(), lean.to_radians());
+        self.turn * Vec3::new(y.sin() * l.cos(), -l.sin(), y.cos() * l.cos())
+    }
+
+    /// Where the pelvis, the head, hands, elbows and knees should be.
+    fn spots(&self, p: &mut Plan, key: &Key, frame: usize) {
         for (role, to, weight, name) in [
             ("hips", key.hips, 20.0, "hips"),
             ("head", key.head, 15.0, "head"),
@@ -566,51 +607,64 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
             ("shin.l", key.knee_l, 8.0, "knee.l"),
             ("shin.r", key.knee_r, 8.0, "knee.r"),
         ] {
-            let (Some(to), Some(bone)) = (to, r.get(role)) else { continue };
+            let (Some(to), Some(bone)) = (to, self.r.get(role)) else { continue };
             if name == "hand.l" && key.touch_l.is_some() || name == "hand.r" && key.touch_r.is_some() {
                 continue;
             }
-            let mut to = place(to);
+            let mut to = self.place(to);
             // The head is as far from the pelvis as it is on this body.
             if let (Some(hips_at), Some(h)) = (key.hips, key.head.filter(|_| name == "head")) {
-                to = place(hips_at)
-                    + turn * (Vec3::from(h) - Vec3::from(hips_at)) * rest.at(hips).distance(rest.at(bone)) / HEAD;
+                to = self.place(hips_at)
+                    + self.turn
+                        * (Vec3::from(h) - Vec3::from(hips_at))
+                        * self.rest.at(self.hips).distance(self.rest.at(bone))
+                        / HEAD;
             }
             p.points.push(Point { frame, bone, at: Vec3::ZERO, to, weight, slack: 0.0, name: name.into() });
         }
+    }
+
+    /// Which way the trunk, the hands and a blade should look.
+    fn aims(&self, p: &mut Plan, key: &Key, frame: usize, thing: Option<usize>) {
         let mut axis = |bone: Option<usize>, v: Vec3, to: Vec3, weight: f32| {
             if let Some(bone) = bone {
-                p.axes.push(Axis { frame, bone, at: local(bone, v), to: to.normalize_or(v), weight });
+                p.axes.push(Axis { frame, bone, at: self.local(bone, v), to: to.normalize_or(v), weight });
             }
         };
         if key.hips_yaw.is_some() || key.hips_lean.is_some() {
-            axis(Some(hips), r.forward, aim(key.hips_yaw.unwrap_or(0.0), key.hips_lean.unwrap_or(0.0)), 4.0);
+            axis(
+                Some(self.hips),
+                self.r.forward,
+                self.aim(key.hips_yaw.unwrap_or(0.0), key.hips_lean.unwrap_or(0.0)),
+                4.0,
+            );
         }
         if key.chest_yaw.is_some() || key.chest_lean.is_some() {
             axis(
-                r.get("chest"),
-                r.forward,
-                aim(key.chest_yaw.or(key.hips_yaw).unwrap_or(0.0), key.chest_lean.unwrap_or(0.0)),
+                self.r.get("chest"),
+                self.r.forward,
+                self.aim(key.chest_yaw.or(key.hips_yaw).unwrap_or(0.0), key.chest_lean.unwrap_or(0.0)),
                 4.0,
             );
         }
         if let Some(s) = key.chest_side {
             axis(
-                r.get("chest"),
-                turn * Vec3::X,
-                turn * Quat::from_rotation_y(key.chest_yaw.or(key.hips_yaw).unwrap_or(0.0).to_radians())
+                self.r.get("chest"),
+                self.turn * Vec3::X,
+                self.turn
+                    * Quat::from_rotation_y(key.chest_yaw.or(key.hips_yaw).unwrap_or(0.0).to_radians())
                     * Quat::from_rotation_z(-s.to_radians())
                     * Vec3::X,
                 3.0,
             );
         }
         for (s, fingers, palm) in [('l', key.fingers_l, key.palm_l), ('r', key.fingers_r, key.palm_r)] {
-            let Some(h) = Hand::of(m, r, s) else { continue };
+            let Some(h) = Hand::of(self.m, self.r, s) else { continue };
             if let Some(d) = fingers {
-                axis(Some(h.bone), h.along, turn * Vec3::from(d), 5.0);
+                axis(Some(h.bone), h.along, self.turn * Vec3::from(d), 5.0);
             }
             if let Some(d) = palm {
-                axis(Some(h.bone), h.palm, turn * Vec3::from(d), 4.0);
+                axis(Some(h.bone), h.palm, self.turn * Vec3::from(d), 4.0);
             }
         }
         if let (Some(d), Some(node)) = (key.blade, thing) {
@@ -618,23 +672,27 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
                 frame,
                 bone: node,
                 at: Vec3::Y,
-                to: (turn * Vec3::from(d)).normalize_or(Vec3::Y),
+                to: (self.turn * Vec3::from(d)).normalize_or(Vec3::Y),
                 weight: 6.0,
             });
         }
+    }
+
+    fn feet(&self, p: &mut Plan, key: &Key, frame: usize, stood: &mut [Option<([f32; 2], Vec3)>; 2]) {
+        let soles = feet::soles(self.m, self.r);
         for (i, f) in [key.foot_l, key.foot_r].into_iter().enumerate() {
             let (Some(f), Some(s)) = (f, soles.iter().find(|s| s.side == i)) else { continue };
-            let (ball, heel) = (s.ball_at(&rest), s.heel_at(&rest));
+            let (ball, heel) = (s.ball_at(&self.rest), s.heel_at(&self.rest));
             let long = Vec3::new(ball.x - heel.x, 0.0, ball.z - heel.z).length();
-            let tipped = turn * f.turn();
-            let (way, tip) = (tipped * Vec3::Z, turn * f.tip());
-            let mid = place([f.at[0], 0.0, f.at[1]]) + Vec3::Y * f.up * k;
+            let tipped = self.turn * f.turn();
+            let (way, tip) = (tipped * Vec3::Z, self.turn * f.tip());
+            let mid = self.place([f.at[0], 0.0, f.at[1]]) + Vec3::Y * f.up * self.k;
             let mut at = mid + way * long * 0.5;
             if f.stands() {
                 match stood[i] {
                     Some((spot, ball))
-                        if !apart
-                            && (ball.y - at.y).abs() < 0.02 * k
+                        if !p.apart
+                            && (ball.y - at.y).abs() < 0.02 * self.k
                             && (spot[0] - f.at[0]).hypot(spot[1] - f.at[1]) < 0.02 =>
                     {
                         at = ball
@@ -654,7 +712,7 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
                 frame,
                 bone,
                 at: s.ball,
-                to: Vec3::new(at.x, at.y - floor + ball.y, at.z) + tip * (ball.y - floor),
+                to: Vec3::new(at.x, at.y - self.floor + ball.y, at.z) + tip * (ball.y - self.floor),
                 weight: 30.0,
                 slack: 0.0,
                 name: name.into(),
@@ -664,13 +722,19 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
                 frame,
                 bone,
                 at: s.heel,
-                to: Vec3::new(back.x, at.y - floor + heel.y + long * raise.sin(), back.z)
-                    + tip * (heel.y - floor + long * raise.sin()),
+                to: Vec3::new(back.x, at.y - self.floor + heel.y + long * raise.sin(), back.z)
+                    + tip * (heel.y - self.floor + long * raise.sin()),
                 weight: 15.0,
                 slack: 0.0,
                 name: String::new(),
             });
-            p.axes.push(Axis { frame, bone, at: local(bone, turn * Vec3::X), to: tipped * Vec3::X, weight: 3.0 });
+            p.axes.push(Axis {
+                frame,
+                bone,
+                at: self.local(bone, self.turn * Vec3::X),
+                to: tipped * Vec3::X,
+                weight: 3.0,
+            });
             if f.side != 0.0 && !f.stands() {
                 p.walls.push(Wall {
                     foot: i,
@@ -681,115 +745,109 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
             }
         }
     }
-    // The same place in two keys in a row keeps a hand there, as it keeps a foot. The pelvis of somebody who sits, kneels or only stands
-    // stays too, but it is never dead still.
-    if !apart {
-        for (x, at) in keys.windows(2).zip(marks.windows(2)) {
-            for (role, a, b) in [
-                ("hand.l", x[0].hand_l, x[1].hand_l),
-                ("hand.r", x[0].hand_r, x[1].hand_r),
-                ("hips", x[0].hips, x[1].hips),
-            ] {
-                let (Some(a), Some(b), Some(bone)) = (a, b, r.get(role)) else { continue };
-                let still = role == "hips";
-                if Vec3::from(a).distance(b.into()) > if still { 0.025 } else { 0.05 } {
-                    continue;
+
+    /// The same place in two keys in a row keeps a hand there, as it keeps a foot. The pelvis of somebody who sits, kneels or only stands
+    /// stays too, but it is never dead still.
+    fn stays(&self, p: &mut Plan, x: &[Key], at: &[usize]) {
+        for (role, a, b) in
+            [("hand.l", x[0].hand_l, x[1].hand_l), ("hand.r", x[0].hand_r, x[1].hand_r), ("hips", x[0].hips, x[1].hips)]
+        {
+            let (Some(a), Some(b), Some(bone)) = (a, b, self.r.get(role)) else { continue };
+            let still = role == "hips";
+            if Vec3::from(a).distance(b.into()) > if still { 0.025 } else { 0.05 } {
+                continue;
+            }
+            for frame in at[0] + 1..at[1] {
+                let u = (frame - at[0]) as f32 / (at[1] - at[0]) as f32;
+                p.points.push(Point {
+                    frame,
+                    bone,
+                    at: Vec3::ZERO,
+                    to: self.place(a).lerp(self.place(b), u),
+                    weight: if still { 16.0 } else { 10.0 },
+                    slack: if still { 0.015 * self.k } else { 0.0 },
+                    name: String::new(),
+                });
+            }
+        }
+    }
+
+    /// A foot that lies against a wall on the same spot in both keys stays there as well. One that is only held in the air goes on as it always did.
+    fn stays_on_the_wall(&self, p: &mut Plan, x: &[Key], at: &[usize]) {
+        for (foot, name, a, b) in [(0, "foot.l", x[0].foot_l, x[1].foot_l), (1, "foot.r", x[0].foot_r, x[1].foot_r)] {
+            let (Some(a), Some(b)) = (a, b) else { continue };
+            if a.side == 0.0
+                || b.side == 0.0
+                || a.stands()
+                || b.stands()
+                || Vec3::new(a.at[0], a.up, a.at[1]).distance(Vec3::new(b.at[0], b.up, b.at[1])) > 0.03
+            {
+                continue;
+            }
+            // The ball of the foot, and the heel right behind it.
+            let pair = |f: usize| {
+                let i = p.points.iter().position(|p| p.frame == f && p.name == name)?;
+                Some([i, i + 1].map(|i| (p.points[i].bone, p.points[i].at, p.points[i].to)))
+            };
+            let (Some(from), Some(to)) = (pair(at[0]), pair(at[1])) else { continue };
+            let bone = from[0].0;
+            let across = |f: usize| p.axes.iter().find(|a| a.frame == f && a.bone == bone).map(|a| (a.at, a.to));
+            let breadth = across(at[0]).zip(across(at[1]));
+            if let Some(w) = p.walls.iter().find(|w| w.foot == foot && w.from == at[0]).cloned() {
+                p.walls.push(Wall { to: at[1], ..w });
+            }
+            for frame in at[0] + 1..at[1] {
+                let u = (frame - at[0]) as f32 / (at[1] - at[0]) as f32;
+                if let Some(((at, a), (_, b))) = breadth {
+                    p.axes.push(Axis { frame, bone, at, to: a.lerp(b, u).normalize_or(a), weight: 3.0 });
                 }
-                for frame in at[0] + 1..at[1] {
-                    let u = (frame - at[0]) as f32 / (at[1] - at[0]) as f32;
+                for ((a, b), weight) in from.iter().zip(&to).zip([20.0, 10.0]) {
                     p.points.push(Point {
                         frame,
-                        bone,
-                        at: Vec3::ZERO,
-                        to: place(a).lerp(place(b), u),
-                        weight: if still { 16.0 } else { 10.0 },
-                        slack: if still { 0.015 * k } else { 0.0 },
+                        bone: a.0,
+                        at: a.1,
+                        to: a.2.lerp(b.2, u),
+                        weight,
+                        slack: 0.0,
                         name: String::new(),
                     });
                 }
             }
         }
     }
-    // A foot that lies against a wall on the same spot in both keys stays there as well. One that is only held in the air goes on as it always did.
-    if !apart {
-        for (x, at) in keys.windows(2).zip(marks.windows(2)) {
-            for (foot, name, a, b) in [(0, "foot.l", x[0].foot_l, x[1].foot_l), (1, "foot.r", x[0].foot_r, x[1].foot_r)]
-            {
-                let (Some(a), Some(b)) = (a, b) else { continue };
-                if a.side == 0.0
-                    || b.side == 0.0
-                    || a.stands()
-                    || b.stands()
-                    || Vec3::new(a.at[0], a.up, a.at[1]).distance(Vec3::new(b.at[0], b.up, b.at[1])) > 0.03
-                {
-                    continue;
-                }
-                // The ball of the foot, and the heel right behind it.
-                let pair = |f: usize| {
-                    let i = p.points.iter().position(|p| p.frame == f && p.name == name)?;
-                    Some([i, i + 1].map(|i| (p.points[i].bone, p.points[i].at, p.points[i].to)))
-                };
-                let (Some(from), Some(to)) = (pair(at[0]), pair(at[1])) else { continue };
-                let bone = from[0].0;
-                let across = |f: usize| p.axes.iter().find(|a| a.frame == f && a.bone == bone).map(|a| (a.at, a.to));
-                let breadth = across(at[0]).zip(across(at[1]));
-                if let Some(w) = p.walls.iter().find(|w| w.foot == foot && w.from == at[0]).cloned() {
-                    p.walls.push(Wall { to: at[1], ..w });
-                }
+
+    /// Hands that stay go on pointing where both keys say they point.
+    fn goes_on_pointing(&self, p: &mut Plan, x: &[Key], at: &[usize]) {
+        for (s, a, b, ways) in [
+            ('l', x[0].hand_l, x[1].hand_l, [(x[0].fingers_l, x[1].fingers_l), (x[0].palm_l, x[1].palm_l)]),
+            ('r', x[0].hand_r, x[1].hand_r, [(x[0].fingers_r, x[1].fingers_r), (x[0].palm_r, x[1].palm_r)]),
+        ] {
+            let (Some(a), Some(b), Some(h)) = (a, b, Hand::of(self.m, self.r, s)) else { continue };
+            if Vec3::from(a).distance(b.into()) > 0.05 {
+                continue;
+            }
+            for ((from, to), v) in ways.into_iter().zip([h.along, h.palm]) {
+                let (Some(from), Some(to)) = (from, to) else { continue };
+                let [from, to] = [from, to].map(|x| Vec3::from(x).normalize_or(Vec3::Y));
                 for frame in at[0] + 1..at[1] {
-                    let u = (frame - at[0]) as f32 / (at[1] - at[0]) as f32;
-                    if let Some(((at, a), (_, b))) = breadth {
-                        p.axes.push(Axis { frame, bone, at, to: a.lerp(b, u).normalize_or(a), weight: 3.0 });
-                    }
-                    for ((a, b), weight) in from.iter().zip(&to).zip([20.0, 10.0]) {
-                        p.points.push(Point {
-                            frame,
-                            bone: a.0,
-                            at: a.1,
-                            to: a.2.lerp(b.2, u),
-                            weight,
-                            slack: 0.0,
-                            name: String::new(),
-                        });
-                    }
+                    p.axes.push(Axis {
+                        frame,
+                        bone: h.bone,
+                        at: self.local(h.bone, v),
+                        to: self.turn * from.slerp(to, (frame - at[0]) as f32 / (at[1] - at[0]) as f32),
+                        weight: 4.0,
+                    });
                 }
             }
         }
     }
-    // And it goes on pointing where both say it points.
-    let mut plan_axes: Vec<Axis> = Vec::new();
-    if !apart {
-        for (x, at) in keys.windows(2).zip(marks.windows(2)) {
-            for (s, a, b, ways) in [
-                ('l', x[0].hand_l, x[1].hand_l, [(x[0].fingers_l, x[1].fingers_l), (x[0].palm_l, x[1].palm_l)]),
-                ('r', x[0].hand_r, x[1].hand_r, [(x[0].fingers_r, x[1].fingers_r), (x[0].palm_r, x[1].palm_r)]),
-            ] {
-                let (Some(a), Some(b), Some(h)) = (a, b, Hand::of(m, r, s)) else { continue };
-                if Vec3::from(a).distance(b.into()) > 0.05 {
-                    continue;
-                }
-                for ((p, q), v) in ways.into_iter().zip([h.along, h.palm]) {
-                    let (Some(p), Some(q)) = (p, q) else { continue };
-                    let (p, q) = (Vec3::from(p).normalize_or(Vec3::Y), Vec3::from(q).normalize_or(Vec3::Y));
-                    for frame in at[0] + 1..at[1] {
-                        plan_axes.push(Axis {
-                            frame,
-                            bone: h.bone,
-                            at: local(h.bone, v),
-                            to: turn * p.slerp(q, (frame - at[0]) as f32 / (at[1] - at[0]) as f32),
-                            weight: 4.0,
-                        });
-                    }
-                }
-            }
-        }
-    }
-    p.axes.extend(plan_axes);
-    if let (Some(node), false) = (thing, apart) {
+
+    /// A blade turns from key to key.
+    fn blade(&self, p: &mut Plan, keys: &[Key], marks: &[usize], node: usize) {
         let told: Vec<(usize, Vec3)> = keys
             .iter()
             .zip(marks)
-            .filter_map(|(k, f)| Some((*f, turn * Vec3::from(k.blade?).normalize_or_zero())))
+            .filter_map(|(k, f)| Some((*f, self.turn * Vec3::from(k.blade?).normalize_or_zero())))
             .collect();
         for x in told.windows(2) {
             for f in x[0].0 + 1..x[1].0 {
@@ -798,36 +856,38 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
             }
         }
     }
-    // The eyes go from one thing to the next; between two looks they are on the way.
-    let looks: Vec<(usize, Seen)> = keys
-        .iter()
-        .zip(marks)
-        .filter_map(|(k, f)| {
-            Some((
-                *f,
-                match k.look.as_ref()? {
-                    crate::solve::Look::Point(p) => (None, place(*p)),
-                    crate::solve::Look::At(_) => {
-                        let (b, x) = k.look_on?;
-                        (Some(b), x)
-                    }
-                },
-            ))
-        })
-        .collect();
-    if apart {
-        p.looks = looks.into_iter().map(|x| (x.0, [x.1; 2], 1.0, 2.5)).collect();
-        return p;
-    }
-    for x in looks.windows(2) {
-        for f in x[0].0..x[1].0 {
-            let u = (f - x[0].0) as f32 / (x[1].0 - x[0].0) as f32;
-            let near = (u.min(1.0 - u) * 4.0).min(1.0);
-            p.looks.push((f, [x[0].1, x[1].1], u * u * (3.0 - 2.0 * u), 2.5 - 1.7 * near));
+
+    /// The eyes go from one thing to the next; between two looks they are on the way.
+    fn looks(&self, p: &mut Plan, keys: &[Key], marks: &[usize]) {
+        let looks: Vec<(usize, Seen)> = keys
+            .iter()
+            .zip(marks)
+            .filter_map(|(k, f)| {
+                Some((
+                    *f,
+                    match k.look.as_ref()? {
+                        crate::solve::Look::Point(p) => (None, self.place(*p)),
+                        crate::solve::Look::At(_) => {
+                            let (b, x) = k.look_on?;
+                            (Some(b), x)
+                        }
+                    },
+                ))
+            })
+            .collect();
+        if p.apart {
+            p.looks = looks.into_iter().map(|x| (x.0, [x.1; 2], 1.0, 2.5)).collect();
+            return;
+        }
+        for x in looks.windows(2) {
+            for f in x[0].0..x[1].0 {
+                let u = (f - x[0].0) as f32 / (x[1].0 - x[0].0) as f32;
+                let near = (u.min(1.0 - u) * 4.0).min(1.0);
+                p.looks.push((f, [x[0].1, x[1].1], u * u * (3.0 - 2.0 * u), 2.5 - 1.7 * near));
+            }
+        }
+        if let Some(x) = looks.last() {
+            p.looks.push((x.0, [x.1; 2], 1.0, 2.5));
         }
     }
-    if let Some(x) = looks.last() {
-        p.looks.push((x.0, [x.1; 2], 1.0, 2.5));
-    }
-    p
 }

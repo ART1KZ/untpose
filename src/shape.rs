@@ -165,16 +165,7 @@ impl Body<'_> {
 
     /// The nearest bone that holds both.
     fn fork(&self, a: usize, b: usize) -> Option<usize> {
-        let up = |mut i: usize| {
-            let mut v = vec![i];
-            while let Some(p) = self.m.nodes[i].parent {
-                v.push(p);
-                i = p;
-            }
-            v
-        };
-        let other = up(b);
-        up(a).into_iter().find(|i| other.contains(i))
+        self.m.up(a).find(|i| self.m.hangs_on(b, *i))
     }
 
     /// From `top` down to `tip`, joints that lie on one spot counted once.

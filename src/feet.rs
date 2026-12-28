@@ -1,7 +1,7 @@
 //! Plants the feet: a standing foot neither slides, floats nor sinks.
 use crate::{
     limb::World,
-    model::{Clip, Model},
+    model::{Clip, Model, main_bone},
     rig::Rig,
     room::Ground,
 };
@@ -37,8 +37,8 @@ fn find_soles(m: &Model, r: &Rig) -> Vec<Sole> {
             for (k, mesh) in m.meshes.iter().enumerate() {
                 let v = m.deform(mesh, k, &rest, &w.m);
                 for (p, sk) in v.iter().zip(&mesh.skin) {
-                    let top = sk.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0 as usize);
-                    if let Some(b) = top.filter(|b| *b == foot || Some(*b) == toe) {
+                    let b = main_bone(sk);
+                    if b == foot || Some(b) == toe {
                         pts.push((b, *p));
                     }
                 }

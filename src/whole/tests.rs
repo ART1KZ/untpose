@@ -1,5 +1,7 @@
+use super::report::sinks;
 use super::*;
-use crate::{check, demo, make, room::Ground, solve::Key};
+use crate::{check, demo, feet, room::Ground, script, solve::Key};
+use glam::Quat;
 
 fn person(name: &str) -> (Model, Rig) {
     let path = std::env::temp_dir().join(format!("untpose-{name}.glb"));
@@ -10,7 +12,7 @@ fn person(name: &str) -> (Model, Rig) {
 }
 
 fn act(m: &Model, r: &Rig, keys: &str) -> (Clip, Vec<String>, Body) {
-    let s = make::Script::parse(keys.as_bytes()).unwrap();
+    let s = script::Script::parse(keys.as_bytes()).unwrap();
     let poses = crate::fill::solve_keys(&s.keys);
     let (mo, _) = crate::fill::fill(
         &s.keys,
@@ -186,7 +188,7 @@ fn a_heel_goes_from_key_to_key() {
 fn a_loop_has_no_seam() {
     let (m, r) = person("round");
     let text = r#"{"loop":2.0,"keys":[{"t":0,"hips":[0.03,0.98,0],"hand.r":[-0.2,1.2,0.3],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}},{"t":1.0,"hips":[-0.04,0.95,0],"hand.r":[-0.25,1.0,0.25],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}}]}"#;
-    let s = make::Script::parse(text.as_bytes()).unwrap();
+    let s = script::Script::parse(text.as_bytes()).unwrap();
     assert!(s.round && s.keys.len() == 3 && s.keys[2].t == 2.0 && s.keys[2].hand_r == s.keys[0].hand_r);
     let (mo, _) = crate::fill::fill(
         &s.keys,
@@ -312,7 +314,7 @@ fn the_same_place_in_two_keys_keeps_a_hand_there() {
 
 /// Plays keys with the hands laid where they say.
 fn laid(m: &Model, r: &Rig, keys: &str) -> (Clip, Plan, Body) {
-    let mut k = make::Script::parse(keys.as_bytes()).unwrap().keys;
+    let mut k = script::Script::parse(keys.as_bytes()).unwrap().keys;
     crate::places::find(m, r, &mut k).unwrap();
     let poses = crate::fill::solve_keys(&k);
     let (mo, _) = crate::fill::fill(

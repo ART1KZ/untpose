@@ -1,0 +1,4 @@
+# Commits that change the shape of the code and nothing else. GitHub leaves them out of blame by itself; for your own copy:
+# git config blame.ignoreRevsFile .git-blame-ignore-revs
+# cargo fmt, and nothing else
+b477fdf74ea181f17b65b97be2900412ec68e065

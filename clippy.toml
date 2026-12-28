@@ -1,2 +1,2 @@
-# Counted after `cargo fmt`. It goes down when the last function that needs it is cut.
+# Counted after `cargo fmt`. A function that needs more has several things to do: give each of them a name.
 too-many-lines-threshold = 150

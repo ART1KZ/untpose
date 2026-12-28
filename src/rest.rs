@@ -208,16 +208,7 @@ pub fn skins<'a>(m: &Model, r: &'a Rig) -> &'a [Skin] {
 fn find(m: &Model, r: &Rig) -> Vec<Skin> {
     let rest = m.rest();
     let w = World::of(m, &rest);
-    let under = |top: usize, b: usize| {
-        let mut k = Some(b);
-        while let Some(i) = k {
-            if i == top {
-                return true;
-            }
-            k = m.nodes[i].parent;
-        }
-        false
-    };
+    let under = |top: usize, b: usize| m.hangs_on(b, top);
     let mut points: Vec<Vec<(usize, Vec3)>> = vec![Vec::new(); PARTS.len()];
     let mut seen = std::collections::HashSet::new();
     // By the bone that holds a point most: which parts it belongs to. A knee and an elbow are the ends of two bones, a seat reaches down the thighs.
@@ -261,11 +252,8 @@ fn find(m: &Model, r: &Rig) -> Vec<Skin> {
     let cell = r.height * 0.015;
     for (k, mesh) in m.meshes.iter().enumerate() {
         for (i, x) in m.deform(mesh, k, &rest, &w.m).iter().enumerate() {
-            let b = mesh
-                .skin
-                .get(i)
-                .map_or(Some(mesh.node), |s| s.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0 as usize));
-            let Some((b, part)) = b.and_then(|b| Some((b, of(b, *x)?))) else { continue };
+            let b = mesh.bone_at(i);
+            let Some(part) = of(b, *x) else { continue };
             // Long hair that hangs on the bone of the head and a dress on that of the pelvis are no flesh: they fold where they come down.
             let far = |joint: Option<usize>, down: f32, out: f32| {
                 joint.is_some_and(|j| {
