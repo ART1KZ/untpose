@@ -304,7 +304,7 @@ impl Exam<'_> {
                 f,
                 d * cm,
                 "cm outside the feet",
-                "lean less, move the pelvis against the lean, or let a foot step",
+                "lean less, move the pelvis against the lean, or let a foot step; ignore it while a hand or a foot leans on something",
                 r.get("hips").map_or(Vec3::ZERO, |h| w[f].at(h)),
             ));
         }
@@ -366,7 +366,7 @@ impl Exam<'_> {
                     })
                     .collect();
                 let way: Vec<Vec3> = at.windows(2).map(|x| x[1] - x[0]).collect();
-                let step = 0.03 * r.height / 1.65 * 30.0 / c.fps;
+                let step = 0.03 * r.unit() * 30.0 / c.fps;
                 // It may fly, but not be somewhere else at once.
                 let leap = (0..way.len())
                     .map(|f| {

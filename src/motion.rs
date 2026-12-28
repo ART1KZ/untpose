@@ -209,7 +209,7 @@ pub fn apply_from(m: &Model, rig: &Rig, mo: &Motion, name: &str, start: Option<[
     let rest_w = m.world(&rest);
     let rest_r: Vec<Quat> = rest_w.iter().map(|w| w.to_scale_rotation_translation().1).collect();
     let at = |i: usize| rest_w[i].w_axis.truncate();
-    let turn = Quat::from_rotation_y(rig.forward.x.atan2(rig.forward.z));
+    let turn = rig.facing();
     let src: HashMap<&str, usize> = mo.roles.iter().enumerate().map(|(i, r)| (r.as_str(), i)).collect();
     // Difference between the rest poses: an A-pose model still gets the right arm direction.
     let mut fix: HashMap<usize, (usize, Quat)> = HashMap::new();

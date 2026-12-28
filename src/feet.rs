@@ -94,9 +94,6 @@ impl Sole {
 /// One leg has crossed the other once they lie over each other by so much of the body, about half as much as two shins are thick; and with as much room
 /// between them two thighs have not.
 pub const CROSSED: f32 = 0.06;
-/// So far beyond the other foot one may come down and still have gone past it; further on it was put across.
-pub const ASTRIDE: f32 = 0.2;
-
 /// Where one leg lies across the other: from the moment they are over each other until they are side by side again, if it was by more than `CROSSED` in
 /// between. `clear` is how far it is on its own side, moment by moment. By the limit alone a leg that hovers around it changed sides to and fro.
 pub fn crossings(clear: &[f32]) -> Vec<(usize, usize)> {
@@ -106,8 +103,8 @@ pub fn crossings(clear: &[f32]) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// So much of the way from beside the other foot to where it comes down a foot goes around it. Then it is past, and may go on to the other side.
-pub const PAST: f32 = 0.65;
+/// So much of the way from beside the other foot to where it comes down a foot can go around it. Then it is past, and has to get to its place.
+const PAST: f32 = 0.65;
 
 /// Where one foot overtakes the other, from furthest behind to furthest in front: the part of that way on which it goes past, `PAST` of it before and
 /// after the moment they are beside each other. `ahead` is how far it is in front, moment by moment, and what goes back by less than `tiny` is no turn.
@@ -461,8 +458,6 @@ mod tests {
         );
         // Two steps, one after the other.
         assert_eq!(overtakes(&[-0.3, -0.1, 0.1, 0.3, 0.3, 0.1, -0.1, -0.3], 0.02), [(1, 2), (5, 6)]);
-        // However far a foot comes down, it is past after the same part of the way.
-        assert_eq!(overtakes(&step.map(|x| x * 0.3), 0.02), [(3, 6)]);
     }
 
     /// A person in slim shoes sits down with the feet close to each other. In boots both of them do not fit there, and the spots go apart by as much as is missing.

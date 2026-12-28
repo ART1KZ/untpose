@@ -1,3 +1,5 @@
+//! The program: what it is made of, and how a command line becomes a command.
+
 /// Prints a line; a reader that went away is not an error.
 macro_rules! say { ($($x:tt)*) => {{ use std::io::Write; let _ = writeln!(std::io::stdout(), $($x)*); }} }
 

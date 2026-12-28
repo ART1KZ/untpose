@@ -1,7 +1,7 @@
 //! What stays the same from round to round: the body, the source, and what can be told from them beforehand.
 use super::body::Figure;
-use super::chain_up;
 use super::plan::Plan;
+use super::total;
 use crate::{
     balance, feet, field::Fields, limb::World, model::Clip, model::Model, model::Pose, rest, rig::Rig, touch::Body,
 };
@@ -38,6 +38,9 @@ pub struct Setup<'a> {
     pub flat: Vec<Vec<(usize, Quat, f32)>>,
     /// For every pair of `Figure::beside`, frame by frame: whether it goes past the other leg on the side of its own hip.
     pub own_side: Vec<Vec<bool>>,
+    /// The same if every leg lies as the source has it, and where that is not the only way.
+    pub as_source: Vec<Vec<bool>>,
+    pub forks: Vec<Fork>,
     /// How high the ball and the heel of every sole are over the ground when it stands.
     pub height: Vec<(f32, f32)>,
     /// A correction spreads over about a third of a second.
@@ -66,6 +69,19 @@ pub struct Setup<'a> {
     pub hair: f32,
     /// The joints that tell whether a pose is still the same.
     pub watched: Vec<usize>,
+}
+
+/// A leg goes past one that somebody stands on, and is across it on the way: it can swing around it or lie over it.
+pub struct Fork {
+    pub hips: [usize; 2],
+    pub from: usize,
+    pub to: usize,
+}
+
+impl Fork {
+    fn is_of(&self, [a, b]: [usize; 2]) -> bool {
+        self.hips == [a, b] || self.hips == [b, a]
+    }
 }
 
 impl<'a> Setup<'a> {
@@ -113,7 +129,10 @@ impl<'a> Setup<'a> {
                 on.iter().map(|x| (skins[x.skin].bone, w.rot(skins[x.skin].bone), x.weight)).collect()
             })
             .collect();
-        let own_side = own_side(r, &b, plan, &source.iter().map(|p| World::of(m, p)).collect::<Vec<_>>());
+        let worlds: Vec<World> = source.iter().map(|p| World::of(m, p)).collect();
+        let as_source = sides(&b, &worlds);
+        // Between poses that stand for themselves nothing goes past anything.
+        let forks = if plan.apart { Vec::new() } else { forks(r, &b, plan, &worlds, &as_source) };
         let rest = World::of(m, &m.rest());
         let height: Vec<(f32, f32)> = b.soles.iter().map(|s| (s.ball_at(&rest).y, s.heel_at(&rest).y)).collect();
         let long = if plan.apart { 0.0 } else { (0.17 * c.fps).powi(4) as f64 };
@@ -158,7 +177,7 @@ impl<'a> Setup<'a> {
             })
             .collect();
         let wing: Vec<Option<usize>> =
-            (0..m.nodes.len()).map(|i| wings.iter().position(|w| chain_up(m, i).any(|k| k == w[0]))).collect();
+            (0..m.nodes.len()).map(|i| wings.iter().position(|w| m.up(i).any(|k| k == w[0]))).collect();
         let calm_source: Vec<Vec<f32>> = {
             let w: Vec<World> = source.par_iter().map(|p| World::of(m, p)).collect();
             thrown(&wings, c.fps, &w.iter().collect::<Vec<_>>())
@@ -170,7 +189,7 @@ impl<'a> Setup<'a> {
         };
         let hair = 2e-4 * unit / m.nodes[b.hips].parent.map_or(1.0, |p| rest.m[p].x_axis.truncate().length()).max(1e-6);
         let watched: Vec<usize> = std::iter::once(b.hips).chain(b.joints.iter().map(|j| j.node)).collect();
-        Setup {
+        let mut s = Setup {
             m,
             r,
             body,
@@ -187,7 +206,9 @@ impl<'a> Setup<'a> {
             stands,
             skins,
             flat,
-            own_side,
+            own_side: Vec::new(),
+            as_source,
+            forks,
             height,
             long,
             root_stay,
@@ -205,7 +226,27 @@ impl<'a> Setup<'a> {
             watched,
             source,
             b,
+        };
+        s.go(&vec![true; s.forks.len()]);
+        s
+    }
+
+    /// At every fork the leg goes around the other one or lies as the source has it.
+    pub fn go(&mut self, around: &[bool]) {
+        self.own_side.clone_from(&self.as_source);
+        for (fork, _) in self.forks.iter().zip(around).filter(|x| *x.1) {
+            for (_, own) in self.b.beside.iter().zip(&mut self.own_side).filter(|x| fork.is_of(x.0.1)) {
+                own[fork.from..=fork.to].fill(true);
+            }
         }
+    }
+
+    /// What a way costs at a fork and a little before and after it, as far as the forks next to it.
+    pub fn price(&self, fork: usize, cost: &[f64]) -> f64 {
+        let (x, near) = (&self.forks[fork], (self.fps * 0.4) as usize);
+        let before = self.forks.iter().filter(|y| y.to <= x.from).map(|y| y.to).max().unwrap_or(0);
+        let after = self.forks.iter().filter(|y| y.from >= x.to).map(|y| y.from).min().unwrap_or(self.n - 1);
+        total(&cost[x.from.saturating_sub(near).max(before)..=(x.to + near).min(after)])
     }
 
     /// The part of the body a bone belongs to.
@@ -218,13 +259,18 @@ impl<'a> Setup<'a> {
 /// across each other. The shins are asked together with the thighs and the feet together with all of it, so nothing on a leg lets go before what is below
 /// it: somebody who lies down takes the toes of one foot over the other one, and the shins stay side by side. Thighs with room between them keep it,
 /// however the shins behind them are crossed; those of somebody who stands with crossed ankles have none.
-fn own_side(r: &Rig, b: &Figure, plan: &Plan, source: &[World]) -> Vec<Vec<bool>> {
+fn sides(b: &Figure, source: &[World]) -> Vec<Vec<bool>> {
     let mut legs: HashMap<([usize; 2], usize), Vec<bool>> = HashMap::new();
     b.beside
         .iter()
         .map(|&(_, hips, low)| {
-            let own =
-                legs.entry((hips, low.max(1))).or_insert_with(|| leg_past_leg(r, b, plan, source, hips, low.max(1)));
+            let own = legs.entry((hips, low.max(1))).or_insert_with(|| {
+                let mut own = vec![true; source.len()];
+                for (a, z) in feet::crossings(&clear(b, source, hips, low.max(1))) {
+                    own[a..=z].fill(false);
+                }
+                own
+            });
             if low > 0 {
                 return own.clone();
             }
@@ -233,31 +279,30 @@ fn own_side(r: &Rig, b: &Figure, plan: &Plan, source: &[World]) -> Vec<Vec<bool>
         .collect()
 }
 
-/// `own_side` for a leg down to its shin or its foot. A foot that overtakes one that somebody stands on goes past it on its own side also when it is across:
-/// on a catwalk it comes down beyond the middle, and still the leg swings around the other one. Feet that change places in the air, behind somebody on hands
-/// and knees, take no step.
-fn leg_past_leg(r: &Rig, b: &Figure, plan: &Plan, source: &[World], hips: [usize; 2], low: usize) -> Vec<bool> {
+/// Where a leg has two ways past the other one. Feet that change places in the air, behind somebody on hands and knees, take no step and have one.
+fn forks(r: &Rig, b: &Figure, plan: &Plan, source: &[World], own_side: &[Vec<bool>]) -> Vec<Fork> {
     let foot =
         |hip: usize| r.legs.iter().find(|l| l.bones[0] == hip).and_then(|l| l.bones.last()).copied().unwrap_or(hip);
-    let feet = hips.map(foot);
-    let ahead: Vec<f32> = source
-        .iter()
-        .map(|w| (w.at(feet[0]) - w.at(feet[1])).dot(Vec3::Y.cross(outwards(w, hips)).normalize_or_zero()) / b.unit)
-        .collect();
     let bears = |a: usize, z: usize| {
         plan.stands.iter().any(|x| x.from <= z && x.to >= a) || plan.walls.iter().any(|x| x.from <= z && x.to >= a)
     };
-    let clear = clear(b, source, hips, low);
-    let mut own = vec![true; source.len()];
-    for (a, z) in feet::crossings(&clear) {
-        own[a..=z].fill(false);
-    }
-    for (a, z) in feet::overtakes(&ahead, 0.02) {
-        if bears(a, z) && clear[a..=z].iter().all(|x| *x > -feet::ASTRIDE) {
-            own[a..=z].fill(true);
+    let mut out: Vec<Fork> = Vec::new();
+    for &(_, hips, _) in &b.beside {
+        if out.iter().any(|x| x.is_of(hips)) {
+            continue;
         }
+        let feet = hips.map(foot);
+        let ahead: Vec<f32> = source
+            .iter()
+            .map(|w| (w.at(feet[0]) - w.at(feet[1])).dot(Vec3::Y.cross(outwards(w, hips)).normalize_or_zero()) / b.unit)
+            .collect();
+        let across = |a: usize, z: usize| {
+            b.beside.iter().zip(own_side).any(|(x, own)| x.1 == hips && own[a..=z].contains(&false))
+        };
+        let past = feet::overtakes(&ahead, 0.02).into_iter().filter(|(a, z)| bears(*a, *z) && across(*a, *z));
+        out.extend(past.map(|(from, to)| Fork { hips, from, to }));
     }
-    own
+    out
 }
 
 /// From the other hip to this one.
@@ -271,7 +316,7 @@ fn clear(b: &Figure, source: &[World], hips: [usize; 2], low: usize) -> Vec<f32>
         b.sticks[q]
             .map(|(bone, end)| [w.at(bone), w.m[bone].transform_point3(end)].map(|x| x.dot(outwards(w, hips)) / b.unit))
     };
-    let clear = |w: &World| {
+    let frame = |w: &World| {
         b.beside
             .iter()
             .filter(|x| x.1 == hips && x.2 <= low)
@@ -281,7 +326,7 @@ fn clear(b: &Figure, source: &[World], hips: [usize; 2], low: usize) -> Vec<f32>
             })
             .fold(f32::MAX, f32::min)
     };
-    source.iter().map(clear).collect()
+    source.iter().map(frame).collect()
 }
 
 /// How hard every arm is thrown about, frame by frame. An arm on a body thicker than that of the recorded person is pushed out here and let in there, and

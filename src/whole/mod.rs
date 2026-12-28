@@ -31,10 +31,6 @@ use setup::Setup;
 use step::Stepper;
 use wishes::Frame;
 
-fn chain_up(m: &Model, i: usize) -> impl Iterator<Item = usize> + '_ {
-    std::iter::successors(Some(i), |k| m.nodes[*k].parent)
-}
-
 fn between(a: &Pose, b: &Pose, t: f32) -> Pose {
     let mut p = a.clone();
     for (x, y) in p.local.iter_mut().zip(&b.local) {
@@ -87,19 +83,55 @@ fn turned(p: &Pose, q: &Pose, i: usize) -> Vec3 {
 }
 
 /// Bends the motion as little and as smoothly as it takes to fulfil the plan. Returns what could not be fulfilled.
+///
+/// Where a leg goes past the other one and is across it in the source, it can swing around it or lie over it. Both hold: the calculation goes down into the
+/// one it is told and never comes to the other. No measure of the source tells which is right, so both are tried, and then what was cheaper at each of these
+/// places, all together. The way stays that costs least, by the same sum that is made small all the time.
 pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, plan: &Plan) -> Vec<String> {
     if c.frames.len() < 2 && !plan.apart {
         return Vec::new();
     }
+    let mut s = Setup::of(m, r, c, body, fields, plan);
+    if s.forks.is_empty() {
+        return rounds(&s, c).0;
+    }
+    let mut over = c.clone();
+    let mut mixed = c.clone();
+    let (mut notes, mut cost) = rounds(&s, c);
+    s.go(&vec![false; s.forks.len()]);
+    let (others, its) = rounds(&s, &mut over);
+    let around: Vec<bool> = (0..s.forks.len()).map(|k| s.price(k, &cost) <= s.price(k, &its)).collect();
+    let mut ways = vec![(others, its, over)];
+    if around.contains(&true) && around.contains(&false) {
+        s.go(&around);
+        let (others, its) = rounds(&s, &mut mixed);
+        ways.push((others, its, mixed));
+    }
+    for (others, its, way) in ways {
+        if total(&its) < total(&cost) {
+            (notes, cost, *c) = (others, its, way);
+        }
+    }
+    notes
+}
+
+/// What some frames cost. A calculation that gave up has no price.
+fn total(cost: &[f64]) -> f64 {
+    let all: f64 = cost.iter().sum();
+    if all.is_finite() { all } else { f64::INFINITY }
+}
+
+/// The calculation itself. Returns what could not be fulfilled and, where that is needed for a choice, what every frame costs in the end.
+fn rounds(s: &Setup, c: &mut Clip) -> (Vec<String>, Vec<f64>) {
+    let (m, r, fields, plan) = (s.m, s.r, s.fields, s.plan);
     let carried = Carried::all(m, plan, c);
-    let s = Setup::of(m, r, c, body, fields, plan);
-    let (mut look, mut stepper) = (Rounds::new(&s), Stepper::new(s.n));
+    let (mut look, mut stepper) = (Rounds::new(s), Stepper::new(s.n));
     let (mut system, mut next) = (Band::new(s.n, s.size), (0..s.n).map(|_| Next::default()).collect::<Vec<_>>());
     let (mut whys, mut gave_up) = (Vec::new(), None);
     for round in 0..ROUNDS {
-        look.look(&s, c, round);
-        write_down(&s, &look, &mut system, &mut next);
-        stepper.stay_near(&s, &look, c, &mut system, &next, round);
+        look.look(s, c, round);
+        write_down(s, &look, &mut system, &mut next);
+        stepper.stay_near(s, &look, c, &mut system, &next, round);
         let (whole, runs) = stepper.runs(s.n, round);
         let Some(x) = system.solve_only(&runs) else {
             gave_up = Some(format!(
@@ -107,7 +139,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
             ));
             break;
         };
-        let moved = stepper.take(&s, &look, c, x, round);
+        let moved = stepper.take(s, &look, c, x, round);
         for x in &carried {
             x.go(m, c, plan, s.unit, 0.5);
         }
@@ -126,29 +158,35 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                 &x[f * s.size..(f + 1) * s.size],
             ));
         }
-        if stepper.done(&s, c, &moved, whole, round) {
+        if stepper.done(s, c, &moved, whole, round) {
             break;
         }
     }
     for x in &carried {
         x.go(m, c, plan, s.unit, 1.0);
     }
+    let mut cost = Vec::new();
+    if !s.forks.is_empty() {
+        look.look(s, c, ROUNDS);
+        let missing = write_down(s, &look, &mut system, &mut next);
+        cost = missing.into_iter().zip(stepper.away(s, &look, c)).map(|(x, y)| x + y).collect();
+    }
     let mut notes = look.flight;
     notes.extend(gave_up);
     notes.extend(told_rounds(&whys));
-    notes.extend(unfulfilled(&s, c));
-    notes
+    notes.extend(unfulfilled(s, c));
+    (notes, cost)
 }
 
-/// Every wish of every frame as rows of the system.
-fn write_down(s: &Setup, look: &Rounds, system: &mut Band, next: &mut [Next]) {
+/// Every wish of every frame as rows of the system. Returns what is still missing of them, frame by frame.
+fn write_down(s: &Setup, look: &Rounds, system: &mut Band, next: &mut [Next]) -> Vec<f64> {
     let size = s.size;
-    system.columns().zip(next).enumerate().for_each(|(f, ((col, g), next))| {
+    let wishes = system.columns().zip(next).enumerate().map(|(f, ((col, g), next))| {
         col.fill(0.0);
         g.fill(0.0);
         next.some = false;
         let (d, e) = col.split_at_mut(size * size);
-        let mut sum = Sum { b: size, d, e: &mut e[..size * size], g, next, c: Vec::with_capacity(64) };
+        let mut sum = Sum { b: size, d, e: &mut e[..size * size], g, next, c: Vec::with_capacity(64), cost: 0.0 };
         for k in 0..FINE {
             let i = f * FINE + k;
             if i >= look.now.len() || k > 0 && s.plan.apart {
@@ -161,7 +199,9 @@ fn write_down(s: &Setup, look: &Rounds, system: &mut Band, next: &mut [Next]) {
                 frame.wishes(&mut sum);
             }
         }
+        sum.cost
     });
+    wishes.collect()
 }
 
 /// What the eyes are on at every moment, if the keys say so.

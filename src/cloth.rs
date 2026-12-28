@@ -1258,7 +1258,7 @@ mod tests {
             let w = World::of(&m, &p);
             p.local[hips].t += m.nodes[hips].parent.map_or(Quat::IDENTITY, |k| w.rot(k)).inverse()
                 * Vec3::NEG_Y
-                * (high - 0.12 * r.height / 1.65)
+                * (high - 0.12 * r.unit())
                 * t;
             for l in &r.legs {
                 let now = World::of(&m, &p);

@@ -12,8 +12,8 @@ pub struct Range {
     pub most: f32,
     /// How hard it is. A comfortable range is a wish, the end of a joint is not.
     pub firm: f32,
-    /// How far a foot is rolled over. The check always looks at it; a motion is only held to it where a foot lies on a wall: recorded people
-    /// stay inside it by themselves, and one more wish changes how all the others are met.
+    /// How far a foot is rolled over. The check always looks at it; a motion is only held to it if a foot lies on a wall somewhere in it: recorded
+    /// people stay inside it by themselves, and one more wish changes how all the others are met.
     pub roll: bool,
 }
 

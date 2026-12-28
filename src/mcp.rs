@@ -247,19 +247,21 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// The name under which a command is told whose child it is.
 const ORPHAN: &str = "UNTPOSE_PARENT";
 
-/// A command whose server was killed ends too, instead of working on for nobody.
+/// A command whose server was killed ends too, instead of working on for nobody. One that somebody has started from a shell goes on when that ends. On
+/// Windows `tie_children` sees to it.
 pub fn mind_the_parent() {
-    if std::env::var_os(ORPHAN).is_none() {}
     #[cfg(unix)]
-    std::thread::spawn(|| {
-        let was = std::os::unix::process::parent_id();
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            if std::os::unix::process::parent_id() != was {
-                std::process::exit(1);
+    if std::env::var_os(ORPHAN).is_some() {
+        std::thread::spawn(|| {
+            let was = std::os::unix::process::parent_id();
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                if std::os::unix::process::parent_id() != was {
+                    std::process::exit(1);
+                }
             }
-        }
-    });
+        });
+    }
 }
 
 /// On Windows everything a program starts can be tied to it: when the last handle of the job goes, so do they.

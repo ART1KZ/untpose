@@ -1,3 +1,4 @@
+//! The calculation on whole bodies: what a viewer would see of it.
 use super::report::sinks;
 use super::*;
 use crate::{check, demo, feet, room::Ground, script, solve::Key};

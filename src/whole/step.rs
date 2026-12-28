@@ -34,6 +34,16 @@ pub struct Moved {
     moving: usize,
 }
 
+/// How far the pelvis and every joint are from the source.
+fn gone(s: &Setup, look: &Rounds, c: &Clip) -> Vec<Vec<Vec3>> {
+    let frame = |f: usize| {
+        std::iter::once(look.now[f * FINE].w.at(s.b.hips) - s.start[f])
+            .chain(s.b.joints.iter().map(|j| turned(&c.frames[f], &s.source[f], j.node)))
+            .collect()
+    };
+    (0..s.n).into_par_iter().map(frame).collect()
+}
+
 impl Stepper {
     pub fn new(n: usize) -> Stepper {
         Stepper { before: None, last: Vec::new(), pace: vec![[1.0; 3]; n], busy: vec![true; n], kept: Vec::new() }
@@ -42,15 +52,8 @@ impl Stepper {
     /// Stay with the source, and where that is impossible, leave it and come back smoothly.
     pub fn stay_near(&mut self, s: &Setup, look: &Rounds, c: &Clip, system: &mut Band, next: &[Next], round: usize) {
         let (b, n, size, plan) = (&s.b, s.n, s.size, s.plan);
-        let (now, before) = (&look.now, &mut self.before);
-        let gone: Vec<Vec<Vec3>> = (0..n)
-            .into_par_iter()
-            .map(|f| {
-                std::iter::once(now[f * FINE].w.at(b.hips) - s.start[f])
-                    .chain(b.joints.iter().map(|j| turned(&c.frames[f], &s.source[f], j.node)))
-                    .collect()
-            })
-            .collect();
+        let before = &mut self.before;
+        let gone = gone(s, look, c);
         let near = if round < 4 { 1e-3 } else { PROX };
         // Staying near the round before makes the way back to the source a crawl, a seventh of it in a round. What goes the same way for
         // several rounds takes a longer step: the place it stays near lies a little further on.
@@ -118,6 +121,22 @@ impl Stepper {
                 }
             }
         });
+    }
+
+    /// What it costs to be away from the source, frame by frame, weighed as in `stay_near`.
+    pub fn away(&self, s: &Setup, look: &Rounds, c: &Clip) -> Vec<f64> {
+        let (b, n) = (&s.b, s.n);
+        let gone = gone(s, look, c);
+        let frame = |f: usize| {
+            let joint = |j: usize| {
+                let (stay, k) = if j == 0 { (Mat3::IDENTITY, s.root_stay) } else { (b.joints[j - 1].stay, 1.0) };
+                let bend =
+                    if f > 0 && f + 1 < n { gone[f - 1][j] - gone[f][j] * 2.0 + gone[f + 1][j] } else { Vec3::ZERO };
+                k * (gone[f][j].dot(stay * gone[f][j]) as f64 + s.long * bend.dot(stay * bend) as f64)
+            };
+            (0..=b.joints.len()).map(joint).sum()
+        };
+        (0..n).map(frame).collect()
     }
 
     /// The frames that are solved for in this round, and whether these are all of them. Every few rounds all are asked again.

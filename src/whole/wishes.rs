@@ -376,7 +376,7 @@ impl Frame<'_> {
     fn room(&self, sum: &mut Sum) {
         let s = self.s;
         let (f, w, st, plan, b, unit, ribs, m) = (self.f, self.w, &self.st, s.plan, &s.b, s.unit, s.ribs, s.m);
-        // Nor into what stands in the room. Flesh gives way a little where it lies on something.
+        // Flesh gives way a little where it lies on something.
         for block in &m.room {
             // What is carried makes way for the body more than the body for it.
             let hard = if block.path.is_empty() { 18.0 } else { 7.0 };
@@ -428,11 +428,10 @@ impl Frame<'_> {
         }
     }
 
-    /// Joints that bend one way.
+    /// Elbows and knees bend one way only.
     fn hinges(&self, sum: &mut Sum) {
         let s = self.s;
         let (w, st, b, unit) = (self.w, &self.st, &s.b, s.unit);
-        // Elbows and knees bend one way only.
         for ([a, j, z], hinge) in &b.bends {
             let (pa, pj, pz) = (w.at(*a), w.at(*j), w.at(*z));
             let line = (pz - pa).normalize_or(Vec3::Y);

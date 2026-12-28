@@ -1,20 +1,18 @@
 # Changelog
 
-## 0.1.6
-
-- Long clips are cleaned and checked faster: a block of space that cannot be touched is ruled out at once and not point by point. Every motion and every report is the same as in 0.1.5, to the last bit.
-- Over MCP, `check` of a file with several clips came back without a picture.
-- The guide names every field of the keys. `"loop": true`, `"about"`, `"seed"`, `"still"` and `"time"` worked and were not in it; a test now holds the two together.
-- For whoever reads or changes the code: no function is longer than 150 lines, what was written ten times is written once, and `cargo fmt` and `cargo clippy` are checked on every change.
-
 ## 0.1.5
 
 - `"side"` for a foot: the sole lies on a wall beside the body, 90 on one at the left, -90 on one at the right, and `"up"` says how high on it. It stays there while two keys say the same spot, and carries the body meanwhile: nothing pulls the other foot, or this one, down to the ground. For a run along a wall and a push off it.
 - `check` sees an ankle that is rolled over sideways. Before, only a foot that pointed too far up, down or round was named.
-- Legs that pass each other no longer tangle. Where they touched below the knees the nearest way out was taken, so on a step along one line, a catwalk, a step across or a landing after a wall they wound around each other, and the pelvis sank by up to half of its height although the keys asked for nothing of the kind. Now each leg goes past the other on the side of its own hip, and a foot that the motion puts down across the other one, with crossed ankles, stands there.
+- Legs that pass each other no longer tangle. Where they touched below the knees the nearest way out was taken, so on a step along one line, a catwalk, a step across or a landing after a wall they wound around each other, and the pelvis sank by up to half of its height although the keys asked for nothing of the kind. Now each leg goes past the other on the side of its own hip. Where it can also lie over the other one, as with crossed ankles, both are calculated and the better one stays; such a motion takes two or three times as long.
 - Two feet that stand at the same time have room beside each other. A recorded person in slim shoes puts them closer than boots allow; the legs of such a body crossed when it sat down on the floor. Spots that lie in each other, in a recording or in keys, now go apart by as much as is missing.
 - A pelvis that sinks between two keys, below both of them and below the motion, is told in the notes of `move` with the moment; nothing was said about it before.
 - In a loop the notes about a place that is out of reach named a moment half a second too late.
+- `fix` is up to twice as fast on long clips, depending on the character: a block of space that cannot be touched is ruled out at once and not point by point.
+- Over MCP, `check` of a file with several clips came back without a picture.
+- The guide names every field of the keys. `"loop": true`, `"about"`, `"seed"`, `"still"` and `"time"` worked and were not in it; a test now holds the two together.
+- `pose --trace` is gone: it never told anything.
+- For whoever reads or changes the code: no function is longer than 150 lines, what was written ten times is written once, and `cargo fmt` and `cargo clippy` are checked on every change.
 - Motions whose legs neither touch nor stand close together come out as before, to the last bit.
 
 ## 0.1.4

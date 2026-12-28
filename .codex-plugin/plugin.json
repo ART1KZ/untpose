@@ -1,6 +1,6 @@
 {
   "name": "untpose",
-  "version": "0.1.6",
+  "version": "0.1.5",
   "description": "Animate any rigged character (GLB, VRM) from your agent: a few poses or a recorded person in, a whole checked motion out",
   "author": { "name": "ART1KZ" },
   "repository": "https://github.com/ART1KZ/untpose",

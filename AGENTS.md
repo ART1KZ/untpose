@@ -7,7 +7,7 @@
 - The way of a motion is `src/make.rs`: keys, `fill.rs` (the net, a recording, or curves), `motion.rs` (onto this model), `whole/` (one calculation for everything), `face.rs`, `soft.rs`, `cloth.rs`, `check.rs`.
 - A change of motion is not done when the tests pass. Make `punch`, `walking`, `laughing` and `crying` on `demo man` and on a character of another make, look at them large, and compare with the pictures from before.
 - Numbers about people (how far a back bends, how an arm hangs) come from recordings, never from a guess. Say in the comment which.
-- A function does one thing and fits on two screens, 150 lines at most. What it asks of the body is asked in one place: `Model::hangs_on`, `Model::up`, `Mesh::bone_at`, `Rig::get`. Look for such a function before you write a loop, and never copy one.
+- A function does one thing and fits on two screens, 150 lines at most as clippy counts them. What it asks of the body is asked in one place: `Model::hangs_on`, `Model::up`, `Mesh::bone_at`, `Rig::get`. Look for such a function before you write a loop, and never copy one.
 - Taking code apart must not move anything: make the same motions with the program from before and compare the files byte by byte. A change of motion is a commit of its own.
 - Comments say why. No dead code, no switch for the old way.
 - `src/guide.rs` is the manual. A new field of the keys is not there until it is in the guide.

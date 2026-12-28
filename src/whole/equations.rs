@@ -61,6 +61,8 @@ pub struct Sum<'a> {
     pub g: &'a mut [f64],
     pub next: &'a mut Next,
     pub c: Vec<(usize, f64)>,
+    /// What is still missing of all wishes, squared and weighed: what the calculation makes small.
+    pub cost: f64,
 }
 
 #[derive(Default)]
@@ -75,6 +77,7 @@ impl Sum<'_> {
     pub fn add(&mut self, row: &Row, need: f32, weight: f32, u: f32) {
         let b = self.b;
         let k = (weight * weight) as f64;
+        self.cost += k * (need as f64).powi(2);
         let mut c = std::mem::take(&mut self.c);
         c.clear();
         for (s, v) in &row.on {

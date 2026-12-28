@@ -1,5 +1,4 @@
 //! The body as the calculation sees it: joints that turn, skin that must stay out of everything else, and how far it all goes.
-use super::chain_up;
 use crate::{
     feet, field::Fields, field::Placed, field::bit, joint, joint::Range, limb::World, model::Model, rig::Rig,
     room::Ground, touch::Body, touch::Kind,
@@ -346,9 +345,7 @@ impl Figure {
         let shoulder = (0..m.nodes.len())
             .map(|i| {
                 arm[i]
-                    .then(|| {
-                        chain_up(m, i).find(|k| !arm[*k] && !collar.contains(k) && joints.iter().any(|j| j.node == *k))
-                    })
+                    .then(|| m.up(i).find(|k| !arm[*k] && !collar.contains(k) && joints.iter().any(|j| j.node == *k)))
                     .flatten()
             })
             .collect();

@@ -1,5 +1,4 @@
 //! What a motion has to do: the wishes of the keys, of standing feet and of hands that lie somewhere.
-use super::chain_up;
 use crate::{
     feet,
     field::Fields,
@@ -114,9 +113,9 @@ impl Plan {
             .collect();
         for (f, l) in self.rests.iter_mut().enumerate() {
             l.retain(|x| {
-                !told.iter().any(|(b, from, to)| {
-                    f + near >= *from && f <= to + near && chain_up(m, *b).take(3).any(|k| k == x.bone)
-                })
+                !told
+                    .iter()
+                    .any(|(b, from, to)| f + near >= *from && f <= to + near && m.up(*b).take(3).any(|k| k == x.bone))
             });
         }
     }
@@ -503,7 +502,7 @@ pub fn lays(m: &Model, r: &Rig, body: &Body, keys: &[Key], marks: &[usize]) -> V
                             let far = m
                                 .meshes
                                 .iter()
-                                .filter(|x| x.skin.is_empty() && chain_up(m, x.node).any(|b| b == h.bone))
+                                .filter(|x| x.skin.is_empty() && m.up(x.node).any(|b| b == h.bone))
                                 .flat_map(|x| x.pos.iter().map(move |p| (x.node, *p)))
                                 .filter_map(|(n, p)| {
                                     let d = rest.m[n].transform_point3(p) - palm;
