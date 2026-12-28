@@ -2,7 +2,8 @@
 //! after every change, so for each change there is some motion it makes worse. The sum over all of them says whether the program became better.
 //!
 //! `cargo test --profile fast --test exam -- --ignored --nocapture`, some minutes. With `EXAM=write` in front the new numbers are kept in `exam.txt`,
-//! with `EXAM_OF=<path>` another untpose sits it, an older one or one of somebody else.
+//! with `EXAM_OF=<path>` another untpose sits it, an older one or one of somebody else. While you work ask for a part: `EXAM_ONLY=crossed` takes the
+//! motions with that word in their name, `EXAM_ONLY=man` one body.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -68,7 +69,9 @@ fn questions(folder: &Path) -> Vec<String> {
 /// Every motion on every body, a few at a time.
 fn sit(folder: &Path) -> BTreeMap<String, Result<Score, String>> {
     let names = questions(folder);
-    let all: Vec<(&str, &String)> = BODIES.iter().flat_map(|b| names.iter().map(|n| (*b, n))).collect();
+    let only = std::env::var("EXAM_ONLY").unwrap_or_default();
+    let mut all: Vec<(&str, &String)> = BODIES.iter().flat_map(|b| names.iter().map(|n| (*b, n))).collect();
+    all.retain(|(body, name)| format!("{body} {name}").contains(&only));
     let next = AtomicUsize::new(0);
     let work = || {
         let mut done = Vec::new();
@@ -79,7 +82,7 @@ fn sit(folder: &Path) -> BTreeMap<String, Result<Score, String>> {
         }
         done
     };
-    let at_once = std::thread::available_parallelism().map_or(2, |n| n.get()).div_ceil(3);
+    let at_once = std::thread::available_parallelism().map_or(2, |n| n.get()).div_ceil(2);
     std::thread::scope(|s| {
         let hands: Vec<_> = (0..at_once).map(|_| s.spawn(work)).collect();
         hands.into_iter().flat_map(|h| h.join().unwrap()).collect()
@@ -107,7 +110,7 @@ fn motions_are_as_good_as_in_the_last_release() {
     let folder = std::env::temp_dir().join("untpose-exam");
     std::fs::create_dir_all(&folder).unwrap();
     let file: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/exam.txt");
-    let (was, mut now) = (last(&file), BTreeMap::new());
+    let (mut kept, mut now) = (last(&file), BTreeMap::new());
     let mut broken = Vec::new();
     for (name, result) in sit(&folder) {
         match result {
@@ -117,7 +120,7 @@ fn motions_are_as_good_as_in_the_last_release() {
     }
     // A motion that is new in the exam has no number from before: it neither helps nor harms.
     let was: BTreeMap<String, Score> =
-        now.iter().map(|(name, score)| (name.clone(), was.get(name).copied().unwrap_or(*score))).collect();
+        now.iter().map(|(name, score)| (name.clone(), kept.get(name).copied().unwrap_or(*score))).collect();
     for (name, score) in &now {
         let before = was[name];
         if score.0.abs_diff(before.0) > 1 || score.1 != before.1 {
@@ -137,7 +140,8 @@ fn motions_are_as_good_as_in_the_last_release() {
     );
     assert!(broken.is_empty(), "no motion came of {broken:#?}");
     if std::env::var("EXAM").is_ok_and(|x| x == "write") {
-        let text: String = now.iter().map(|(name, x)| format!("{name} {} {}\n", x.0, x.1)).collect();
+        kept.extend(now);
+        let text: String = kept.iter().map(|(name, x)| format!("{name} {} {}\n", x.0, x.1)).collect();
         std::fs::write(file, text).unwrap();
         return;
     }
