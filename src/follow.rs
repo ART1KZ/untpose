@@ -1,29 +1,70 @@
 //! Helper bones that a file ties to others: a sleeve that rolls with half of the forearm, shorts that go with the thigh. Avatars of
 //! the newer VRM kind are full of them, and without this their clothes stay behind in the T-pose. The arithmetic is that of the
 //! specification of `VRMC_node_constraint` 1.0.
-use crate::{limb::World, model::{Clip, Model}};
+use crate::{
+    limb::World,
+    model::{Clip, Model},
+};
 use glam::{Quat, Vec3};
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum How { /** Only the turn around this axis. */ Roll(Vec3), /** This axis points to the other bone. */ Aim(Vec3), Turn }
+pub enum How {
+    /** Only the turn around this axis. */
+    Roll(Vec3),
+    /** This axis points to the other bone. */
+    Aim(Vec3),
+    Turn,
+}
 
 #[derive(Clone, Debug)]
-pub struct Follow { pub node: usize, pub source: usize, pub how: How, pub weight: f32 }
+pub struct Follow {
+    pub node: usize,
+    pub source: usize,
+    pub how: How,
+    pub weight: f32,
+}
 
 pub fn read(json: &Value) -> Vec<Follow> {
     let nodes = json["nodes"].as_array().map_or(&[][..], Vec::as_slice);
-    nodes.iter().enumerate().filter_map(|(node, n)| {
-        let c = &n["extensions"]["VRMC_node_constraint"]["constraint"];
-        let axis = |v: &Value| match v.as_str().unwrap_or("") { "X" | "PositiveX" => Vec3::X, "Y" | "PositiveY" => Vec3::Y, "Z" | "PositiveZ" => Vec3::Z, "NegativeX" => Vec3::NEG_X, "NegativeY" => Vec3::NEG_Y, "NegativeZ" => Vec3::NEG_Z, _ => Vec3::X };
-        let (k, how) = if c["roll"].is_object() { (&c["roll"], How::Roll(axis(&c["roll"]["rollAxis"]))) } else if c["aim"].is_object() { (&c["aim"], How::Aim(axis(&c["aim"]["aimAxis"]))) } else if c["rotation"].is_object() { (&c["rotation"], How::Turn) } else { return None };
-        let source = k["source"].as_u64()? as usize;
-        (source < nodes.len() && source != node).then(|| Follow { node, source, how, weight: k["weight"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0) as f32 })
-    }).collect()
+    nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(node, n)| {
+            let c = &n["extensions"]["VRMC_node_constraint"]["constraint"];
+            let axis = |v: &Value| match v.as_str().unwrap_or("") {
+                "X" | "PositiveX" => Vec3::X,
+                "Y" | "PositiveY" => Vec3::Y,
+                "Z" | "PositiveZ" => Vec3::Z,
+                "NegativeX" => Vec3::NEG_X,
+                "NegativeY" => Vec3::NEG_Y,
+                "NegativeZ" => Vec3::NEG_Z,
+                _ => Vec3::X,
+            };
+            let (k, how) = if c["roll"].is_object() {
+                (&c["roll"], How::Roll(axis(&c["roll"]["rollAxis"])))
+            } else if c["aim"].is_object() {
+                (&c["aim"], How::Aim(axis(&c["aim"]["aimAxis"])))
+            } else if c["rotation"].is_object() {
+                (&c["rotation"], How::Turn)
+            } else {
+                return None;
+            };
+            let source = k["source"].as_u64()? as usize;
+            (source < nodes.len() && source != node).then(|| Follow {
+                node,
+                source,
+                how,
+                weight: k["weight"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0) as f32,
+            })
+        })
+        .collect()
 }
 
 pub fn settle(m: &Model, c: &mut Clip) {
-    if m.follows.is_empty() { return; }
+    if m.follows.is_empty() {
+        return;
+    }
     for p in &mut c.frames {
         // In the order of the skeleton: what follows may be followed itself.
         for &i in &m.order {
@@ -40,7 +81,9 @@ pub fn settle(m: &Model, c: &mut Clip) {
                     let w = World::of(m, p);
                     let up = m.nodes[i].parent.map_or(Quat::IDENTITY, |k| w.rot(k));
                     let way = (w.at(f.source) - w.at(i)).normalize_or_zero();
-                    if way == Vec3::ZERO { continue; }
+                    if way == Vec3::ZERO {
+                        continue;
+                    }
                     up.inverse() * Quat::from_rotation_arc((up * to * axis).normalize(), way) * up * to
                 }
             };

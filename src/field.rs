@@ -1,25 +1,54 @@
 //! How deep a point sits in the body, answered in nanoseconds: one small grid of distances per bone, measured once.
-use crate::{limb::World, model::Model, rig::Rig, touch::{Body, Kind, Solid}};
+use crate::{
+    limb::World,
+    model::Model,
+    rig::Rig,
+    touch::{Body, Kind, Solid},
+};
 use glam::{Mat4, Quat, UVec3, Vec3};
 use rayon::prelude::*;
 
 /// Raised when the way of measuring changes, so that old files are not used.
 const FORMAT: u32 = 5;
 
-fn checksum(d: &[u8]) -> u64 { d.chunks(8).fold(0xcbf2_9ce4_8422_2325, |h: u64, c| { let mut b = [0u8; 8]; b[..c.len()].copy_from_slice(c); (h ^ u64::from_le_bytes(b)).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(23) }) }
+fn checksum(d: &[u8]) -> u64 {
+    d.chunks(8).fold(0xcbf2_9ce4_8422_2325, |h: u64, c| {
+        let mut b = [0u8; 8];
+        b[..c.len()].copy_from_slice(c);
+        (h ^ u64::from_le_bytes(b)).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(23)
+    })
+}
 
-struct Grid { bone: usize, part: usize, min: Vec3, step: f32, dim: UVec3, v: Vec<f32>, mid: Vec3, rad: f32 }
+struct Grid {
+    bone: usize,
+    part: usize,
+    min: Vec3,
+    step: f32,
+    dim: UVec3,
+    v: Vec<f32>,
+    mid: Vec3,
+    rad: f32,
+}
 
-pub struct Fields { grids: Vec<Grid>, balls: Vec<(usize, usize, f32)>,
+pub struct Fields {
+    grids: Vec<Grid>,
+    balls: Vec<(usize, usize, f32)>,
     /// The way back to where the bone of every grid is at rest.
     home: Vec<Mat4>,
     /// Parts that only arms and held things have to respect as if they were solid: hair near the skull, a skirt, a bag.
     pub shells: u128,
     /// The bone each of them is fixed to.
-    pub holders: Vec<(usize, usize)> }
+    pub holders: Vec<(usize, usize)>,
+}
 
 /// The fields standing in one pose.
-pub struct Placed<'a> { of: &'a Fields, to: Vec<Mat4>, /** A ball around every grid: its middle and the square of its size. */ mid: Vec<(Vec3, f32)>, balls: Vec<Vec3> }
+pub struct Placed<'a> {
+    of: &'a Fields,
+    to: Vec<Mat4>,
+    /** A ball around every grid: its middle and the square of its size. */
+    mid: Vec<(Vec3, f32)>,
+    balls: Vec<Vec3>,
+}
 
 impl Fields {
     /// Measuring takes most of a second, so the result is kept until the shape of the model changes.
@@ -30,44 +59,88 @@ impl Fields {
         FORMAT.hash(&mut h);
         // Everything the grids are measured from: the skin as it stands in the rest pose, its bones and its parts.
         let rest = m.world(&m.rest());
-        let bits = |h: &mut std::hash::DefaultHasher, v: &[f32]| for x in v { x.to_bits().hash(h); };
+        let bits = |h: &mut std::hash::DefaultHasher, v: &[f32]| {
+            for x in v {
+                x.to_bits().hash(h);
+            }
+        };
         bits(&mut h, &[r.height]);
         for (mesh, shape) in m.meshes.iter().zip(b.shape(m, &m.rest())) {
-            if b.parts.iter().any(|p| p.kind == Kind::Prop && p.bones.contains(&mesh.node)) { continue; }
-            for p in shape { bits(&mut h, &p.to_array()); }
-            for s in &mesh.skin { for x in s { x.0.hash(&mut h); bits(&mut h, &[x.1]); } }
+            if b.parts.iter().any(|p| p.kind == Kind::Prop && p.bones.contains(&mesh.node)) {
+                continue;
+            }
+            for p in shape {
+                bits(&mut h, &p.to_array());
+            }
+            for s in &mesh.skin {
+                for x in s {
+                    x.0.hash(&mut h);
+                    bits(&mut h, &[x.1]);
+                }
+            }
             mesh.tris.hash(&mut h);
         }
-        for p in b.parts.iter().filter(|p| p.kind != Kind::Prop) { (&p.name, &p.bones, p.kind as u8).hash(&mut h); for i in &p.bones { bits(&mut h, &rest[*i].to_cols_array()); } }
+        for p in b.parts.iter().filter(|p| p.kind != Kind::Prop) {
+            (&p.name, &p.bones, p.kind as u8).hash(&mut h);
+            for i in &p.bones {
+                bits(&mut h, &rest[*i].to_cols_array());
+            }
+        }
         let file = std::env::temp_dir().join("untpose-fields").join(format!("{:016x}.bin", h.finish()));
-        if let Some(f) = std::fs::read(&file).ok().and_then(|d| Fields::unpack(&d, &rest, b.parts.len(), m.nodes.len())) {
+        if let Some(f) = std::fs::read(&file).ok().and_then(|d| Fields::unpack(&d, &rest, b.parts.len(), m.nodes.len()))
+        {
             // Used today is kept longest.
-            if let Ok(f) = std::fs::File::options().write(true).open(&file) { let _ = f.set_modified(std::time::SystemTime::now()); }
+            if let Ok(f) = std::fs::File::options().write(true).open(&file) {
+                let _ = f.set_modified(std::time::SystemTime::now());
+            }
             return f;
         }
         let f = Fields::measure(m, r, b);
         // Only a convenience: a full or read-only disk changes nothing.
-        if let Some(folder) = file.parent() { if std::fs::create_dir_all(folder).is_ok() {
-            let mut all: Vec<_> = std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
-            all.sort();
-            for (_, p) in all.iter().take(all.len().saturating_sub(40)) { let _ = std::fs::remove_file(p); }
-            let half = file.with_extension(std::process::id().to_string());
-            if std::fs::write(&half, f.pack()).is_ok() { let _ = std::fs::rename(&half, &file); }
-        } }
+        if let Some(folder) = file.parent() {
+            if std::fs::create_dir_all(folder).is_ok() {
+                let mut all: Vec<_> = std::fs::read_dir(folder)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+                    .collect();
+                all.sort();
+                for (_, p) in all.iter().take(all.len().saturating_sub(40)) {
+                    let _ = std::fs::remove_file(p);
+                }
+                let half = file.with_extension(std::process::id().to_string());
+                if std::fs::write(&half, f.pack()).is_ok() {
+                    let _ = std::fs::rename(&half, &file);
+                }
+            }
+        }
         f
     }
 
     fn pack(&self) -> Vec<u8> {
         let mut o: Vec<u8> = Vec::new();
         let int = |o: &mut Vec<u8>, v: usize| o.extend((v as u32).to_le_bytes());
-        int(&mut o, self.grids.len()); int(&mut o, self.balls.len());
+        int(&mut o, self.grids.len());
+        int(&mut o, self.balls.len());
         o.extend(self.shells.to_le_bytes());
         int(&mut o, self.holders.len());
-        for (a, b) in &self.holders { int(&mut o, *a); int(&mut o, *b); }
-        for (a, b, r) in &self.balls { int(&mut o, *a); int(&mut o, *b); o.extend(r.to_le_bytes()); }
+        for (a, b) in &self.holders {
+            int(&mut o, *a);
+            int(&mut o, *b);
+        }
+        for (a, b, r) in &self.balls {
+            int(&mut o, *a);
+            int(&mut o, *b);
+            o.extend(r.to_le_bytes());
+        }
         for g in &self.grids {
-            for v in [g.bone, g.part, g.dim.x as usize, g.dim.y as usize, g.dim.z as usize] { int(&mut o, v); }
-            for v in [g.min.x, g.min.y, g.min.z, g.step, g.mid.x, g.mid.y, g.mid.z, g.rad].iter().chain(&g.v) { o.extend(v.to_le_bytes()); }
+            for v in [g.bone, g.part, g.dim.x as usize, g.dim.y as usize, g.dim.z as usize] {
+                int(&mut o, v);
+            }
+            for v in [g.min.x, g.min.y, g.min.z, g.step, g.mid.x, g.mid.y, g.mid.z, g.rad].iter().chain(&g.v) {
+                o.extend(v.to_le_bytes());
+            }
         }
         let sum = checksum(&o);
         o.extend(sum.to_le_bytes());
@@ -76,29 +149,55 @@ impl Fields {
 
     fn unpack(d: &[u8], rest: &[Mat4], parts: usize, nodes: usize) -> Option<Fields> {
         let (d, sum) = d.split_at_checked(d.len().checked_sub(8)?)?;
-        if u64::from_le_bytes(sum.try_into().ok()?) != checksum(d) { return None; }
+        if u64::from_le_bytes(sum.try_into().ok()?) != checksum(d) {
+            return None;
+        }
         let mut at = 0;
-        let mut take = |n: usize| -> Option<&[u8]> { let s = d.get(at..at + n)?; at += n; Some(s) };
+        let mut take = |n: usize| -> Option<&[u8]> {
+            let s = d.get(at..at + n)?;
+            at += n;
+            Some(s)
+        };
         let int = |s: &[u8]| s.try_into().ok().map(|b| u32::from_le_bytes(b) as usize);
         let real = |s: &[u8]| s.try_into().ok().map(f32::from_le_bytes);
         let (n, k) = (int(take(4)?)?, int(take(4)?)?);
         let shells = u128::from_le_bytes(take(16)?.try_into().ok()?);
         let mut holders = Vec::new();
-        for _ in 0..int(take(4)?)? { holders.push((int(take(4)?)?, int(take(4)?)?)); }
+        for _ in 0..int(take(4)?)? {
+            holders.push((int(take(4)?)?, int(take(4)?)?));
+        }
         let mut balls = Vec::new();
-        for _ in 0..k { balls.push((int(take(4)?)?, int(take(4)?)?, real(take(4)?)?)); }
+        for _ in 0..k {
+            balls.push((int(take(4)?)?, int(take(4)?)?, real(take(4)?)?));
+        }
         let mut grids = Vec::new();
         for _ in 0..n {
             let (bone, part) = (int(take(4)?)?, int(take(4)?)?);
             let dim = UVec3::new(int(take(4)?)? as u32, int(take(4)?)? as u32, int(take(4)?)? as u32);
             let mut f = [0.0f32; 8];
-            for x in &mut f { *x = real(take(4)?)?; }
+            for x in &mut f {
+                *x = real(take(4)?)?;
+            }
             let size = (dim.x as usize).checked_mul(dim.y as usize)?.checked_mul(dim.z as usize)?;
             let v: Vec<f32> = take(size.checked_mul(4)?)?.chunks_exact(4).filter_map(real).collect();
-            grids.push(Grid { bone, part, dim, min: Vec3::new(f[0], f[1], f[2]), step: f[3], mid: Vec3::new(f[4], f[5], f[6]), rad: f[7], v });
+            grids.push(Grid {
+                bone,
+                part,
+                dim,
+                min: Vec3::new(f[0], f[1], f[2]),
+                step: f[3],
+                mid: Vec3::new(f[4], f[5], f[6]),
+                rad: f[7],
+                v,
+            });
         }
         // A file from another model or a broken one is measured again.
-        (at == d.len() && grids.iter().all(|g| g.bone < nodes && g.part < parts) && balls.iter().all(|b| b.0 < nodes && b.1 < parts) && holders.iter().all(|h| h.0 < parts && h.1 < nodes) && grids.iter().all(|g| g.dim.min_element() >= 2)).then(|| Fields { home: grids.iter().map(|g| rest[g.bone].inverse()).collect(), grids, balls, shells, holders })
+        (at == d.len()
+            && grids.iter().all(|g| g.bone < nodes && g.part < parts)
+            && balls.iter().all(|b| b.0 < nodes && b.1 < parts)
+            && holders.iter().all(|h| h.0 < parts && h.1 < nodes)
+            && grids.iter().all(|g| g.dim.min_element() >= 2))
+        .then(|| Fields { home: grids.iter().map(|g| rest[g.bone].inverse()).collect(), grids, balls, shells, holders })
     }
 
     fn measure(m: &Model, r: &Rig, b: &Body) -> Fields {
@@ -112,99 +211,168 @@ impl Fields {
             // Hair turns with the head and a skirt with the pelvis; seen from outside both are one closed volume.
             let holder = part.holder;
             let shell = holder.is_some();
-            if part.kind != Kind::Solid && !shell { continue; }
+            if part.kind != Kind::Solid && !shell {
+                continue;
+            }
             let (s, mut owner) = Solid::owned(m, part, &shape);
             if let Some(h) = holder {
                 shells |= bit(p);
                 holders.push((p, h));
                 let c = w.at(h);
                 let far = if part.kind == Kind::Hair { r.height * 0.17 } else { f32::MAX };
-                owner = s.triangles().iter().map(|t| if t.iter().all(|v| v.distance(c + Vec3::Y * 0.06 * unit) < far) { h } else { usize::MAX }).collect();
+                owner = s
+                    .triangles()
+                    .iter()
+                    .map(|t| if t.iter().all(|v| v.distance(c + Vec3::Y * 0.06 * unit) < far) { h } else { usize::MAX })
+                    .collect();
             }
             let outer = s.outer(0.002 * unit);
-            for (o, keep) in owner.iter_mut().zip(&outer) { if !keep { *o = usize::MAX; } }
+            for (o, keep) in owner.iter_mut().zip(&outer) {
+                if !keep {
+                    *o = usize::MAX;
+                }
+            }
             // What is inside is told by the whole surface, how far away the outside is only by its outer skin.
             let skin = if outer.contains(&true) { s.some(|i| outer[i]) } else { s.some(|_| true) };
             let s = std::sync::Arc::new((s, skin));
             let mut bones: Vec<usize> = owner.iter().copied().filter(|x| *x != usize::MAX).collect();
             bones.sort_unstable();
             bones.dedup();
-            for bone in bones { jobs.push((bone, p, s.clone(), owner.clone())); }
+            for bone in bones {
+                jobs.push((bone, p, s.clone(), owner.clone()));
+            }
         }
-        let grids: Vec<Grid> = jobs.par_iter().filter_map(|(bone, part, s, owner)| {
-            let (whole, skin) = &**s;
-            let own = whole.some(|i| owner[i] == *bone);
-            let (a, z) = own.triangles().iter().flatten().fold((Vec3::MAX, Vec3::MIN), |x, v| (x.0.min(*v), x.1.max(*v)));
-            if a.x > z.x { return None; }
-            let size = (z - a).max_element();
-            let step = (size / 26.0).clamp(0.003 * unit, 0.011 * unit);
-            let pad = Vec3::splat(step * 1.5);
-            let (a, z) = (a - pad, z + pad);
-            let dim = ((z - a) / step).ceil().as_uvec3() + UVec3::ONE;
-            let n = (dim.x * dim.y * dim.z) as usize;
-            let cell = |i: usize| { let i = i as u32; UVec3::new(i % dim.x, i / dim.x % dim.y, i / dim.x / dim.y) };
-            let spot = |i: usize| a + cell(i).as_vec3() * step;
-            let inside: Vec<bool> = (0..n).into_par_iter().map(|i| whole.holds(spot(i))).collect();
-            // Exact distances matter inside and right at the skin; further out it is enough to know that it is outside.
-            let v: Vec<f32> = (0..n).into_par_iter().map(|i| {
-                let c = cell(i);
-                if !inside[i] {
-                    let near = |k: u32, m: u32| k.saturating_sub(1)..(k + 2).min(m);
-                    let edge = near(c.z, dim.z).any(|z| near(c.y, dim.y).any(|y| near(c.x, dim.x).any(|x| inside[(x + dim.x * (y + dim.y * z)) as usize])));
-                    return if edge { own.nearest(spot(i)).0 } else { step * 2.0 };
+        let grids: Vec<Grid> = jobs
+            .par_iter()
+            .filter_map(|(bone, part, s, owner)| {
+                let (whole, skin) = &**s;
+                let own = whole.some(|i| owner[i] == *bone);
+                let (a, z) =
+                    own.triangles().iter().flatten().fold((Vec3::MAX, Vec3::MIN), |x, v| (x.0.min(*v), x.1.max(*v)));
+                if a.x > z.x {
+                    return None;
                 }
-                let d = own.nearest(spot(i)).0;
-                if skin.nearer(spot(i), d * 0.9999) { d } else { -d }
-            }).collect();
-            if v.iter().all(|x| *x >= 0.0) { return None; }
-            Some(Grid { bone: *bone, part: *part, min: a, step, dim, v, mid: (a + z) * 0.5, rad: (z - a).length() * 0.5 })
-        }).collect();
+                let size = (z - a).max_element();
+                let step = (size / 26.0).clamp(0.003 * unit, 0.011 * unit);
+                let pad = Vec3::splat(step * 1.5);
+                let (a, z) = (a - pad, z + pad);
+                let dim = ((z - a) / step).ceil().as_uvec3() + UVec3::ONE;
+                let n = (dim.x * dim.y * dim.z) as usize;
+                let cell = |i: usize| {
+                    let i = i as u32;
+                    UVec3::new(i % dim.x, i / dim.x % dim.y, i / dim.x / dim.y)
+                };
+                let spot = |i: usize| a + cell(i).as_vec3() * step;
+                let inside: Vec<bool> = (0..n).into_par_iter().map(|i| whole.holds(spot(i))).collect();
+                // Exact distances matter inside and right at the skin; further out it is enough to know that it is outside.
+                let v: Vec<f32> = (0..n)
+                    .into_par_iter()
+                    .map(|i| {
+                        let c = cell(i);
+                        if !inside[i] {
+                            let near = |k: u32, m: u32| k.saturating_sub(1)..(k + 2).min(m);
+                            let edge = near(c.z, dim.z).any(|z| {
+                                near(c.y, dim.y)
+                                    .any(|y| near(c.x, dim.x).any(|x| inside[(x + dim.x * (y + dim.y * z)) as usize]))
+                            });
+                            return if edge { own.nearest(spot(i)).0 } else { step * 2.0 };
+                        }
+                        let d = own.nearest(spot(i)).0;
+                        if skin.nearer(spot(i), d * 0.9999) { d } else { -d }
+                    })
+                    .collect();
+                if v.iter().all(|x| *x >= 0.0) {
+                    return None;
+                }
+                Some(Grid {
+                    bone: *bone,
+                    part: *part,
+                    min: a,
+                    step,
+                    dim,
+                    v,
+                    mid: (a + z) * 0.5,
+                    rad: (z - a).length() * 0.5,
+                })
+            })
+            .collect();
         // Where two bones meet, bending opens a gap between their grids; a ball in the joint fills it.
         let mut balls = Vec::new();
         for (bone, part, s, _) in &jobs {
-            if b.parts[*part].kind != Kind::Solid { continue; }
+            if b.parts[*part].kind != Kind::Solid {
+                continue;
+            }
             let p = w.at(*bone);
-            if s.0.holds(p) { balls.push((*bone, *part, s.1.nearest(p).0)); }
+            if s.0.holds(p) {
+                balls.push((*bone, *part, s.1.nearest(p).0));
+            }
         }
         Fields { home: grids.iter().map(|g| w.m[g.bone].inverse()).collect(), grids, balls, shells, holders }
     }
 
     /// The bones that carry something of a body.
-    pub fn bones(&self) -> impl Iterator<Item = usize> + '_ { self.grids.iter().map(|g| g.bone).chain(self.balls.iter().map(|b| b.0)) }
+    pub fn bones(&self) -> impl Iterator<Item = usize> + '_ {
+        self.grids.iter().map(|g| g.bone).chain(self.balls.iter().map(|b| b.0))
+    }
 
     /// The bones that carry these parts.
-    pub fn carriers(&self, parts: u128) -> Vec<usize> { self.grids.iter().filter(|g| parts & bit(g.part) != 0).map(|g| g.bone).collect() }
+    pub fn carriers(&self, parts: u128) -> Vec<usize> {
+        self.grids.iter().filter(|g| parts & bit(g.part) != 0).map(|g| g.bone).collect()
+    }
 
-    pub fn place(&self, w: &World) -> Placed<'_> { self.place_by(&|i| w.m[i]) }
+    pub fn place(&self, w: &World) -> Placed<'_> {
+        self.place_by(&|i| w.m[i])
+    }
 
     /// For a moment between two frames only the bones that carry a grid are asked for.
-    pub fn place_by(&self, at: &dyn Fn(usize) -> Mat4) -> Placed<'_> { let mut p = Placed { of: self, to: Vec::new(), mid: Vec::new(), balls: Vec::new() }; p.stand(at); p }
+    pub fn place_by(&self, at: &dyn Fn(usize) -> Mat4) -> Placed<'_> {
+        let mut p = Placed { of: self, to: Vec::new(), mid: Vec::new(), balls: Vec::new() };
+        p.stand(at);
+        p
+    }
 
     /// The parts that already hold this point in the rest pose do not count for it later.
     pub fn held_at_rest(&self, rest: &Placed, x: Vec3, mut skip: u128) -> u128 {
-        while let Some(d) = rest.deep(x, skip) { skip |= bit(d.part); }
+        while let Some(d) = rest.deep(x, skip) {
+            skip |= bit(d.part);
+        }
         skip
     }
 }
 
 impl Grid {
-    fn at(&self, p: Vec3) -> Option<(f32, Vec3)> { self.within(p, 0.0) }
+    fn at(&self, p: Vec3) -> Option<(f32, Vec3)> {
+        self.within(p, 0.0)
+    }
 
     /// The way out is told only for points that are deep in or closer to the skin than `air`.
     fn within(&self, p: Vec3, air: f32) -> Option<(f32, Vec3)> {
         let q = (p - self.min) / self.step;
-        if q.cmplt(Vec3::ZERO).any() || q.cmpge((self.dim - UVec3::ONE).as_vec3()).any() { return None; }
+        if q.cmplt(Vec3::ZERO).any() || q.cmpge((self.dim - UVec3::ONE).as_vec3()).any() {
+            return None;
+        }
         let c = q.as_uvec3();
         let t = q - c.as_vec3();
         let i = (c.x + self.dim.x * (c.y + self.dim.y * c.z)) as usize;
         let (dx, dy, dz) = (1usize, self.dim.x as usize, (self.dim.x * self.dim.y) as usize);
         let g = |a: usize| self.v[i + a];
         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-        let (x00, x10, x01, x11) = (lerp(g(0), g(dx), t.x), lerp(g(dy), g(dy + dx), t.x), lerp(g(dz), g(dz + dx), t.x), lerp(g(dz + dy), g(dz + dy + dx), t.x));
+        let (x00, x10, x01, x11) = (
+            lerp(g(0), g(dx), t.x),
+            lerp(g(dy), g(dy + dx), t.x),
+            lerp(g(dz), g(dz + dx), t.x),
+            lerp(g(dz + dy), g(dz + dy + dx), t.x),
+        );
         let (y0, y1) = (lerp(x00, x10, t.y), lerp(x01, x11, t.y));
         let d = lerp(y0, y1, t.z);
-        if d >= air { return Some((d, Vec3::ZERO)); }
-        let gx = lerp(lerp(g(dx) - g(0), g(dy + dx) - g(dy), t.y), lerp(g(dz + dx) - g(dz), g(dz + dy + dx) - g(dz + dy), t.y), t.z);
+        if d >= air {
+            return Some((d, Vec3::ZERO));
+        }
+        let gx = lerp(
+            lerp(g(dx) - g(0), g(dy + dx) - g(dy), t.y),
+            lerp(g(dz + dx) - g(dz), g(dz + dy + dx) - g(dz + dy), t.y),
+            t.z,
+        );
         let gy = lerp(x10 - x00, x11 - x01, t.z);
         Some((d, Vec3::new(gx, gy, y1 - y0)))
     }
@@ -225,77 +393,161 @@ impl Placed<'_> {
     }
 
     /// The deepest any part holds this point. `skip` has a bit for every part that does not count.
-    pub fn deep(&self, x: Vec3, skip: u128) -> Option<Deep> { self.worst(x, skip, |_| 0.0) }
+    pub fn deep(&self, x: Vec3, skip: u128) -> Option<Deep> {
+        self.worst(x, skip, |_| 0.0)
+    }
 
     /// The part that holds the point deepest beyond what is `free` in it. The depth told is what is too much.
-    pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> { self.pick(x, 0..self.mid.len(), 0..self.balls.len(), skip, 0.0, free) }
+    pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> {
+        self.pick(x, 0..self.mid.len(), 0..self.balls.len(), skip, 0.0, free)
+    }
 
     /// Only what can be reached within `far` of `c`. Whoever asks about many points of one place asks this first.
     pub fn near(&self, c: Vec3, far: f32, skip: u128) -> Near<'_> {
         let close = |x: Vec3, r: f32| x.distance_squared(c) <= (r + far) * (r + far);
-        Near { all: self, grids: self.of.grids.iter().enumerate().filter(|(k, g)| skip & bit(g.part) == 0 && close(self.mid[*k].0, g.rad)).map(|x| x.0 as u32).collect(),
-            balls: self.of.balls.iter().enumerate().filter(|(k, b)| skip & bit(b.1) == 0 && close(self.balls[*k], b.2)).map(|x| x.0 as u32).collect() }
+        Near {
+            all: self,
+            grids: self
+                .of
+                .grids
+                .iter()
+                .enumerate()
+                .filter(|(k, g)| skip & bit(g.part) == 0 && close(self.mid[*k].0, g.rad))
+                .map(|x| x.0 as u32)
+                .collect(),
+            balls: self
+                .of
+                .balls
+                .iter()
+                .enumerate()
+                .filter(|(k, b)| skip & bit(b.1) == 0 && close(self.balls[*k], b.2))
+                .map(|x| x.0 as u32)
+                .collect(),
+        }
     }
 
     /// How close outside of which part a point is, up to `most`.
     pub fn beside(&self, x: Vec3, most: f32) -> Vec<(usize, f32)> {
         let mut out: Vec<(usize, f32)> = Vec::new();
         for (k, g) in self.of.grids.iter().enumerate() {
-            if self.beyond(k, x) { continue; }
+            if self.beyond(k, x) {
+                continue;
+            }
             let Some((d, _)) = g.at(self.to[k].transform_point3(x)) else { continue };
-            if d < 0.0 || d >= most { continue; }
-            match out.iter_mut().find(|p| p.0 == g.part) { Some(p) => p.1 = p.1.min(d), None => out.push((g.part, d)) }
+            if d < 0.0 || d >= most {
+                continue;
+            }
+            match out.iter_mut().find(|p| p.0 == g.part) {
+                Some(p) => p.1 = p.1.min(d),
+                None => out.push((g.part, d)),
+            }
         }
         out
     }
 
     /// Where a point has gone that was fixed to a bone when the body stood as in `before`.
     pub fn carried(&self, before: &Placed, bone: usize, x: Vec3) -> Vec3 {
-        self.of.grids.iter().position(|g| g.bone == bone).map_or(x, |k| self.to[k].inverse().transform_point3(before.to[k].transform_point3(x)))
+        self.of
+            .grids
+            .iter()
+            .position(|g| g.bone == bone)
+            .map_or(x, |k| self.to[k].inverse().transform_point3(before.to[k].transform_point3(x)))
     }
 
     /// How a bone is turned against its rest.
-    pub fn turned(&self, bone: usize) -> Quat { self.of.grids.iter().position(|g| g.bone == bone).map_or(Quat::IDENTITY, |k| self.to[k].inverse().to_scale_rotation_translation().1) }
+    pub fn turned(&self, bone: usize) -> Quat {
+        self.of
+            .grids
+            .iter()
+            .position(|g| g.bone == bone)
+            .map_or(Quat::IDENTITY, |k| self.to[k].inverse().to_scale_rotation_translation().1)
+    }
 
     /// Whether the point is out of reach of a grid.
-    fn beyond(&self, k: usize, x: Vec3) -> bool { let (mid, most) = self.mid[k]; mid.distance_squared(x) > most }
+    fn beyond(&self, k: usize, x: Vec3) -> bool {
+        let (mid, most) = self.mid[k];
+        mid.distance_squared(x) > most
+    }
 
     /// The bits of a mask are compared only for grids that are near enough.
-    fn pick(&self, x: Vec3, grids: impl Iterator<Item = usize>, balls: impl Iterator<Item = usize>, skip: u128, air: f32, free: impl Fn(usize) -> f32) -> Option<Deep> {
+    fn pick(
+        &self,
+        x: Vec3,
+        grids: impl Iterator<Item = usize>,
+        balls: impl Iterator<Item = usize>,
+        skip: u128,
+        air: f32,
+        free: impl Fn(usize) -> f32,
+    ) -> Option<Deep> {
         // Which grid or ball, how much too deep, and the way out in the space of the grid.
         let mut best: Option<(Result<usize, usize>, f32, Vec3, f32)> = None;
         for k in grids {
-            if self.beyond(k, x) { continue; }
+            if self.beyond(k, x) {
+                continue;
+            }
             let g = &self.of.grids[k];
-            if skip & bit(g.part) != 0 { continue; }
+            if skip & bit(g.part) != 0 {
+                continue;
+            }
             if let Some((d, n)) = g.within(self.to[k].transform_point3(x), air) {
-                if d >= air { continue; }
+                if d >= air {
+                    continue;
+                }
                 let over = -d - free(g.part);
-                if over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Ok(k), over, n, -d)); }
+                if over > 0.0 && best.is_none_or(|b| over > b.1) {
+                    best = Some((Ok(k), over, n, -d));
+                }
             }
         }
         for k in balls {
             let (c, (_, part, r)) = (self.balls[k], &self.of.balls[k]);
-            if c.distance_squared(x) > (r + air) * (r + air) * 1.0001 || skip & bit(*part) != 0 { continue; }
+            if c.distance_squared(x) > (r + air) * (r + air) * 1.0001 || skip & bit(*part) != 0 {
+                continue;
+            }
             let d = r - c.distance(x);
             let over = d - free(*part);
-            if d > -air && over > 0.0 && best.is_none_or(|b| over > b.1) { best = Some((Err(k), over, x - c, d)); }
+            if d > -air && over > 0.0 && best.is_none_or(|b| over > b.1) {
+                best = Some((Err(k), over, x - c, d));
+            }
         }
         best.map(|(which, depth, n, whole)| match which {
-            Ok(k) => Deep { depth, whole, out: self.to[k].inverse().transform_vector3(n).normalize_or(Vec3::Y), part: self.of.grids[k].part, bone: self.of.grids[k].bone },
-            Err(k) => Deep { depth, whole, out: n.normalize_or(Vec3::Y), part: self.of.balls[k].1, bone: self.of.balls[k].0 },
+            Ok(k) => Deep {
+                depth,
+                whole,
+                out: self.to[k].inverse().transform_vector3(n).normalize_or(Vec3::Y),
+                part: self.of.grids[k].part,
+                bone: self.of.grids[k].bone,
+            },
+            Err(k) => {
+                Deep { depth, whole, out: n.normalize_or(Vec3::Y), part: self.of.balls[k].1, bone: self.of.balls[k].0 }
+            }
         })
     }
 }
 
 /// The few parts of a body around one place.
-pub struct Near<'a> { all: &'a Placed<'a>, grids: Vec<u32>, balls: Vec<u32> }
+pub struct Near<'a> {
+    all: &'a Placed<'a>,
+    grids: Vec<u32>,
+    balls: Vec<u32>,
+}
 
 impl Near<'_> {
-    pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> { self.all.pick(x, self.grids.iter().map(|k| *k as usize), self.balls.iter().map(|k| *k as usize), skip, 0.0, free) }
+    pub fn worst(&self, x: Vec3, skip: u128, free: impl Fn(usize) -> f32) -> Option<Deep> {
+        self.all.pick(
+            x,
+            self.grids.iter().map(|k| *k as usize),
+            self.balls.iter().map(|k| *k as usize),
+            skip,
+            0.0,
+            free,
+        )
+    }
 
     /// The same for something that keeps a distance: `free` may be less than nothing, but not less than `-air`, and the way out is told outside too.
-    pub fn touches(&self, x: Vec3, air: f32, free: impl Fn(usize) -> f32) -> Option<Deep> { self.all.pick(x, self.grids.iter().map(|k| *k as usize), self.balls.iter().map(|k| *k as usize), 0, air, free) }
+    pub fn touches(&self, x: Vec3, air: f32, free: impl Fn(usize) -> f32) -> Option<Deep> {
+        self.all.pick(x, self.grids.iter().map(|k| *k as usize), self.balls.iter().map(|k| *k as usize), 0, air, free)
+    }
 
     /// What a point can meet on a straight way along `v`, and from where to where. Nothing else has to be asked on that way.
     pub fn along(&self, x: Vec3, v: Vec3, out: &mut Way) {
@@ -305,10 +557,19 @@ impl Near<'_> {
             let m = x - c;
             let (b, c) = (m.dot(v), m.length_squared() - r * r * 1.001);
             let d = b * b - a * c;
-            if d >= 0.0 { let d = d.sqrt(); out.0.push((k, (-b - d) / a - 1e-3 * r, (-b + d) / a + 1e-3 * r)); }
+            if d >= 0.0 {
+                let d = d.sqrt();
+                out.0.push((k, (-b - d) / a - 1e-3 * r, (-b + d) / a + 1e-3 * r));
+            }
         };
-        for k in &self.grids { let k = *k as usize; add(Ok(k), self.all.mid[k].0, self.all.of.grids[k].rad); }
-        for k in &self.balls { let k = *k as usize; add(Err(k), self.all.balls[k], self.all.of.balls[k].2); }
+        for k in &self.grids {
+            let k = *k as usize;
+            add(Ok(k), self.all.mid[k].0, self.all.of.grids[k].rad);
+        }
+        for k in &self.balls {
+            let k = *k as usize;
+            add(Err(k), self.all.balls[k], self.all.of.balls[k].2);
+        }
     }
 
     /// `worst` for the point that has gone `far` on a way found by `along`.
@@ -324,7 +585,11 @@ impl Near<'_> {
             let k = *k as usize;
             let g = &self.all.of.grids[k];
             !self.all.beyond(k, x) && g.at(self.all.to[k].transform_point3(x)).is_some_and(|(d, _)| -d > free(g.part))
-        }) || self.balls.iter().any(|k| { let (_, part, r) = self.all.of.balls[*k as usize]; let d = r - self.all.balls[*k as usize].distance(x); d > free(part) })
+        }) || self.balls.iter().any(|k| {
+            let (_, part, r) = self.all.of.balls[*k as usize];
+            let d = r - self.all.balls[*k as usize].distance(x);
+            d > free(part)
+        })
     }
 }
 
@@ -332,11 +597,24 @@ impl Near<'_> {
 #[derive(Default)]
 pub struct Way(Vec<(Result<usize, usize>, f32, f32)>);
 
-impl Way { pub fn is_empty(&self) -> bool { self.0.is_empty() } }
+impl Way {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
 
 /// The bit of a part in a mask. Bodies with more parts than bits exist only in theory; the last parts are then not felt.
-pub fn bit(part: usize) -> u128 { 1u128.checked_shl(part as u32).unwrap_or(0) }
+pub fn bit(part: usize) -> u128 {
+    1u128.checked_shl(part as u32).unwrap_or(0)
+}
 
 #[derive(Clone, Copy)]
 /// How deep, which way is out, in which part and on which of its bones.
-pub struct Deep { pub depth: f32, /** The same without what was free. */ pub whole: f32, pub out: Vec3, pub part: usize, pub bone: usize }
+pub struct Deep {
+    pub depth: f32,
+    /** The same without what was free. */
+    pub whole: f32,
+    pub out: Vec3,
+    pub part: usize,
+    pub bone: usize,
+}

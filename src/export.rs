@@ -12,12 +12,16 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
     for i in 0..known.min(m.nodes.len()) {
         if m.nodes[i].name.starts_with(crate::prop::AWAY) && doc["nodes"][i]["name"] != m.nodes[i].name.as_str() {
             doc["nodes"][i]["name"] = json!(m.nodes[i].name);
-            if let Some(n) = doc["nodes"][i].as_object_mut() { n.remove("mesh"); }
+            if let Some(n) = doc["nodes"][i].as_object_mut() {
+                n.remove("mesh");
+            }
         }
     }
     // What stands in the room is no part of the character: only the clip remembers it.
     let all = m.nodes.len() - m.room.iter().filter(|b| !b.keep).count();
-    for i in known..all { add_node(&mut doc, &mut bin, m, i); }
+    for i in known..all {
+        add_node(&mut doc, &mut bin, m, i);
+    }
     let rest = m.as_in_file(&m.rest());
     let mut anims = Vec::new();
     for clip in clips {
@@ -37,35 +41,77 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
             let r0 = rest.local[i];
             if clip.frames.iter().any(|p| p.local[i].r.dot(r0.r).abs() < 0.999_999) {
                 let mut prev = r0.r;
-                let d = clip.frames.iter().flat_map(|p| { let q = if p.local[i].r.dot(prev) < 0.0 { -p.local[i].r } else { p.local[i].r }; prev = q; q.to_array() }).collect();
+                let d = clip
+                    .frames
+                    .iter()
+                    .flat_map(|p| {
+                        let q = if p.local[i].r.dot(prev) < 0.0 { -p.local[i].r } else { p.local[i].r };
+                        prev = q;
+                        q.to_array()
+                    })
+                    .collect();
                 track(&mut doc, &mut bin, i, "rotation", d, "VEC4");
             }
             if clip.frames.iter().any(|p| p.local[i].s.distance(r0.s) > 1e-4) {
-                track(&mut doc, &mut bin, i, "scale", clip.frames.iter().flat_map(|p| p.local[i].s.to_array()).collect(), "VEC3");
+                track(
+                    &mut doc,
+                    &mut bin,
+                    i,
+                    "scale",
+                    clip.frames.iter().flat_map(|p| p.local[i].s.to_array()).collect(),
+                    "VEC3",
+                );
             }
             if clip.frames.iter().any(|p| p.local[i].t.distance(r0.t) > 1e-5) {
-                track(&mut doc, &mut bin, i, "translation", clip.frames.iter().flat_map(|p| p.local[i].t.to_array()).collect(), "VEC3");
+                track(
+                    &mut doc,
+                    &mut bin,
+                    i,
+                    "translation",
+                    clip.frames.iter().flat_map(|p| p.local[i].t.to_array()).collect(),
+                    "VEC3",
+                );
             }
         }
         for (k, mesh) in m.meshes.iter().enumerate() {
             let first = m.meshes[..k].iter().all(|x| x.node != mesh.node);
             if first && clip.frames.iter().any(|p| p.shapes[k].iter().any(|w| w.abs() > 1e-5)) {
-                track(&mut doc, &mut bin, mesh.node, "weights", clip.frames.iter().flat_map(|p| p.shapes[k].clone()).collect(), "SCALAR");
+                track(
+                    &mut doc,
+                    &mut bin,
+                    mesh.node,
+                    "weights",
+                    clip.frames.iter().flat_map(|p| p.shapes[k].clone()).collect(),
+                    "SCALAR",
+                );
             }
         }
-        for v in doc["bufferViews"].as_array_mut().expect("array").iter_mut().skip(first) { v["name"] = json!(format!("untpose:{}", clip.name)); }
+        for v in doc["bufferViews"].as_array_mut().expect("array").iter_mut().skip(first) {
+            v["name"] = json!(format!("untpose:{}", clip.name));
+        }
         let mut extras = json!({"untpose": clip.origin.by, "bothHands": clip.origin.both_hands});
-        if !clip.origin.room.is_empty() { extras["room"] = json!(clip.origin.room); }
-        if !ch.is_empty() { anims.push(json!({"name": clip.name, "channels": ch, "samplers": sa, "extras": extras})); }
+        if !clip.origin.room.is_empty() {
+            extras["room"] = json!(clip.origin.room);
+        }
+        if !ch.is_empty() {
+            anims.push(json!({"name": clip.name, "channels": ch, "samplers": sa, "extras": extras}));
+        }
     }
     // Clips with the same name are replaced, all others stay.
-    if !doc["animations"].is_array() { doc["animations"] = json!([]); }
+    if !doc["animations"].is_array() {
+        doc["animations"] = json!([]);
+    }
     let list = doc["animations"].as_array_mut().expect("array");
     for new in anims {
         let same = |a: &Value| a["name"].as_str().unwrap_or("clip") == new["name"].as_str().unwrap_or("clip");
-        match list.iter().position(same) { Some(i) => list[i] = new, None => list.push(new) }
+        match list.iter().position(same) {
+            Some(i) => list[i] = new,
+            None => list.push(new),
+        }
     }
-    if list.is_empty() { doc.as_object_mut().expect("object").remove("animations"); }
+    if list.is_empty() {
+        doc.as_object_mut().expect("object").remove("animations");
+    }
     crate::model::write(dst, doc, bin)
 }
 
@@ -84,25 +130,48 @@ fn drop_old(doc: &mut Value, bin: &mut Vec<u8>, names: &[String]) {
     let Some(views) = doc["bufferViews"].as_array() else { return };
     let mine = |v: &Value| v["name"].as_str().is_some_and(|n| names.iter().any(|x| x == n));
     let keep = views.len() - views.iter().rev().take_while(|v| mine(v)).count();
-    if keep == views.len() { return; }
+    if keep == views.len() {
+        return;
+    }
     let end = views[keep]["byteOffset"].as_u64().unwrap_or(0) as usize;
-    let acc = doc["accessors"].as_array().map_or(0, |a| a.iter().take_while(|x| x["bufferView"].as_u64().is_none_or(|v| (v as usize) < keep)).count());
-    if let Some(v) = doc["bufferViews"].as_array_mut() { v.truncate(keep); }
-    if let Some(a) = doc["accessors"].as_array_mut() { a.truncate(acc); }
+    let acc = doc["accessors"]
+        .as_array()
+        .map_or(0, |a| a.iter().take_while(|x| x["bufferView"].as_u64().is_none_or(|v| (v as usize) < keep)).count());
+    if let Some(v) = doc["bufferViews"].as_array_mut() {
+        v.truncate(keep);
+    }
+    if let Some(a) = doc["accessors"].as_array_mut() {
+        a.truncate(acc);
+    }
     bin.truncate(end);
 }
 
 fn push(doc: &mut Value, bin: &mut Vec<u8>, data: &[f32], kind: &str, range: Option<(f32, f32)>) -> usize {
-    while !bin.len().is_multiple_of(4) { bin.push(0); }
+    while !bin.len().is_multiple_of(4) {
+        bin.push(0);
+    }
     let at = bin.len();
-    for v in data { bin.extend_from_slice(&v.to_le_bytes()); }
-    for key in ["bufferViews", "accessors"] { if !doc[key].is_array() { doc[key] = json!([]); } }
+    for v in data {
+        bin.extend_from_slice(&v.to_le_bytes());
+    }
+    for key in ["bufferViews", "accessors"] {
+        if !doc[key].is_array() {
+            doc[key] = json!([]);
+        }
+    }
     let views = doc["bufferViews"].as_array_mut().expect("array");
     views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": data.len() * 4}));
     let view = views.len() - 1;
-    let wide = match kind { "VEC3" => 3, "VEC4" => 4, _ => 1 };
+    let wide = match kind {
+        "VEC3" => 3,
+        "VEC4" => 4,
+        _ => 1,
+    };
     let mut a = json!({"bufferView": view, "componentType": 5126, "count": data.len() / wide, "type": kind});
-    if let Some((lo, hi)) = range { a["min"] = json!([lo]); a["max"] = json!([hi]); }
+    if let Some((lo, hi)) = range {
+        a["min"] = json!([lo]);
+        a["max"] = json!([hi]);
+    }
     let acc = doc["accessors"].as_array_mut().expect("array");
     acc.push(a);
     acc.len() - 1
@@ -110,7 +179,11 @@ fn push(doc: &mut Value, bin: &mut Vec<u8>, data: &[f32], kind: &str, range: Opt
 
 /// A node the program added itself, such as a held thing, with its meshes.
 fn add_node(doc: &mut Value, bin: &mut Vec<u8>, m: &Model, i: usize) {
-    for key in ["meshes", "materials"] { if !doc[key].is_array() { doc[key] = json!([]); } }
+    for key in ["meshes", "materials"] {
+        if !doc[key].is_array() {
+            doc[key] = json!([]);
+        }
+    }
     let mut prims = Vec::new();
     for mesh in m.meshes.iter().filter(|x| x.node == i) {
         let lo = mesh.pos.iter().copied().reduce(|a, b| a.min(b)).unwrap_or_default();
@@ -119,7 +192,9 @@ fn add_node(doc: &mut Value, bin: &mut Vec<u8>, m: &Model, i: usize) {
         doc["accessors"][p]["min"] = json!(lo.to_array());
         doc["accessors"][p]["max"] = json!(hi.to_array());
         let at = bin.len();
-        for t in mesh.tris.iter().flatten() { bin.extend_from_slice(&t.to_le_bytes()); }
+        for t in mesh.tris.iter().flatten() {
+            bin.extend_from_slice(&t.to_le_bytes());
+        }
         let views = doc["bufferViews"].as_array_mut().expect("array");
         views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": mesh.tris.len() * 12}));
         let view = views.len() - 1;
@@ -142,7 +217,9 @@ fn add_node(doc: &mut Value, bin: &mut Vec<u8>, m: &Model, i: usize) {
     nodes.push(node);
     let me = nodes.len() - 1;
     if let Some(p) = m.nodes[i].parent {
-        if !nodes[p]["children"].is_array() { nodes[p]["children"] = json!([]); }
+        if !nodes[p]["children"].is_array() {
+            nodes[p]["children"] = json!([]);
+        }
         nodes[p]["children"].as_array_mut().expect("array").push(json!(me));
     }
 }

@@ -14,17 +14,24 @@ type Res<T> = Result<T, Box<dyn std::error::Error>>;
 pub struct Recording {
     pub file: String,
     /// Which clip of the file; the longest by default.
-    #[serde(default)] pub clip: Option<String>,
+    #[serde(default)]
+    pub clip: Option<String>,
     /// Seconds of the recording.
-    #[serde(default)] pub from: f32,
-    #[serde(default)] pub to: Option<f32>,
+    #[serde(default)]
+    pub from: f32,
+    #[serde(default)]
+    pub to: Option<f32>,
     /// The left becomes the right: a right-handed player turns into a left-handed one.
-    #[serde(default)] pub mirror: bool,
+    #[serde(default)]
+    pub mirror: bool,
     /// The head is not taken along: it sits straight on this body and looks where the keys say. A violinist holds the violin with the chin.
-    #[serde(default = "yes")] pub head: bool,
+    #[serde(default = "yes")]
+    pub head: bool,
 }
 
-fn yes() -> bool { true }
+fn yes() -> bool {
+    true
+}
 
 /// How much of the way from the chest to the head the neck takes: so much it does in recordings that measured it.
 const NECK: f32 = 0.4;
@@ -34,38 +41,88 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
     let bvh = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bvh"));
     let wrong = |e: &dyn std::fmt::Display| format!("{}: {e}", w.file);
     let mut m = if let Some(n) = w.file.strip_prefix(crate::people::INSIDE) {
-        Model::inside(crate::people::find(n).ok_or_else(|| format!("nobody was recorded {n}, there are: {}", crate::people::names()))?.glb)?
-    } else if bvh { from_bvh(&String::from_utf8(crate::files::text(std::fs::read(path).map_err(|e| wrong(&e))?).map_err(|e| wrong(&e))?).map_err(|e| wrong(&e))?).map_err(|e| wrong(&e))? } else { Model::load(path).map_err(|e| wrong(&e))? };
+        Model::inside(
+            crate::people::find(n)
+                .ok_or_else(|| format!("nobody was recorded {n}, there are: {}", crate::people::names()))?
+                .glb,
+        )?
+    } else if bvh {
+        from_bvh(
+            &String::from_utf8(crate::files::text(std::fs::read(path).map_err(|e| wrong(&e))?).map_err(|e| wrong(&e))?)
+                .map_err(|e| wrong(&e))?,
+        )
+        .map_err(|e| wrong(&e))?
+    } else {
+        Model::load(path).map_err(|e| wrong(&e))?
+    };
     m.join(&crate::rig::unjoined(&m));
     let r = Rig::detect(&m).map_err(|e| wrong(&e))?;
     let c = match &w.clip {
-        None => m.clips.iter().max_by(|a, b| (a.frames.len() as f32 / a.fps).total_cmp(&(b.frames.len() as f32 / b.fps))),
-        Some(n) => m.clips.iter().find(|c| &c.name == n).or_else(|| n.parse::<usize>().ok().and_then(|i| m.clips.get(i))),
-    }.ok_or_else(|| wrong(&format!("no such clip; there are: {}", m.clips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "))))?;
+        None => {
+            m.clips.iter().max_by(|a, b| (a.frames.len() as f32 / a.fps).total_cmp(&(b.frames.len() as f32 / b.fps)))
+        }
+        Some(n) => {
+            m.clips.iter().find(|c| &c.name == n).or_else(|| n.parse::<usize>().ok().and_then(|i| m.clips.get(i)))
+        }
+    }
+    .ok_or_else(|| {
+        wrong(&format!(
+            "no such clip; there are: {}",
+            m.clips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")
+        ))
+    })?;
     let long = (c.frames.len().max(1) - 1) as f32 / c.fps;
     let to = w.to.unwrap_or(long).min(long);
-    if !(w.from >= 0.0 && to - w.from >= 0.1) { return Err(wrong(&format!("this clip is {long:.2} s long, there is nothing from {:.2} to {to:.2} s", w.from)).into()); }
+    if !(w.from >= 0.0 && to - w.from >= 0.1) {
+        return Err(
+            wrong(&format!("this clip is {long:.2} s long, there is nothing from {:.2} to {to:.2} s", w.from)).into()
+        );
+    }
     crate::memory::frames(to - w.from, fps, m.nodes.len())?;
     let mut mo = of(&m, &r, c, w.from, to, fps);
     steady(&mut mo);
     palms(&mut mo);
-    if w.mirror { mirror(&mut mo); }
-    if !w.head { own_head(&mut mo); }
+    if w.mirror {
+        mirror(&mut mo);
+    }
+    if !w.head {
+        own_head(&mut mo);
+    }
     Ok(mo)
 }
 
 /// Some recordings tremble all the time: set by hand in too few keys, or filmed and never cleaned. On a body with hair every bit of it shows. A calm person
 /// changes the speed of an arm by a fifth of a degree from one frame to the next, a lively one by one; what is far beyond that is smoothed until it is not.
 fn steady(mo: &mut Motion) {
-    let arms: Vec<usize> = mo.roles.iter().enumerate().filter(|(_, r)| r.starts_with("arm.") || r.starts_with("forearm.") || *r == "chest").map(|x| x.0).collect();
+    let arms: Vec<usize> = mo
+        .roles
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.starts_with("arm.") || r.starts_with("forearm.") || *r == "chest")
+        .map(|x| x.0)
+        .collect();
     let q = |f: &Vec<[f32; 4]>, j: usize| Quat::from_array(f[j]);
     let trembles = |mo: &Motion| {
-        let mut all: Vec<f32> = mo.rotations.windows(3).flat_map(|w| arms.iter().map(|j| (q(&w[1], *j) * q(&w[0], *j).inverse()).angle_between(q(&w[2], *j) * q(&w[1], *j).inverse()).to_degrees()).collect::<Vec<_>>()).collect();
+        let mut all: Vec<f32> = mo
+            .rotations
+            .windows(3)
+            .flat_map(|w| {
+                arms.iter()
+                    .map(|j| {
+                        (q(&w[1], *j) * q(&w[0], *j).inverse())
+                            .angle_between(q(&w[2], *j) * q(&w[1], *j).inverse())
+                            .to_degrees()
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
         all.sort_by(f32::total_cmp);
         all.get(all.len() / 2).copied().unwrap_or(0.0) * (mo.fps / 30.0).powi(2)
     };
     for _ in 0..12 {
-        if trembles(mo) < 1.2 { return; }
+        if trembles(mo) < 1.2 {
+            return;
+        }
         let (was, root) = (mo.rotations.clone(), mo.root.clone());
         for f in 1..was.len().saturating_sub(1) {
             for j in 0..mo.roles.len() {
@@ -73,7 +130,9 @@ fn steady(mo: &mut Motion) {
                 let near = |x: Quat| if x.dot(b) < 0.0 { -x } else { x };
                 mo.rotations[f][j] = (near(a) + b * 2.0 + near(c)).normalize().to_array();
             }
-            for k in 0..3 { mo.root[f][k] = (root[f - 1][k] + root[f][k] * 2.0 + root[f + 1][k]) * 0.25; }
+            for k in 0..3 {
+                mo.root[f][k] = (root[f - 1][k] + root[f][k] * 2.0 + root[f + 1][k]) * 0.25;
+            }
         }
     }
 }
@@ -85,56 +144,120 @@ const ROLL: (f32, f32) = (-65.0, 95.0);
 /// next. What the hand lies on tells it better. In between the palm goes the way it was measured, as far as a forearm can.
 fn palms(mo: &mut Motion) {
     let find = |x: &str| mo.roles.iter().position(|r| r == x);
-    if mo.roles.iter().any(|x| x.starts_with("index")) { return; }
+    if mo.roles.iter().any(|x| x.starts_with("index")) {
+        return;
+    }
     let n = mo.rotations.len();
     let (Some(chest), Some(hips)) = (find("upperchest").or(find("chest")), find("hips")) else { return };
     let head = find("head").unwrap_or(chest);
     let mut done: Vec<(usize, Vec<Quat>)> = Vec::new();
     for (side, s) in ["l", "r"].into_iter().enumerate() {
-        let (Some(arm), Some(fore), Some(hand)) = (find(&format!("arm.{s}")), find(&format!("forearm.{s}")), find(&format!("hand.{s}"))) else { continue };
+        let (Some(arm), Some(fore), Some(hand)) =
+            (find(&format!("arm.{s}")), find(&format!("forearm.{s}")), find(&format!("hand.{s}")))
+        else {
+            continue;
+        };
         let out = if side == 0 { Vec3::X } else { Vec3::NEG_X };
         // Turns are counted from the pose the recording rests in, and that may be one with hanging arms. A hand rests as its forearm does.
-        let rest = |a: usize, b: usize| Quat::from_rotation_arc(out, (Vec3::from(mo.rest[b]) - Vec3::from(mo.rest[a])).normalize_or(out));
+        let rest = |a: usize, b: usize| {
+            Quat::from_rotation_arc(out, (Vec3::from(mo.rest[b]) - Vec3::from(mo.rest[a])).normalize_or(out))
+        };
         let (upper, lower) = (rest(arm, fore), rest(fore, hand));
-        let q = |f: usize, j: usize| Quat::from_array(mo.rotations[f][j]) * if j == arm { upper } else if j == fore || j == hand { lower } else { Quat::IDENTITY };
+        let q = |f: usize, j: usize| {
+            Quat::from_array(mo.rotations[f][j])
+                * if j == arm {
+                    upper
+                } else if j == fore || j == hand {
+                    lower
+                } else {
+                    Quat::IDENTITY
+                }
+        };
         // The hand goes on from the forearm, bent as far as wrists bend.
-        let way: Vec<Vec3> = (0..n).map(|f| { let (a, b) = (q(f, fore) * out, q(f, hand) * out); let over = a.angle_between(b) - 1.2; if over > 0.0 { Quat::from_axis_angle(b.cross(a).normalize_or(Vec3::Y), over) * b } else { b } }).collect();
+        let way: Vec<Vec3> = (0..n)
+            .map(|f| {
+                let (a, b) = (q(f, fore) * out, q(f, hand) * out);
+                let over = a.angle_between(b) - 1.2;
+                if over > 0.0 { Quat::from_axis_angle(b.cross(a).normalize_or(Vec3::Y), over) * b } else { b }
+            })
+            .collect();
         // The palm of an arm that is neither turned in nor out looks along the axis its elbow bends around.
-        let zero: Vec<Vec3> = (0..n).map(|f| {
-            let (u, d) = (q(f, arm) * out, q(f, fore) * out);
-            let bend = u.cross(d) * out.x;
-            let sure = ((bend.length() - 0.25) / 0.3).clamp(0.0, 1.0);
-            let axis = (q(f, arm) * Vec3::NEG_Y).lerp(bend.normalize_or_zero(), sure).normalize_or(Vec3::NEG_Y);
-            (axis - way[f] * axis.dot(way[f])).normalize_or(way[f].any_orthonormal_vector())
-        }).collect();
-        let roll = |f: usize, palm: Vec3| { let p = (palm - way[f] * palm.dot(way[f])).normalize_or_zero(); (zero[f].cross(p).dot(way[f]) * out.x).atan2(zero[f].dot(p)).to_degrees() };
+        let zero: Vec<Vec3> = (0..n)
+            .map(|f| {
+                let (u, d) = (q(f, arm) * out, q(f, fore) * out);
+                let bend = u.cross(d) * out.x;
+                let sure = ((bend.length() - 0.25) / 0.3).clamp(0.0, 1.0);
+                let axis = (q(f, arm) * Vec3::NEG_Y).lerp(bend.normalize_or_zero(), sure).normalize_or(Vec3::NEG_Y);
+                (axis - way[f] * axis.dot(way[f])).normalize_or(way[f].any_orthonormal_vector())
+            })
+            .collect();
+        let roll = |f: usize, palm: Vec3| {
+            let p = (palm - way[f] * palm.dot(way[f])).normalize_or_zero();
+            (zero[f].cross(p).dot(way[f]) * out.x).atan2(zero[f].dot(p)).to_degrees()
+        };
         let (low, high) = ROLL;
         // What is measured, less what jumps: the middle one of a third of a second.
-        let raw: Vec<f32> = (0..n).map(|f| { let x = roll(f, q(f, hand) * Vec3::NEG_Y); if (low - 30.0..high + 30.0).contains(&x) { x.clamp(low, high) } else { f32::NAN } }).collect();
+        let raw: Vec<f32> = (0..n)
+            .map(|f| {
+                let x = roll(f, q(f, hand) * Vec3::NEG_Y);
+                if (low - 30.0..high + 30.0).contains(&x) { x.clamp(low, high) } else { f32::NAN }
+            })
+            .collect();
         let wide = (mo.fps * 0.17) as usize;
-        let calm: Vec<f32> = (0..n).map(|f| { let mut v: Vec<f32> = raw[f.saturating_sub(wide)..(f + wide + 1).min(n)].iter().copied().filter(|x| !x.is_nan()).collect(); v.sort_by(f32::total_cmp); v.get(v.len() / 2).copied().unwrap_or(30.0) }).collect();
-        let mut turn: Vec<f32> = (0..n).map(|f| {
-            let (mut to, mut much, mut most) = (Vec3::ZERO, 0.0f32, 0.0f32);
-            for x in mo.near.get(f).into_iter().flatten().filter(|x| x.hand == side && !x.arm && x.weight > 0.01) { to -= q(f, x.seen_from(head, hips, chest)) * x.way * x.weight; most = most.max(x.weight); }
-            let floor = mo.down.get(f).map_or(0.0, |l| crate::rest::palm(l, side));
-            to = to * (1.0 - floor) + Vec3::NEG_Y * floor;
-            much += most.max(floor);
-            // A palm cannot look along its own fingers.
-            let flat = (to - way[f] * to.dot(way[f])).length() / to.length().max(1e-6);
-            let much = much * ((flat - 0.3) / 0.3).clamp(0.0, 1.0);
-            let there = if much > 0.0 { roll(f, to) } else { 0.0 };
-            // Out of reach of the forearm the nearer end of its range does; the back of the hand lies there as well as the palm.
-            let there = if there < low - 40.0 || there > high + 40.0 { calm[f] } else { there.clamp(low, high) };
-            calm[f] + (there - calm[f]) * much
-        }).collect();
-        for _ in 0..6 { let was = turn.clone(); for f in 1..n.saturating_sub(1) { turn[f] = (was[f - 1] + was[f] * 2.0 + was[f + 1]) * 0.25; } }
-        done.push((hand, (0..n).map(|f| {
-            let palm = Quat::from_axis_angle(way[f], (turn[f] * out.x).to_radians()) * zero[f];
-            // From fingers along `out` and the palm down to where they are now.
-            (Quat::from_mat3(&glam::Mat3::from_cols(way[f] * out.x, -palm, (way[f] * out.x).cross(-palm))) * lower.inverse()).normalize()
-        }).collect()));
+        let calm: Vec<f32> = (0..n)
+            .map(|f| {
+                let mut v: Vec<f32> = raw[f.saturating_sub(wide)..(f + wide + 1).min(n)]
+                    .iter()
+                    .copied()
+                    .filter(|x| !x.is_nan())
+                    .collect();
+                v.sort_by(f32::total_cmp);
+                v.get(v.len() / 2).copied().unwrap_or(30.0)
+            })
+            .collect();
+        let mut turn: Vec<f32> = (0..n)
+            .map(|f| {
+                let (mut to, mut much, mut most) = (Vec3::ZERO, 0.0f32, 0.0f32);
+                for x in mo.near.get(f).into_iter().flatten().filter(|x| x.hand == side && !x.arm && x.weight > 0.01) {
+                    to -= q(f, x.seen_from(head, hips, chest)) * x.way * x.weight;
+                    most = most.max(x.weight);
+                }
+                let floor = mo.down.get(f).map_or(0.0, |l| crate::rest::palm(l, side));
+                to = to * (1.0 - floor) + Vec3::NEG_Y * floor;
+                much += most.max(floor);
+                // A palm cannot look along its own fingers.
+                let flat = (to - way[f] * to.dot(way[f])).length() / to.length().max(1e-6);
+                let much = much * ((flat - 0.3) / 0.3).clamp(0.0, 1.0);
+                let there = if much > 0.0 { roll(f, to) } else { 0.0 };
+                // Out of reach of the forearm the nearer end of its range does; the back of the hand lies there as well as the palm.
+                let there = if there < low - 40.0 || there > high + 40.0 { calm[f] } else { there.clamp(low, high) };
+                calm[f] + (there - calm[f]) * much
+            })
+            .collect();
+        for _ in 0..6 {
+            let was = turn.clone();
+            for f in 1..n.saturating_sub(1) {
+                turn[f] = (was[f - 1] + was[f] * 2.0 + was[f + 1]) * 0.25;
+            }
+        }
+        done.push((
+            hand,
+            (0..n)
+                .map(|f| {
+                    let palm = Quat::from_axis_angle(way[f], (turn[f] * out.x).to_radians()) * zero[f];
+                    // From fingers along `out` and the palm down to where they are now.
+                    (Quat::from_mat3(&glam::Mat3::from_cols(way[f] * out.x, -palm, (way[f] * out.x).cross(-palm)))
+                        * lower.inverse())
+                    .normalize()
+                })
+                .collect(),
+        ));
     }
-    for (hand, all) in done { for (f, q) in all.into_iter().enumerate() { mo.rotations[f][hand] = q.to_array(); } }
+    for (hand, all) in done {
+        for (f, q) in all.into_iter().enumerate() {
+            mo.rotations[f][hand] = q.to_array();
+        }
+    }
 }
 
 /// How a clip moves its body, told for a body that faces +Z.
@@ -143,27 +266,54 @@ pub fn of(m: &Model, r: &Rig, c: &Clip, from: f32, to: f32, fps: f32) -> Motion 
     let turn = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z)).inverse();
     let hips = r.roles["hips"];
     // Bones that only share a turn with their neighbours have a number in their name; the ones that matter do not.
-    let roles: Vec<(String, usize)> = r.roles.iter().filter(|(k, _)| !k.split('.').any(|x| x.parse::<u32>().is_ok())).map(|(k, b)| (k.clone(), *b)).collect();
+    let roles: Vec<(String, usize)> = r
+        .roles
+        .iter()
+        .filter(|(k, _)| !k.split('.').any(|x| x.parse::<u32>().is_ok()))
+        .map(|(k, b)| (k.clone(), *b))
+        .collect();
     let n = ((to - from) * fps).round() as usize + 1;
     let worlds: Vec<World> = (0..n).map(|f| World::of(m, &at(c, from + f as f32 / fps))).collect();
     let face = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
-    let people: Vec<crate::near::Stand> = worlds.iter().map(|w| crate::near::Stand { w, rest: &rest, r, face, k: r.hip_height, skull: crate::near::SKULL }).collect();
+    let people: Vec<crate::near::Stand> = worlds
+        .iter()
+        .map(|w| crate::near::Stand { w, rest: &rest, r, face, k: r.hip_height, skull: crate::near::SKULL })
+        .collect();
     // The ground is where the feet get to, not where the file has its zero.
     let feet: Vec<usize> = ["foot.l", "foot.r", "toe.l", "toe.r"].iter().filter_map(|x| r.get(x)).collect();
     let low = |w: &World| feet.iter().map(|b| w.at(*b).y).fold(f32::MAX, f32::min);
-    let level: Vec<f32> = if feet.is_empty() { vec![r.floor; n] } else { worlds.iter().map(|w| low(w) - (low(&rest) - r.floor)).collect() };
+    let level: Vec<f32> = if feet.is_empty() {
+        vec![r.floor; n]
+    } else {
+        worlds.iter().map(|w| low(w) - (low(&rest) - r.floor)).collect()
+    };
     let ground = crate::rest::floor(r, &people, &level, fps);
     Motion {
-        fps, hip_height: r.hip_height,
+        fps,
+        hip_height: r.hip_height,
         rest: roles.iter().map(|x| (turn * (rest.at(x.1) - rest.at(hips))).to_array()).collect(),
-        root: worlds.iter().zip(&ground).map(|(w, ground)| { let p = turn * w.at(hips); [p.x, w.at(hips).y - ground, p.z] }).collect(),
-        rotations: worlds.iter().map(|w| {
-            let of = |i: usize| (turn * w.rot(i) * rest.rot(i).inverse() * turn.inverse()).normalize();
-            // A neck bends along with the head it carries. Recordings are of little help there: some skeletons have two necks, some have one
-            // that nobody measured, and then a bowed head slides back over the shoulders.
-            let neck = r.get("upperchest").or(r.get("chest")).zip(r.get("head")).map(|(c, h)| of(c).slerp(of(h), NECK).normalize());
-            roles.iter().map(|x| neck.filter(|_| x.0 == "neck").unwrap_or_else(|| of(x.1)).to_array()).collect()
-        }).collect(),
+        root: worlds
+            .iter()
+            .zip(&ground)
+            .map(|(w, ground)| {
+                let p = turn * w.at(hips);
+                [p.x, w.at(hips).y - ground, p.z]
+            })
+            .collect(),
+        rotations: worlds
+            .iter()
+            .map(|w| {
+                let of = |i: usize| (turn * w.rot(i) * rest.rot(i).inverse() * turn.inverse()).normalize();
+                // A neck bends along with the head it carries. Recordings are of little help there: some skeletons have two necks, some have one
+                // that nobody measured, and then a bowed head slides back over the shoulders.
+                let neck = r
+                    .get("upperchest")
+                    .or(r.get("chest"))
+                    .zip(r.get("head"))
+                    .map(|(c, h)| of(c).slerp(of(h), NECK).normalize());
+                roles.iter().map(|x| neck.filter(|_| x.0 == "neck").unwrap_or_else(|| of(x.1)).to_array()).collect()
+            })
+            .collect(),
         contacts: standing(r, &worlds, &ground, fps),
         near: crate::near::seen(m, r, &worlds, fps),
         down: crate::rest::seen(r, &people, &ground, fps),
@@ -179,11 +329,15 @@ fn standing(r: &Rig, w: &[World], ground: &[f32], fps: f32) -> Vec<[bool; 2]> {
     let one = |b: usize, f: usize| {
         let (a, z) = (f.saturating_sub(2), (f + 2).min(w.len() - 1));
         let speed = w[z].at(b).distance(w[a].at(b)) * fps / (z - a).max(1) as f32;
-        speed < 0.15 * r.hip_height && w[f].at(b).y - ground[f] - rest(b) < 0.03 * r.hip_height && rest(b) < 0.16 * r.hip_height
+        speed < 0.15 * r.hip_height
+            && w[f].at(b).y - ground[f] - rest(b) < 0.03 * r.hip_height
+            && rest(b) < 0.16 * r.hip_height
     };
     let mut sides = [l, right].map(|b| (0..w.len()).map(|f| one(b, f)).collect::<Vec<bool>>());
     // Nobody lifts a foot for a quarter of a second without going anywhere.
-    for on in &mut sides { crate::feet::fill_gaps(on, true, (fps * 0.25) as usize); }
+    for on in &mut sides {
+        crate::feet::fill_gaps(on, true, (fps * 0.25) as usize);
+    }
     (0..w.len()).map(|f| [sides[0][f], sides[1][f]]).collect()
 }
 
@@ -211,20 +365,39 @@ fn own_head(mo: &mut Motion) {
         let upright = Quat::from_rotation_y(ahead.x.atan2(ahead.z));
         let own = upright.slerp(c, 0.3);
         f[head] = own.to_array();
-        if let Some(n) = neck { f[n] = c.slerp(own, 0.5).to_array(); }
+        if let Some(n) = neck {
+            f[n] = c.slerp(own, 0.5).to_array();
+        }
     }
 }
 
 fn mirror(mo: &mut Motion) {
-    let other = |r: &str| match r.rsplit_once('.') { Some((a, "l")) => format!("{a}.r"), Some((a, "r")) => format!("{a}.l"), _ => r.to_owned() };
-    let from: Vec<usize> = mo.roles.iter().enumerate().map(|(i, r)| mo.roles.iter().position(|x| *x == other(r)).unwrap_or(i)).collect();
+    let other = |r: &str| match r.rsplit_once('.') {
+        Some((a, "l")) => format!("{a}.r"),
+        Some((a, "r")) => format!("{a}.l"),
+        _ => r.to_owned(),
+    };
+    let from: Vec<usize> =
+        mo.roles.iter().enumerate().map(|(i, r)| mo.roles.iter().position(|x| *x == other(r)).unwrap_or(i)).collect();
     let flip = |q: [f32; 4]| [q[0], -q[1], -q[2], q[3]];
-    mo.rest = from.iter().map(|i| { let p = mo.rest[*i]; [-p[0], p[1], p[2]] }).collect();
-    for p in &mut mo.root { p[0] = -p[0]; }
-    for c in &mut mo.contacts { c.swap(0, 1); }
+    mo.rest = from
+        .iter()
+        .map(|i| {
+            let p = mo.rest[*i];
+            [-p[0], p[1], p[2]]
+        })
+        .collect();
+    for p in &mut mo.root {
+        p[0] = -p[0];
+    }
+    for c in &mut mo.contacts {
+        c.swap(0, 1);
+    }
     crate::near::mirror(&mut mo.near);
     crate::rest::mirror(&mut mo.down);
-    for f in &mut mo.rotations { *f = from.iter().map(|i| flip(f[*i])).collect(); }
+    for f in &mut mo.rotations {
+        *f = from.iter().map(|i| flip(f[*i])).collect();
+    }
 }
 
 /// The format of nearly all free recordings: a tree of joints, then one line of numbers for every frame.
@@ -235,29 +408,51 @@ pub fn from_bvh(text: &str) -> Res<Model> {
     let mut columns: Vec<(usize, usize)> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
     let mut fresh: Option<usize> = None;
-    fn number<'a>(w: &mut impl Iterator<Item = &'a str>) -> Res<f32> { let x = w.next().ok_or("the file ends in the middle")?; x.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or_else(|| format!("'{x}' where a number should be").into()) }
-    if words.next() != Some("HIERARCHY") { return Err("this is no BVH file: it does not begin with HIERARCHY".into()); }
+    fn number<'a>(w: &mut impl Iterator<Item = &'a str>) -> Res<f32> {
+        let x = w.next().ok_or("the file ends in the middle")?;
+        x.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or_else(|| format!("'{x}' where a number should be").into())
+    }
+    if words.next() != Some("HIERARCHY") {
+        return Err("this is no BVH file: it does not begin with HIERARCHY".into());
+    }
     loop {
         let w = words.next().ok_or("the file ends before its motion")?;
         match w {
             "ROOT" | "JOINT" | "End" => {
                 let name = words.next().ok_or("a joint without a name")?;
                 let parent = open.last().copied();
-                if w != "ROOT" && parent.is_none() { return Err(format!("the joint '{name}' hangs on nothing").into()); }
-                if nodes.len() > 4000 { return Err("more joints than any body has".into()); }
+                if w != "ROOT" && parent.is_none() {
+                    return Err(format!("the joint '{name}' hangs on nothing").into());
+                }
+                if nodes.len() > 4000 {
+                    return Err("more joints than any body has".into());
+                }
                 // Some programs put the name of the actor before the name of the joint.
-                let name = if w == "End" { format!("{}_end", nodes[parent.unwrap_or(0)].name) } else { name.rsplit(':').next().unwrap_or(name).to_owned() };
+                let name = if w == "End" {
+                    format!("{}_end", nodes[parent.unwrap_or(0)].name)
+                } else {
+                    name.rsplit(':').next().unwrap_or(name).to_owned()
+                };
                 nodes.push(Node { name, parent, rest: Trs { t: Vec3::ZERO, r: Quat::IDENTITY, s: Vec3::ONE } });
                 fresh = Some(nodes.len() - 1);
             }
             "{" => open.push(fresh.take().ok_or("a bracket without a joint")?),
-            "}" => { open.pop().ok_or("one bracket too many")?; }
-            "OFFSET" => { let v = Vec3::new(number(&mut words)?, number(&mut words)?, number(&mut words)?); let i = *open.last().ok_or("an offset without a joint")?; nodes[i].rest.t = v; }
+            "}" => {
+                open.pop().ok_or("one bracket too many")?;
+            }
+            "OFFSET" => {
+                let v = Vec3::new(number(&mut words)?, number(&mut words)?, number(&mut words)?);
+                let i = *open.last().ok_or("an offset without a joint")?;
+                nodes[i].rest.t = v;
+            }
             "CHANNELS" => {
                 let i = *open.last().ok_or("channels without a joint")?;
                 for _ in 0..number(&mut words)? as usize {
                     let c = words.next().ok_or("the file ends in the middle")?;
-                    let k = ["Xposition", "Yposition", "Zposition", "Xrotation", "Yrotation", "Zrotation"].iter().position(|x| x.eq_ignore_ascii_case(c)).ok_or_else(|| format!("an unknown channel '{c}'"))?;
+                    let k = ["Xposition", "Yposition", "Zposition", "Xrotation", "Yrotation", "Zrotation"]
+                        .iter()
+                        .position(|x| x.eq_ignore_ascii_case(c))
+                        .ok_or_else(|| format!("an unknown channel '{c}'"))?;
                     columns.push((i, k));
                 }
             }
@@ -265,33 +460,79 @@ pub fn from_bvh(text: &str) -> Res<Model> {
             x => return Err(format!("'{x}' where a joint should be").into()),
         }
     }
-    let mut after = |label: &str| -> Res<f32> { for w in words.by_ref().take(3) { if let Ok(v) = w.trim_end_matches(':').parse::<f32>() { return Ok(v); } } Err(format!("no number after {label}").into()) };
+    let mut after = |label: &str| -> Res<f32> {
+        for w in words.by_ref().take(3) {
+            if let Ok(v) = w.trim_end_matches(':').parse::<f32>() {
+                return Ok(v);
+            }
+        }
+        Err(format!("no number after {label}").into())
+    };
     let count = after("Frames:")? as usize;
     let step = after("Frame Time:")?;
-    if count == 0 || !(1e-4..=1.0).contains(&step) || columns.is_empty() { return Err("there is no motion in it".into()); }
-    if count.saturating_mul(nodes.len()) > 4_000_000 { return Err("this recording is too long to be read at once".into()); }
+    if count == 0 || !(1e-4..=1.0).contains(&step) || columns.is_empty() {
+        return Err("there is no motion in it".into());
+    }
+    if count.saturating_mul(nodes.len()) > 4_000_000 {
+        return Err("this recording is too long to be read at once".into());
+    }
     let mut order: Vec<usize> = (0..nodes.len()).collect();
     let mut bones = vec![true; nodes.len()];
     // Some programs write with z up. The way from the pelvis to the head tells it; a node that is no bone sets the body upright.
-    let to_head = nodes.iter().rposition(|n| n.name.to_lowercase().ends_with("head")).map(|i| { let (mut v, mut k) = (Vec3::ZERO, i); while let Some(p) = nodes[k].parent { v += nodes[k].rest.t; k = p; } v }).unwrap_or(Vec3::Y);
+    let to_head = nodes
+        .iter()
+        .rposition(|n| n.name.to_lowercase().ends_with("head"))
+        .map(|i| {
+            let (mut v, mut k) = (Vec3::ZERO, i);
+            while let Some(p) = nodes[k].parent {
+                v += nodes[k].rest.t;
+                k = p;
+            }
+            v
+        })
+        .unwrap_or(Vec3::Y);
     if to_head.z > 2.0 * to_head.y.abs().max(to_head.x.abs()) {
         let up = nodes.len();
-        for n in nodes.iter_mut().filter(|n| n.parent.is_none()) { n.parent = Some(up); }
-        nodes.push(Node { name: "upright".into(), parent: None, rest: Trs { t: Vec3::ZERO, r: Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), s: Vec3::ONE } });
+        for n in nodes.iter_mut().filter(|n| n.parent.is_none()) {
+            n.parent = Some(up);
+        }
+        nodes.push(Node {
+            name: "upright".into(),
+            parent: None,
+            rest: Trs { t: Vec3::ZERO, r: Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), s: Vec3::ONE },
+        });
         order.insert(0, up);
         bones.push(false);
     }
-    let mut m = Model { nodes, order, is_bone: bones, meshes: Vec::new(), apart: Vec::new(), textures: Vec::new(), clips: Vec::new(), looks: Vec::new(), room: Vec::new(), follows: Vec::new() };
+    let mut m = Model {
+        nodes,
+        order,
+        is_bone: bones,
+        meshes: Vec::new(),
+        apart: Vec::new(),
+        textures: Vec::new(),
+        clips: Vec::new(),
+        looks: Vec::new(),
+        room: Vec::new(),
+        follows: Vec::new(),
+    };
     let mut frames = Vec::with_capacity(count);
     for f in 0..count {
         let mut p = m.rest();
         let mut turned = vec![false; m.nodes.len()];
         for (i, k) in &columns {
             let v = number(&mut words).map_err(|e| format!("frame {f}: {e}"))?;
-            if *k < 3 { p.local[*i].t[*k] = v; continue; }
-            if !turned[*i] { p.local[*i].r = Quat::IDENTITY; turned[*i] = true; }
+            if *k < 3 {
+                p.local[*i].t[*k] = v;
+                continue;
+            }
+            if !turned[*i] {
+                p.local[*i].r = Quat::IDENTITY;
+                turned[*i] = true;
+            }
             // The first turn named is the outermost one.
-            p.local[*i].r = (p.local[*i].r * Quat::from_axis_angle([Vec3::X, Vec3::Y, Vec3::Z][k - 3], v.to_radians())).normalize();
+            p.local[*i].r =
+                (p.local[*i].r * Quat::from_axis_angle([Vec3::X, Vec3::Y, Vec3::Z][k - 3], v.to_radians())).normalize();
         }
         frames.push(p);
     }
@@ -323,16 +564,28 @@ mod tests {
 
     /// A wave with a bow and a step to the side.
     fn acted(m: &Model, r: &Rig) -> Clip {
-        Clip::new("acted", 60.0, (0..61).map(|f| {
-            let u = (f as f32 / 60.0 * std::f32::consts::PI).sin();
-            let mut p = m.rest();
-            p.local[r.roles["hips"]].t += Vec3::new(0.2, -0.03, 0.1) * u;
-            for (role, q) in [("arm.l", Quat::from_rotation_z(-1.1 * u)), ("forearm.l", Quat::from_rotation_y(-1.4 * u)), ("arm.r", Quat::from_rotation_z(0.9 * u)), ("spine", Quat::from_rotation_x(0.5 * u)), ("head", Quat::from_rotation_y(0.6 * u))] {
-                let b = r.roles[role];
-                p.local[b].r = (p.local[b].r * q).normalize();
-            }
-            p
-        }).collect())
+        Clip::new(
+            "acted",
+            60.0,
+            (0..61)
+                .map(|f| {
+                    let u = (f as f32 / 60.0 * std::f32::consts::PI).sin();
+                    let mut p = m.rest();
+                    p.local[r.roles["hips"]].t += Vec3::new(0.2, -0.03, 0.1) * u;
+                    for (role, q) in [
+                        ("arm.l", Quat::from_rotation_z(-1.1 * u)),
+                        ("forearm.l", Quat::from_rotation_y(-1.4 * u)),
+                        ("arm.r", Quat::from_rotation_z(0.9 * u)),
+                        ("spine", Quat::from_rotation_x(0.5 * u)),
+                        ("head", Quat::from_rotation_y(0.6 * u)),
+                    ] {
+                        let b = r.roles[role];
+                        p.local[b].r = (p.local[b].r * q).normalize();
+                    }
+                    p
+                })
+                .collect(),
+        )
     }
 
     #[test]
@@ -345,8 +598,15 @@ mod tests {
         let mut far = 0.0f32;
         for f in 0..31 {
             let (a, b) = (World::of(&m, &c.frames[f * 2]), World::of(&m, &back.frames[f]));
-            for x in ["head", "hand.l", "hand.r", "foot.l", "forearm.r", "chest"] { let b_ = r.roles[x]; far = far.max((a.at(b_) - a.at(r.roles["hips"])).distance(b.at(b_) - b.at(r.roles["hips"]))); }
-            far = far.max(((a.at(r.roles["hips"]) - World::of(&m, &c.frames[0]).at(r.roles["hips"])) - (b.at(r.roles["hips"]) - World::of(&m, &back.frames[0]).at(r.roles["hips"]))).length());
+            for x in ["head", "hand.l", "hand.r", "foot.l", "forearm.r", "chest"] {
+                let b_ = r.roles[x];
+                far = far.max((a.at(b_) - a.at(r.roles["hips"])).distance(b.at(b_) - b.at(r.roles["hips"])));
+            }
+            far = far.max(
+                ((a.at(r.roles["hips"]) - World::of(&m, &c.frames[0]).at(r.roles["hips"]))
+                    - (b.at(r.roles["hips"]) - World::of(&m, &back.frames[0]).at(r.roles["hips"])))
+                .length(),
+            );
         }
         assert!(far < 0.004, "something is {:.1} cm away from where it was", far * 100.0);
     }
@@ -357,19 +617,49 @@ mod tests {
         let (m, r) = person("bvh");
         let c = acted(&m, &r);
         let rest = World::of(&m, &m.rest());
-        let keep: Vec<usize> = m.order.iter().copied().filter(|i| r.roles.iter().any(|(k, b)| b == i && !k.contains(|c: char| c.is_ascii_digit()))).collect();
-        let up = |i: usize| { let mut k = m.nodes[i].parent; while let Some(p) = k { if keep.contains(&p) { return Some(p); } k = m.nodes[p].parent; } None };
+        let keep: Vec<usize> = m
+            .order
+            .iter()
+            .copied()
+            .filter(|i| r.roles.iter().any(|(k, b)| b == i && !k.contains(|c: char| c.is_ascii_digit())))
+            .collect();
+        let up = |i: usize| {
+            let mut k = m.nodes[i].parent;
+            while let Some(p) = k {
+                if keep.contains(&p) {
+                    return Some(p);
+                }
+                k = m.nodes[p].parent;
+            }
+            None
+        };
         let name = |i: usize| m.nodes[i].name.clone();
         let mut head = String::from("HIERARCHY\n");
         let mut columns = Vec::new();
-        fn joint(i: usize, up: &dyn Fn(usize) -> Option<usize>, keep: &[usize], rest: &World, name: &dyn Fn(usize) -> String, out: &mut String, columns: &mut Vec<usize>) {
+        fn joint(
+            i: usize,
+            up: &dyn Fn(usize) -> Option<usize>,
+            keep: &[usize],
+            rest: &World,
+            name: &dyn Fn(usize) -> String,
+            out: &mut String,
+            columns: &mut Vec<usize>,
+        ) {
             let v = up(i).map_or(Vec3::ZERO, |p| (rest.at(i) - rest.at(p)) * 100.0);
-            let (word, channels) = if up(i).is_none() { ("ROOT", "CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation") } else { ("JOINT", "CHANNELS 3 Zrotation Xrotation Yrotation") };
+            let (word, channels) = if up(i).is_none() {
+                ("ROOT", "CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation")
+            } else {
+                ("JOINT", "CHANNELS 3 Zrotation Xrotation Yrotation")
+            };
             *out += &format!("{word} {}\n{{\nOFFSET {} {} {}\n{channels}\n", name(i), v.x, v.y, v.z);
             columns.push(i);
             let below: Vec<usize> = keep.iter().copied().filter(|k| up(*k) == Some(i)).collect();
-            for k in &below { joint(*k, up, keep, rest, name, out, columns); }
-            if below.is_empty() { *out += "End Site\n{\nOFFSET 0 5 0\n}\n"; }
+            for k in &below {
+                joint(*k, up, keep, rest, name, out, columns);
+            }
+            if below.is_empty() {
+                *out += "End Site\n{\nOFFSET 0 5 0\n}\n";
+            }
             *out += "}\n";
         }
         joint(r.roles["hips"], &up, &keep, &rest, &name, &mut head, &mut columns);
@@ -378,7 +668,10 @@ mod tests {
             let w = World::of(&m, p);
             let whole = |i: usize| w.rot(i) * rest.rot(i).inverse();
             for i in &columns {
-                if up(*i).is_none() { let h = w.at(*i) * 100.0; head += &format!("{} {} {} ", h.x, h.y, h.z); }
+                if up(*i).is_none() {
+                    let h = w.at(*i) * 100.0;
+                    head += &format!("{} {} {} ", h.x, h.y, h.z);
+                }
                 let q = up(*i).map_or(whole(*i), |p| whole(p).inverse() * whole(*i));
                 let (z, x, y) = q.to_euler(glam::EulerRot::ZXY);
                 head += &format!("{} {} {} ", z.to_degrees(), x.to_degrees(), y.to_degrees());
@@ -392,9 +685,19 @@ mod tests {
         let mut far = 0.0f32;
         for f in 0..31 {
             let (a, b) = (World::of(&m, &c.frames[f * 2]), World::of(&m, &back.frames[f]));
-            for x in ["head", "hand.l", "hand.r", "foot.l", "forearm.r"] { let i = r.roles[x]; far = far.max((a.at(i) - a.at(r.roles["hips"])).distance(b.at(i) - b.at(r.roles["hips"]))); }
+            for x in ["head", "hand.l", "hand.r", "foot.l", "forearm.r"] {
+                let i = r.roles[x];
+                far = far.max((a.at(i) - a.at(r.roles["hips"])).distance(b.at(i) - b.at(r.roles["hips"])));
+            }
         }
         assert!(far < 0.02, "something is {:.1} cm away from where it was", far * 100.0);
-        for bad in ["", "HIERARCHY", "HIERARCHY ROOT a { OFFSET 0 0", "HIERARCHY ROOT a { OFFSET 0 0 0 CHANNELS 1 Xrotation } MOTION Frames: 2 Frame Time: 0.03 1"] { assert!(from_bvh(bad).is_err(), "{bad}"); }
+        for bad in [
+            "",
+            "HIERARCHY",
+            "HIERARCHY ROOT a { OFFSET 0 0",
+            "HIERARCHY ROOT a { OFFSET 0 0 0 CHANNELS 1 Xrotation } MOTION Frames: 2 Frame Time: 0.03 1",
+        ] {
+            assert!(from_bvh(bad).is_err(), "{bad}");
+        }
     }
 }

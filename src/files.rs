@@ -4,11 +4,17 @@ use std::path::{Path, PathBuf};
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
-pub fn read(path: &Path) -> Res<Vec<u8>> { std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()).into()) }
+pub fn read(path: &Path) -> Res<Vec<u8>> {
+    std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()).into())
+}
 
 /// Shells and editors on Windows save text with a mark in front, or two bytes to a letter.
 pub fn text(raw: Vec<u8>) -> Result<Vec<u8>, String> {
-    let wide = |b: &[u8], pair: fn([u8; 2]) -> u16| String::from_utf16(&b.chunks_exact(2).map(|x| pair([x[0], x[1]])).collect::<Vec<_>>()).map(String::into_bytes).map_err(|_| "this is no text".to_owned());
+    let wide = |b: &[u8], pair: fn([u8; 2]) -> u16| {
+        String::from_utf16(&b.chunks_exact(2).map(|x| pair([x[0], x[1]])).collect::<Vec<_>>())
+            .map(String::into_bytes)
+            .map_err(|_| "this is no text".to_owned())
+    };
     match raw.as_slice() {
         [0xef, 0xbb, 0xbf, rest @ ..] => Ok(rest.to_vec()),
         [0xff, 0xfe, rest @ ..] => wide(rest, u16::from_le_bytes),
@@ -29,7 +35,9 @@ pub fn json<T: serde::de::DeserializeOwned>(path: &Path) -> Res<T> {
 pub fn put(path: &Path, data: &[u8]) -> Res<()> {
     let half = beside(path);
     let done = std::fs::write(&half, data).and_then(|()| std::fs::rename(&half, path));
-    if done.is_err() { let _ = std::fs::remove_file(&half); }
+    if done.is_err() {
+        let _ = std::fs::remove_file(&half);
+    }
     done.map_err(|e| format!("{}: {e}", path.display()).into())
 }
 
@@ -45,20 +53,35 @@ fn beside(path: &Path) -> PathBuf {
 /// `kinds` are the endings that fit; `inputs` are the files the same command reads, the model first.
 pub fn target(path: &Path, kinds: &[&str], inputs: &[&Path]) -> Result<(), String> {
     let end = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-    if !kinds.contains(&end.as_str()) { return Err(format!("{}: this writes a file that ends in .{}", path.display(), kinds.join(" or ."))); }
+    if !kinds.contains(&end.as_str()) {
+        return Err(format!("{}: this writes a file that ends in .{}", path.display(), kinds.join(" or .")));
+    }
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let stem = name.split('.').next().unwrap_or("").trim_end().to_uppercase();
-    let device = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()) || (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.ends_with(|c: char| c.is_ascii_digit());
-    if name.contains(':') || device { return Err(format!("{}: this is no name for a file", path.display())); }
+    let device = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
+        || (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.ends_with(|c: char| c.is_ascii_digit());
+    if name.contains(':') || device {
+        return Err(format!("{}: this is no name for a file", path.display()));
+    }
     let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    if !folder.is_dir() { return Err(format!("{}: there is no folder {}", path.display(), folder.display())); }
+    if !folder.is_dir() {
+        return Err(format!("{}: there is no folder {}", path.display(), folder.display()));
+    }
     let real = |p: &Path| p.canonicalize().ok();
     if let Some(me) = real(path) {
-        if me.is_dir() { return Err(format!("{}: this is a folder", path.display())); }
+        if me.is_dir() {
+            return Err(format!("{}: this is a folder", path.display()));
+        }
         // A model may get its new clip; keys, recordings and things would be lost.
         let model = |i: usize| i == 0 && matches!(end.as_str(), "glb" | "vrm");
-        if let Some((_, p)) = inputs.iter().enumerate().find(|(i, p)| !model(*i) && real(p).is_some_and(|p| p == me)) { return Err(format!("{} is read by this command, so it cannot be written too", p.display())); }
-        if me.metadata().is_ok_and(|m| m.permissions().readonly()) { return Err(format!("{}: this file is read-only", path.display())); }
+        if let Some((_, p)) = inputs.iter().enumerate().find(|(i, p)| !model(*i) && real(p).is_some_and(|p| p == me)) {
+            return Err(format!("{} is read by this command, so it cannot be written too", p.display()));
+        }
+        if me.metadata().is_ok_and(|m| m.permissions().readonly()) {
+            return Err(format!("{}: this file is read-only", path.display()));
+        }
     }
     let try_it = beside(path);
     let open = std::fs::File::create(&try_it);
@@ -73,10 +96,16 @@ pub fn address(uri: &str) -> Result<String, String> {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' {
-            let hex = b.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+            let hex = b
+                .get(i + 1..i + 3)
+                .and_then(|h| std::str::from_utf8(h).ok())
+                .and_then(|h| u8::from_str_radix(h, 16).ok());
             out.push(hex.ok_or_else(|| format!("'{uri}' is no address"))?);
             i += 3;
-        } else { out.push(b[i]); i += 1; }
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
     }
     String::from_utf8(out).map_err(|_| format!("'{uri}' is no address"))
 }
@@ -90,7 +119,13 @@ mod tests {
         let s = r#"{"keys":[{"t":0}],"about":"привет"}"#;
         let le: Vec<u8> = s.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let be: Vec<u8> = s.encode_utf16().flat_map(u16::to_be_bytes).collect();
-        for raw in [s.as_bytes().to_vec(), [&[0xef, 0xbb, 0xbf], s.as_bytes()].concat(), [&[0xff, 0xfe], &le[..]].concat(), [&[0xfe, 0xff], &be[..]].concat(), le.clone()] {
+        for raw in [
+            s.as_bytes().to_vec(),
+            [&[0xef, 0xbb, 0xbf], s.as_bytes()].concat(),
+            [&[0xff, 0xfe], &le[..]].concat(),
+            [&[0xfe, 0xff], &be[..]].concat(),
+            le.clone(),
+        ] {
             assert_eq!(String::from_utf8(text(raw).unwrap()).unwrap(), s);
         }
     }
@@ -106,7 +141,9 @@ mod tests {
         assert!(on("m.glb", &["glb", "vrm"]).is_ok() && on("new.glb", &["glb", "vrm"]).is_ok());
         assert!(on("m.glb", &["gif"]).unwrap_err().contains(".gif"));
         assert!(on("k.json", &["glb"]).is_err() && on("no/x.glb", &["glb"]).unwrap_err().contains("folder"));
-        for bad in ["NUL.glb", "a.glb:b.glb", "com1.glb"] { assert!(on(bad, &["glb"]).is_err(), "{bad}"); }
+        for bad in ["NUL.glb", "a.glb:b.glb", "com1.glb"] {
+            assert!(on(bad, &["glb"]).is_err(), "{bad}");
+        }
         // Nothing of the trying is left.
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
         put(&model, b"whole").unwrap();

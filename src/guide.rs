@@ -135,15 +135,34 @@ pub const EXAMPLES: [(&str, &str); 14] = [
     ("cut", include_str!("../examples/cut.json")),
     ("jump", include_str!("../examples/jump.json")),
     ("wave", include_str!("../examples/wave.json")),
-    ("laugh", include_str!("../examples/laugh.json")), ("startle", include_str!("../examples/startle.json")), ("tired", include_str!("../examples/tired.json")),
+    ("laugh", include_str!("../examples/laugh.json")),
+    ("startle", include_str!("../examples/startle.json")),
+    ("tired", include_str!("../examples/tired.json")),
     ("bow", include_str!("../examples/bow.json")),
-    ("lift", include_str!("../examples/lift.json")), ("sit", include_str!("../examples/sit.json")), ("step", include_str!("../examples/step.json")),
-    ("hug", include_str!("../examples/hug.json")), ("wait", include_str!("../examples/wait.json")),
+    ("lift", include_str!("../examples/lift.json")),
+    ("sit", include_str!("../examples/sit.json")),
+    ("step", include_str!("../examples/step.json")),
+    ("hug", include_str!("../examples/hug.json")),
+    ("wait", include_str!("../examples/wait.json")),
 ];
 
 pub fn example(name: &str) -> Result<&'static str, String> {
-    if name.is_empty() { return Err(format!("which one? Keys: {}. Recorded people: {}", EXAMPLES.map(|e| e.0).join(", "), crate::people::names())); }
-    EXAMPLES.iter().find(|e| e.0 == name).map(|e| e.1).or_else(|| crate::people::find(name).map(|p| p.keys)).ok_or_else(|| format!("no example '{name}', there are: {}; and recorded people: {}", EXAMPLES.map(|e| e.0).join(", "), crate::people::names()))
+    if name.is_empty() {
+        return Err(format!(
+            "which one? Keys: {}. Recorded people: {}",
+            EXAMPLES.map(|e| e.0).join(", "),
+            crate::people::names()
+        ));
+    }
+    EXAMPLES.iter().find(|e| e.0 == name).map(|e| e.1).or_else(|| crate::people::find(name).map(|p| p.keys)).ok_or_else(
+        || {
+            format!(
+                "no example '{name}', there are: {}; and recorded people: {}",
+                EXAMPLES.map(|e| e.0).join(", "),
+                crate::people::names()
+            )
+        },
+    )
 }
 
 #[cfg(test)]
@@ -157,16 +176,33 @@ mod tests {
     /// A field nobody can read about is not there.
     #[test]
     fn every_field_is_in_the_guide() {
-        let all = [("a script", crate::make::FIELDS.map(str::to_owned).to_vec()), ("a key", words::<crate::solve::Key>()), ("a foot", words::<crate::solve::Foot>()),
-            ("the face", words::<crate::face::Face>()), ("a mood", words::<crate::face::Mood>()), ("a gaze", words::<crate::face::Gaze>()), ("a line", words::<crate::face::Line>()),
-            ("a breath", words::<crate::life::Breath>()), ("the prop", words::<crate::prop::Prop>()), ("a recording", words::<crate::record::Recording>()),
-            ("the room", words::<crate::room::Wish>()), ("a step of a thing", words::<crate::room::Step>()), ("a style", words::<crate::style::Style>()), ("a feel", words::<crate::style::Feel>())];
-        let told: std::collections::HashSet<&str> = super::GUIDE.split(|c: char| !(c.is_alphanumeric() || "_.".contains(c))).map(|w| w.trim_matches('.')).collect();
+        let all = [
+            ("a script", crate::make::FIELDS.map(str::to_owned).to_vec()),
+            ("a key", words::<crate::solve::Key>()),
+            ("a foot", words::<crate::solve::Foot>()),
+            ("the face", words::<crate::face::Face>()),
+            ("a mood", words::<crate::face::Mood>()),
+            ("a gaze", words::<crate::face::Gaze>()),
+            ("a line", words::<crate::face::Line>()),
+            ("a breath", words::<crate::life::Breath>()),
+            ("the prop", words::<crate::prop::Prop>()),
+            ("a recording", words::<crate::record::Recording>()),
+            ("the room", words::<crate::room::Wish>()),
+            ("a step of a thing", words::<crate::room::Step>()),
+            ("a style", words::<crate::style::Style>()),
+            ("a feel", words::<crate::style::Feel>()),
+        ];
+        let told: std::collections::HashSet<&str> = super::GUIDE
+            .split(|c: char| !(c.is_alphanumeric() || "_.".contains(c)))
+            .map(|w| w.trim_matches('.'))
+            .collect();
         // "elbow.l/r" tells of two.
         let both = |w: &str| w.strip_suffix(".r").is_some_and(|x| super::GUIDE.contains(&format!("{x}.l/r")));
         for (of, words) in all {
             assert!(!words.is_empty(), "{of} takes any word");
-            for w in words { assert!(told.contains(&w.as_str()) || both(&w), "the guide says nothing about \"{w}\" of {of}"); }
+            for w in words {
+                assert!(told.contains(&w.as_str()) || both(&w), "the guide says nothing about \"{w}\" of {of}");
+            }
         }
     }
 

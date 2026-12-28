@@ -1,22 +1,36 @@
 //! Two-bone reach on a real rig and small helpers shared by the finishing steps.
-use crate::{model::{Clip, Model, Pose, Trs}, rig::Rig};
+use crate::{
+    model::{Clip, Model, Pose, Trs},
+    rig::Rig,
+};
 use glam::{Mat4, Quat, Vec3};
 
 #[derive(Default)]
-pub struct World { pub m: Vec<Mat4> }
+pub struct World {
+    pub m: Vec<Mat4>,
+}
 impl World {
-    pub fn of(m: &Model, p: &Pose) -> World { World { m: m.world(p) } }
+    pub fn of(m: &Model, p: &Pose) -> World {
+        World { m: m.world(p) }
+    }
     /// The pose between two others, put in the place of what was here.
     pub fn between(&mut self, m: &Model, a: &Pose, b: &Pose, t: f32) {
         self.m.resize(m.nodes.len(), Mat4::IDENTITY);
         for &i in &m.order {
             let (x, y) = (&a.local[i], &b.local[i]);
             let l = if t > 0.0 { Trs { t: x.t.lerp(y.t, t), r: x.r.slerp(y.r, t), s: x.s } } else { *x }.mat();
-            self.m[i] = match m.nodes[i].parent { Some(p) => self.m[p] * l, None => l };
+            self.m[i] = match m.nodes[i].parent {
+                Some(p) => self.m[p] * l,
+                None => l,
+            };
         }
     }
-    pub fn at(&self, i: usize) -> Vec3 { self.m[i].w_axis.truncate() }
-    pub fn rot(&self, i: usize) -> Quat { self.m[i].to_scale_rotation_translation().1 }
+    pub fn at(&self, i: usize) -> Vec3 {
+        self.m[i].w_axis.truncate()
+    }
+    pub fn rot(&self, i: usize) -> Quat {
+        self.m[i].to_scale_rotation_translation().1
+    }
 }
 
 /// Sets the world rotation of a bone by changing its local one.
@@ -26,7 +40,11 @@ pub fn set_rot(m: &Model, p: &mut Pose, w: &World, bone: usize, world: Quat) {
 }
 
 /// New turns of the two bones of a limb and the new place of its end.
-pub struct Bend { pub upper: Quat, pub lower: Quat, pub end: Vec3 }
+pub struct Bend {
+    pub upper: Quat,
+    pub lower: Quat,
+    pub end: Vec3,
+}
 
 /// Takes the end of a limb to `target` and swings its joint around by `swing`.
 /// The whole limb turns as one thing first and only then opens or closes, so nothing twists, not even a straight arm.
@@ -46,7 +64,8 @@ pub fn bend(a: Vec3, b: Vec3, c: Vec3, target: Vec3, hinge: Vec3, swing: f32) ->
     let u = (l1 * l1 - l2 * l2 + d * d) / (2.0 * d);
     let joint = a + dir * u + side * (l1 * l1 - u * u).max(0.0).sqrt();
     let end = a + dir * d;
-    let set = |from: Vec3, to: Vec3| Quat::from_rotation_arc((whole * from).normalize_or(dir), to.normalize_or(dir)) * whole;
+    let set =
+        |from: Vec3, to: Vec3| Quat::from_rotation_arc((whole * from).normalize_or(dir), to.normalize_or(dir)) * whole;
     Bend { upper: set(b - a, joint - a), lower: set(c - b, end - joint), end }
 }
 
@@ -70,7 +89,11 @@ pub fn turn(m: &Model, p: &mut Pose, w: &World, [a, b, c]: [usize; 3], x: &Bend,
 /// A clip is a loop when its last pose is its first one again.
 pub fn is_loop(c: &Clip) -> bool {
     let (Some(a), Some(z)) = (c.frames.first(), c.frames.last()) else { return false };
-    c.frames.len() > 10 && a.local.iter().zip(&z.local).all(|(x, y)| x.r.angle_between(y.r) < 0.05 && x.t.distance(y.t) < 0.02 * (1.0 + x.t.length()))
+    c.frames.len() > 10
+        && a.local
+            .iter()
+            .zip(&z.local)
+            .all(|(x, y)| x.r.angle_between(y.r) < 0.05 && x.t.distance(y.t) < 0.02 * (1.0 + x.t.length()))
 }
 
 /// Eases the end of a loop back into its start after the frames were changed.
@@ -87,7 +110,11 @@ pub fn close_loop(c: &mut Clip) {
             l.r = (l.r * Quat::IDENTITY.slerp(gap, u)).normalize();
             l.t += (first.local[i].t - last.local[i].t) * u;
         }
-        for (x, (a, z)) in c.frames[f].shapes.iter_mut().zip(first.shapes.iter().zip(&last.shapes)) { for (x, (a, z)) in x.iter_mut().zip(a.iter().zip(z)) { *x = (*x + (a - z) * u).clamp(0.0, 1.0); } }
+        for (x, (a, z)) in c.frames[f].shapes.iter_mut().zip(first.shapes.iter().zip(&last.shapes)) {
+            for (x, (a, z)) in x.iter_mut().zip(a.iter().zip(z)) {
+                *x = (*x + (a - z) * u).clamp(0.0, 1.0);
+            }
+        }
     }
 }
 
@@ -103,16 +130,25 @@ mod tests {
             let b = Vec3::new(0.3, 0.0006 * g.sin(), 0.0006 * g.cos());
             let c = Vec3::new(0.6, 0.0, 0.0);
             let x = bend(Vec3::ZERO, b, c, Vec3::new(0.5, 0.1, 0.0), Vec3::NEG_Z, 0.0);
-            assert!((x.upper * b + x.lower * (c - b)).distance(x.end) < 2e-3 && x.end.distance(Vec3::new(0.5, 0.1, 0.0)) < 1e-3);
-            if let Some(q) = last { assert!(q.angle_between(x.upper) < 0.03, "{}", q.angle_between(x.upper)); }
+            assert!(
+                (x.upper * b + x.lower * (c - b)).distance(x.end) < 2e-3
+                    && x.end.distance(Vec3::new(0.5, 0.1, 0.0)) < 1e-3
+            );
+            if let Some(q) = last {
+                assert!(q.angle_between(x.upper) < 0.03, "{}", q.angle_between(x.upper));
+            }
             last = Some(x.upper);
         }
     }
 
     #[test]
     fn a_loop_is_closed_without_touching_its_start() {
-        let pose = |a: f32| Pose { local: vec![Trs { t: Vec3::ZERO, r: Quat::from_rotation_x(a), s: Vec3::ONE }], shapes: Vec::new() };
-        let mut c = Clip::new("", 30.0, (0..40).map(|f| pose((f as f32 * 0.16).sin() * 0.3 + f as f32 * 0.002)).collect());
+        let pose = |a: f32| Pose {
+            local: vec![Trs { t: Vec3::ZERO, r: Quat::from_rotation_x(a), s: Vec3::ONE }],
+            shapes: Vec::new(),
+        };
+        let mut c =
+            Clip::new("", 30.0, (0..40).map(|f| pose((f as f32 * 0.16).sin() * 0.3 + f as f32 * 0.002)).collect());
         let start = c.frames[0].local[0].r;
         close_loop(&mut c);
         assert!(c.frames[39].local[0].r.angle_between(c.frames[0].local[0].r) < 1e-3);

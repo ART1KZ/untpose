@@ -8,30 +8,49 @@ const IN: usize = 13;
 
 /// An arm as the chest sees it: every direction is told as (forward, outwards, up). `wrist` is counted from the shoulder in lengths
 /// of the arm, `upper` is the share of the upper arm in it.
-pub struct Arm { pub wrist: Vec3, pub palm: Vec3, pub fingers: Vec3, pub upper: f32, pub down: Vec3 }
+pub struct Arm {
+    pub wrist: Vec3,
+    pub palm: Vec3,
+    pub fingers: Vec3,
+    pub upper: f32,
+    pub down: Vec3,
+}
 
 /// `turn` is the angle of the elbow around the line from the shoulder to the wrist, in degrees: zero is up, ninety outwards, a
 /// hundred and eighty down. `sure` goes from nought to one: there are places where people do as they please.
 #[derive(Clone, Copy, Debug)]
-pub struct Guess { pub turn: f32, pub sure: f32 }
+pub struct Guess {
+    pub turn: f32,
+    pub sure: f32,
+}
 
 pub fn guess(a: &Arm) -> Guess {
     let n = |i: usize| f32::from_le_bytes(NUMBERS[i * 4..i * 4 + 4].try_into().unwrap_or_default());
     let mut x = vec![0.0f32; IN];
-    for (i, v) in [a.wrist, a.palm, a.fingers].iter().enumerate() { x[i * 3..i * 3 + 3].copy_from_slice(&v.to_array()); }
+    for (i, v) in [a.wrist, a.palm, a.fingers].iter().enumerate() {
+        x[i * 3..i * 3 + 3].copy_from_slice(&v.to_array());
+    }
     x[9] = a.upper;
     x[10..13].copy_from_slice(&a.down.to_array());
     // Beyond what it has seen it answers for the nearest thing it has.
     let mut far = 0.0f32;
-    for (i, v) in x.iter_mut().enumerate() { let c = v.clamp(n(i), n(IN + i)); if i < 3 { far = far.max((*v - c).abs()); } *v = c; }
+    for (i, v) in x.iter_mut().enumerate() {
+        let c = v.clamp(n(i), n(IN + i));
+        if i < 3 {
+            far = far.max((*v - c).abs());
+        }
+        *v = c;
+    }
     let mut at = IN * 2;
     let sizes = [IN, 64, 32, 4];
     for (k, s) in sizes.windows(2).enumerate() {
         let (from, to) = (s[0], s[1]);
-        let y: Vec<f32> = (0..to).map(|j| {
-            let v = (0..from).map(|i| n(at + j * from + i) * x[i]).sum::<f32>() + n(at + from * to + j);
-            if k + 2 < sizes.len() { v / (1.0 + (-v).exp()) } else { v }
-        }).collect();
+        let y: Vec<f32> = (0..to)
+            .map(|j| {
+                let v = (0..from).map(|i| n(at + j * from + i) * x[i]).sum::<f32>() + n(at + from * to + j);
+                if k + 2 < sizes.len() { v / (1.0 + (-v).exp()) } else { v }
+            })
+            .collect();
         at += from * to + to;
         x = y;
     }
@@ -42,11 +61,25 @@ pub fn guess(a: &Arm) -> Guess {
 mod tests {
     use super::*;
 
-    fn told(wrist: [f32; 3], palm: [f32; 3], fingers: [f32; 3]) -> Guess { guess(&Arm { wrist: wrist.into(), palm: Vec3::from(palm).normalize(), fingers: Vec3::from(fingers).normalize(), upper: 0.55, down: Vec3::new(0.0, 0.0, -1.0) }) }
+    fn told(wrist: [f32; 3], palm: [f32; 3], fingers: [f32; 3]) -> Guess {
+        guess(&Arm {
+            wrist: wrist.into(),
+            palm: Vec3::from(palm).normalize(),
+            fingers: Vec3::from(fingers).normalize(),
+            upper: 0.55,
+            down: Vec3::new(0.0, 0.0, -1.0),
+        })
+    }
 
     #[test]
     fn it_answers_as_it_did_where_it_learned() {
-        let g = guess(&Arm { wrist: Vec3::new(0.09453, 0.29745, -0.93606), palm: Vec3::new(-0.64041, -0.75907, -0.11700), fingers: Vec3::new(0.10459, 0.06473, -0.99241), upper: 0.59399, down: Vec3::new(0.12943, 0.06563, -0.98941) });
+        let g = guess(&Arm {
+            wrist: Vec3::new(0.09453, 0.29745, -0.93606),
+            palm: Vec3::new(-0.64041, -0.75907, -0.11700),
+            fingers: Vec3::new(0.10459, 0.06473, -0.99241),
+            upper: 0.59399,
+            down: Vec3::new(0.12943, 0.06563, -0.98941),
+        });
         assert!((g.turn - 56.73).abs() < 0.1 && (g.sure - 1.0).abs() < 0.002, "{g:?}");
     }
 
