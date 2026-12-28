@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.6
+
+- Long clips are cleaned and checked faster: a block of space that cannot be touched is ruled out at once and not point by point. Every motion and every report is the same as in 0.1.5, to the last bit.
+- Over MCP, `check` of a file with several clips came back without a picture.
+- The guide names every field of the keys. `"loop": true`, `"about"`, `"seed"`, `"still"` and `"time"` worked and were not in it; a test now holds the two together.
+- For whoever reads or changes the code: no function is longer than 150 lines, what was written ten times is written once, and `cargo fmt` and `cargo clippy` are checked on every change.
+
 ## 0.1.5
 
 - `"side"` for a foot: the sole lies on a wall beside the body, 90 on one at the left, -90 on one at the right, and `"up"` says how high on it. It stays there while two keys say the same spot, and carries the body meanwhile: nothing pulls the other foot, or this one, down to the ground. For a run along a wall and a push off it.
