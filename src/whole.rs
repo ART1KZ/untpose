@@ -534,7 +534,7 @@ fn hits(b: &Body1, l: usize, p: &Placed, felt: &Felt, sides: &Sides, moment: usi
 
 /// Whether two parts of two legs go past each other each on the side of its own hip, for every pair of `beside` and every frame. Thighs always do. The
 /// rest of a leg has one side, whatever part of it is meant: its own until the source has any of it across the other leg. A foot that overtakes one that
-/// somebody stands on stays on its own side also then: on a catwalk it comes down beyond the middle, and still the leg swings around the other one.
+/// somebody stands on goes past it on its own side also then: on a catwalk it comes down beyond the middle, and still the leg swings around the other one.
 /// Feet that change places in the air, behind somebody on hands and knees, take no step.
 fn own_side(r: &Rig, b: &Body1, plan: &Plan, source: &[World]) -> Vec<Vec<bool>> {
     let bears = |a: usize, z: usize| plan.stands.iter().map(|x| (x.from, x.to)).chain(plan.walls.iter().map(|x| (x.from, x.to))).any(|x| x.0 <= z && x.1 >= a);

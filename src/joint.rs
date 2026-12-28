@@ -26,9 +26,9 @@ pub fn ranges(m: &Model, r: &Rig) -> Vec<Range> {
         let (bone, base) = (r.get(a)?, r.get(z)?);
         // A hand is watched along its length, a foot by where it faces, and by its breadth: that is how far it is rolled over and turned in or
         // out. In thirty-nine recorded pieces it never went further than 56 degrees from the shin, and in 999 moments of a thousand not beyond 48.
-        let ways = if a.starts_with("hand") { vec![((w.at(bone) - w.at(base)).normalize_or(Vec3::Y), *most)] } else { vec![(r.forward, *most), (Vec3::Y.cross(r.forward).normalize_or(Vec3::X), 56.0)] };
-        Some(ways.into_iter().map(move |(dir, most)| (bone, base, dir, most, *name)))
-    }).flatten().map(|(bone, base, dir, most, name)| Range { roll: most == 56.0, name: name.to_owned(), bone, base, axis: w.rot(bone).inverse() * dir, from: w.rot(base).inverse() * dir, most: most.to_radians(), firm: HARD }).chain(["l", "r"].into_iter().flat_map(|s| shoulder(r, &w, s))).chain(back(r, &w)).collect()
+        let ways = if a.starts_with("hand") { vec![((w.at(bone) - w.at(base)).normalize_or(Vec3::Y), *most, false)] } else { vec![(r.forward, *most, false), (Vec3::Y.cross(r.forward).normalize_or(Vec3::X), 56.0, true)] };
+        Some(ways.into_iter().map(move |(dir, most, roll)| (bone, base, dir, most, roll, *name)))
+    }).flatten().map(|(bone, base, dir, most, roll, name)| Range { roll, name: name.to_owned(), bone, base, axis: w.rot(bone).inverse() * dir, from: w.rot(base).inverse() * dir, most: most.to_radians(), firm: HARD }).chain(["l", "r"].into_iter().flat_map(|s| shoulder(r, &w, s))).chain(back(r, &w)).collect()
 }
 
 /// The upper arm goes nearly everywhere in front and to the side, but not behind the back towards the other side, and not backwards

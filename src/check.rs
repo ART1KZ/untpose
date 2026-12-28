@@ -81,7 +81,7 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
         let all: Vec<&joint::Range> = ranges.iter().filter(|x| x.name == name).collect();
         let over: Vec<f32> = w.iter().map(|w| all.iter().map(|x| x.over(w)).fold(0.0, f32::max).to_degrees()).collect();
         let (f, d) = over.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
-        let how = if name == "the waist" { "run fix, or let the hips lean as well: hips_lean in the nearest key" } else if name.ends_with("ankle") { "run fix, or turn this foot less in the nearest key, or lean the shin over it" } else { "run fix, or give this hand or head another direction in the nearest key" };
+        let how = if name == "the waist" { "run fix, or let the hips lean as well: hips_lean in the nearest key" } else if all.iter().any(|x| x.roll && x.over(&w[f]) > 0.0) { "set this foot down flatter in the nearest key, or lean the shin over it" } else if name.ends_with("ankle") { "run fix, or turn this foot less in the nearest key, or lean the shin over it" } else { "run fix, or give this hand or head another direction in the nearest key" };
         if d > 12.0 { add(&mut out, "bends too far", name.to_owned(), f, d, "deg past what a human joint does", how, w[f].at(all[0].bone)); if let Some(p) = out.last_mut() { p.frames = over.iter().filter(|o| **o > 6.0).count(); } }
     }
 
