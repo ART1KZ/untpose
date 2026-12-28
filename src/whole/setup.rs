@@ -214,24 +214,18 @@ impl<'a> Setup<'a> {
     }
 }
 
-/// Whether two parts of two legs go past each other each on the side of its own hip, for every pair of `beside` and every frame. Thighs always do.
+/// Whether two parts of two legs go past each other each on the side of its own hip, for every pair of `beside` and every frame.
 fn own_side(r: &Rig, b: &Figure, plan: &Plan, source: &[World]) -> Vec<Vec<bool>> {
     let mut legs: HashMap<[usize; 2], Vec<bool>> = HashMap::new();
     b.beside
         .iter()
-        .map(|&(_, hips, thighs)| {
-            if thighs {
-                vec![true; source.len()]
-            } else {
-                legs.entry(hips).or_insert_with(|| leg_past_leg(r, b, plan, source, hips)).clone()
-            }
-        })
+        .map(|&(_, hips)| legs.entry(hips).or_insert_with(|| leg_past_leg(r, b, plan, source, hips)).clone())
         .collect()
 }
 
-/// Below the thighs a leg has one side, whatever part of it is meant: its own until the source has any of it across the other leg. A foot that overtakes
-/// one that somebody stands on stays on its own side also then: on a catwalk it comes down beyond the middle, and still the leg swings around the other
-/// one. Feet that change places in the air, behind somebody on hands and knees, take no step.
+/// A leg has one side, whatever part of it is meant: its own until the source has any of it across the other leg. A foot that overtakes one that somebody
+/// stands on goes past it on its own side also then: on a catwalk it comes down beyond the middle, and still the leg swings around the other one. Feet
+/// that change places in the air, behind somebody on hands and knees, take no step.
 fn leg_past_leg(r: &Rig, b: &Figure, plan: &Plan, source: &[World], hips: [usize; 2]) -> Vec<bool> {
     let out = |w: &World| (w.at(hips[0]) - w.at(hips[1])).normalize_or(Vec3::X);
     let line = |w: &World, q: usize| {
@@ -241,7 +235,7 @@ fn leg_past_leg(r: &Rig, b: &Figure, plan: &Plan, source: &[World], hips: [usize
     let clear = |w: &World| {
         b.beside
             .iter()
-            .filter(|x| !x.2 && x.1 == hips)
+            .filter(|x| x.1 == hips)
             .filter_map(|x| {
                 let (p, q) = (line(w, x.0.0)?, line(w, x.0.1)?);
                 Some(p[0].min(p[1]) - q[0].max(q[1]))

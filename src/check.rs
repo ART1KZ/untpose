@@ -222,6 +222,8 @@ impl Exam<'_> {
             let (f, d) = over.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
             let how = if name == "the waist" {
                 "run fix, or let the hips lean as well: hips_lean in the nearest key"
+            } else if all.iter().any(|x| x.roll && x.over(&w[f]) > 0.0) {
+                "set this foot down flatter in the nearest key, or lean the shin over it"
             } else if name.ends_with("ankle") {
                 "run fix, or turn this foot less in the nearest key, or lean the shin over it"
             } else {
