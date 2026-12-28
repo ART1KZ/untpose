@@ -55,6 +55,22 @@ impl Sole {
 
 /// One leg has crossed the other once they lie over each other by so much of the body, about half as much as two shins are thick.
 pub const CROSSED: f32 = 0.06;
+/// So far beyond the other foot one may come down and still have gone past it; further on it was put across.
+pub const ASTRIDE: f32 = 0.2;
+
+/// Where one foot overtakes the other: from the moment it is furthest behind to the one it is furthest in front. `ahead` is how far it is in front,
+/// moment by moment, and what goes back by less than `tiny` is no turn.
+pub fn overtakes(ahead: &[f32], tiny: f32) -> Vec<(usize, usize)> {
+    let far = |way: &mut dyn Iterator<Item = usize>, sign: f32| {
+        let mut best: Option<(f32, usize)> = None;
+        for i in way { let x = ahead[i] * sign; if best.is_none_or(|b| x > b.0) { best = Some((x, i)); } else if best.is_some_and(|b| x < b.0 - tiny) { break; } }
+        best.filter(|b| b.0 > tiny).map(|b| b.1)
+    };
+    (1..ahead.len()).filter(|z| (ahead[z - 1] < 0.0) != (ahead[*z] < 0.0)).filter_map(|z| {
+        let sign = if ahead[z] < 0.0 { -1.0 } else { 1.0 };
+        Some((far(&mut (0..z).rev(), -sign)?, far(&mut (z..ahead.len()), sign)?))
+    }).collect()
+}
 
 /// Frames where a foot stands: slow and close to the ground. `hint` comes from the motion source.
 pub fn standing(m: &Model, r: &Rig, c: &Clip, s: &Sole, hint: Option<&[bool]>, told: Option<&[bool]>) -> Vec<(usize, usize)> {
@@ -265,6 +281,16 @@ mod tests {
         let (r, c) = (Rig::detect(&m).unwrap(), m.clips.remove(0));
         let way = way(&m, &r, &c);
         (m, r, c, way)
+    }
+
+    /// A step goes past the other foot, a foot that is put in front and taken back does not.
+    #[test]
+    fn a_foot_overtakes_only_when_it_ends_in_front() {
+        let step = [-0.4, -0.41, -0.3, -0.1, 0.1, 0.3, 0.42, 0.41, 0.42];
+        assert_eq!(overtakes(&step, 0.02), [(1, 6)]);
+        assert!(overtakes(&[0.0, 0.1, 0.3, 0.3, 0.1, 0.0], 0.02).is_empty() && overtakes(&[0.01, -0.01, 0.01, 0.2, 0.3], 0.02).is_empty());
+        // Two steps, one after the other.
+        assert_eq!(overtakes(&[-0.3, 0.0, 0.3, 0.3, 0.0, -0.3], 0.02), [(0, 2), (3, 5)]);
     }
 
     /// A person in slim shoes sits down with the feet close to each other. In boots both of them do not fit there, and the spots go apart by as much as is missing.

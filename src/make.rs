@@ -375,19 +375,21 @@ mod tests {
         }
     }
 
-    /// Along a beam or a rope both feet are on one line, and no side is told by where they stand. Each goes past the other on the side of its own hip;
-    /// the nearest way out wound them around each other, and the pelvis sank by a quarter of a metre at every step.
+    /// Along a beam both feet are on one line, on a catwalk each comes down beyond it. No side is told by where they stand, and each still goes past the
+    /// other on the side of its own hip. The nearest way out wound them around each other, a side told by how far they are across changed in the middle of
+    /// a step, and the pelvis sank by a quarter of its height or the whole body fell.
     #[test]
     fn a_step_along_one_line_does_not_tangle() {
-        for (who, high, step, aside) in [("person", 0.93, 0.3, 0.0), ("man", 0.93, 0.3, 0.0), ("man", 0.98, 0.4, 0.0), ("person", 0.98, 0.6, 0.0), ("man", 0.93, 0.4, 0.01), ("person", 0.98, 0.6, 0.01)] {
+        for (who, high, step, beyond) in [("person", 0.93, 0.3, 0.0), ("man", 0.93, 0.3, 0.0), ("man", 0.98, 0.4, 0.0), ("person", 0.98, 0.6, 0.0), ("man", 0.93, 0.4, -0.01), ("person", 0.98, 0.6, -0.01),
+            ("man", 0.96, 0.3, 0.025), ("man", 0.96, 0.45, 0.025), ("person", 0.96, 0.45, 0.035), ("man", 0.96, 0.45, 0.05), ("man", 0.96, 0.3, 0.065), ("man", 0.96, 0.45, 0.08)] {
             let keys: Vec<String> = (0..4).map(|i| {
                 let (z, front) = (i as f32 * step, i % 2 == 0);
                 let foot = |ahead: bool| z + if ahead { 0.5 } else { -0.5 } * step;
-                format!(r#"{{"t":{},"hips":[0,{high},{z}],"foot.l":{{"at":[{aside},{}]}},"foot.r":{{"at":[-{aside},{}]}}}}"#, i as f32 * 0.55, foot(!front), foot(front))
+                format!(r#"{{"t":{},"hips":[0,{high},{z}],"foot.l":{{"at":[-{beyond},{}]}},"foot.r":{{"at":[{beyond},{}]}}}}"#, i as f32 * 0.55, foot(!front), foot(front)).replace("--", "")
             }).collect();
-            let (m, r, made) = played_by(who, &format!("line-{high}-{step}-{aside}"), &format!("[{}]", keys.join(",")));
+            let (m, r, made) = played_by(who, &format!("line-{high}-{step}-{beyond}"), &format!("[{}]", keys.join(",")));
             let low = lowest(&r, &m, &made);
-            assert!(low > high - 0.07, "{who}, step {step} at {high}, {aside} aside: the pelvis sinks to {low:.2} of its height");
+            assert!(low > high - 0.07, "{who}, step {step} at {high}, {beyond} beyond the line: the pelvis sinks to {low:.2} of its height");
         }
     }
 

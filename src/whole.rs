@@ -742,12 +742,17 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let stands: Vec<bool> = source.iter().map(|p| { let w = World::of(m, p); b.soles.iter().any(|s| s.lowest(&w) < r.hip_height * 0.1) || !b.soles.is_empty() && skins.iter().any(|s| s.may(&w, r) && s.low(&w).first().is_some_and(|x| x.0 < r.hip_height * 0.1)) }).collect();
     // A palm that carries lies as flat as that of the recorded person, whatever this arm has to do to get there.
     let flat: Vec<Vec<(usize, Quat, f32)>> = plan.rests.iter().zip(&source).map(|(l, p)| { let on: Vec<&rest::Lies> = l.iter().filter(|x| skins[x.skin].hand() && x.weight > 0.2).collect(); if on.is_empty() { return Vec::new(); } let w = World::of(m, p); on.iter().map(|x| (skins[x.skin].bone, w.rot(skins[x.skin].bone), x.weight)).collect() }).collect();
-    // Whether a part of one leg is still on the side of its own hip in the source, seen from a part of the other leg. Thighs always are.
-    let own_side: Vec<Vec<bool>> = { let w: Vec<World> = source.iter().map(|p| World::of(m, p)).collect(); b.beside.iter().map(|&((p, q), [hip, other], thighs)| w.iter().map(|w| {
-        let v = (w.at(hip) - w.at(other)).normalize_or(Vec3::X);
-        let line = |q: usize| b.sticks[q].map(|(bone, end)| [w.at(bone), w.m[bone].transform_point3(end)].map(|x| x.dot(v)));
-        thighs || line(p).zip(line(q)).is_some_and(|(x, y)| x[0].min(x[1]) - y[0].max(y[1]) > -feet::CROSSED * unit)
-    }).collect()).collect() };
+    // Whether a part of one leg goes past the other leg on the side of its own hip. Thighs always do. The rest does until the source has it across, and
+    // also then where a foot overtakes the other one: on a catwalk it comes down beyond the middle, and still the leg swings around on its own side.
+    let own_side: Vec<Vec<bool>> = { let w: Vec<World> = source.iter().map(|p| World::of(m, p)).collect(); b.beside.iter().map(|&((p, q), [hip, other], thighs)| {
+        let out = |w: &World| (w.at(hip) - w.at(other)).normalize_or(Vec3::X);
+        let line = |w: &World, q: usize| b.sticks[q].map(|(bone, end)| [w.at(bone), w.m[bone].transform_point3(end)].map(|x| x.dot(out(w))));
+        let clear: Vec<f32> = w.iter().map(|w| line(w, p).zip(line(w, q)).map_or(f32::MIN, |(x, y)| (x[0].min(x[1]) - y[0].max(y[1])) / unit)).collect();
+        let foot = |hip: usize| r.legs.iter().find(|l| l.bones[0] == hip).and_then(|l| l.bones.last()).copied().unwrap_or(hip);
+        let ahead: Vec<f32> = w.iter().map(|w| (w.at(foot(hip)) - w.at(foot(other))).dot(Vec3::Y.cross(out(w)).normalize_or_zero()) / unit).collect();
+        let past: Vec<(usize, usize)> = feet::overtakes(&ahead, 0.02).into_iter().filter(|(a, z)| clear[*a..=*z].iter().all(|x| *x > -feet::ASTRIDE)).collect();
+        (0..w.len()).map(|f| thighs || clear[f] > -feet::CROSSED || past.iter().any(|(a, z)| (*a..=*z).contains(&f))).collect()
+    }).collect() };
     let rest = World::of(m, &m.rest());
     let height: Vec<(f32, f32)> = b.soles.iter().map(|s| (s.ball_at(&rest).y, s.heel_at(&rest).y)).collect();
     // A correction spreads over about a third of a second.
