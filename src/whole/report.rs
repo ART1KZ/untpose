@@ -161,9 +161,9 @@ pub fn unturned(m: &Model, r: &Rig, c: &Clip, plan: &Plan) -> Vec<String> {
 /// What the plan asked for and the clip does not do, in words.
 pub fn unfulfilled(s: &Setup, c: &Clip) -> Vec<String> {
     let mut notes = short_limbs(s, c);
-    notes.extend(short_touches(s, c));
     // A loop is solved with a piece of itself on both sides: the time is that of the clip somebody will see, and what is said once is not said again.
     let t = Time { fps: c.fps, before: s.plan.before, shown: s.plan.shown };
+    notes.extend(short_touches(s, c, &t));
     notes.extend(walls(s, c, &t));
     notes.extend(places(s, c, &t));
     if !s.plan.apart {
@@ -212,11 +212,11 @@ fn short_limbs(s: &Setup, c: &Clip) -> Vec<String> {
     notes
 }
 
-fn short_touches(s: &Setup, c: &Clip) -> Vec<String> {
+fn short_touches(s: &Setup, c: &Clip, t: &Time) -> Vec<String> {
     let (plan, r, m) = (s.plan, s.r, s.m);
     let mut notes = Vec::new();
     let mut told: Vec<usize> = Vec::new();
-    for (from, _, l) in &plan.lays {
+    for (from, _, l) in plan.lays.iter().filter(|x| t.seen(x.0, x.1)) {
         if told.contains(&l.hand) {
             continue;
         }
@@ -230,7 +230,7 @@ fn short_touches(s: &Setup, c: &Clip) -> Vec<String> {
             told.push(l.hand);
             notes.push(format!(
                 "the arm is {far:.0} cm too short for the place it should touch {}: lean that way",
-                if plan.apart { format!("in pose {from}") } else { format!("at {:.2} s", *from as f32 / c.fps) }
+                if plan.apart { format!("in pose {from}") } else { format!("at {:.2} s", t.at(*from).max(0.0)) }
             ));
         }
     }

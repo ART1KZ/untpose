@@ -508,6 +508,20 @@ mod tests {
         (m, r, made)
     }
 
+    /// A loop is calculated with a piece of itself in front, and the notes about hands that touch something counted that piece as well.
+    #[test]
+    fn a_note_about_a_touch_names_the_moment_of_the_key() {
+        for round in ["\"loop\":3.0,", ""] {
+            let feet = r#""foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}"#;
+            let knee = format!(r#""hips":[0,1,0],"touch.r":"knee","chest_lean":-20,{feet}"#);
+            let (_, _, made) = played(&format!(
+                r#"{{{round}"keys":[{{"t":0,{feet}}},{{"t":1,{knee}}},{{"t":1.4,{knee}}},{{"t":2.2,{feet}}}]}}"#
+            ));
+            let told = made.notes.iter().find(|n| n.contains("too short for the place it should touch"));
+            assert!(told.is_some_and(|n| n.contains("at 1.00 s")), "{round} {:#?}", made.notes);
+        }
+    }
+
     /// Without a net a foot still walks: it leaves the ground, goes over it and is set down, while the other one stands.
     #[test]
     fn a_foot_is_set_down_and_not_dragged() {
