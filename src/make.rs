@@ -326,11 +326,13 @@ pub fn hands(m: &Model, r: &Rig, c: &mut Clip, keys: &[Key], recorded: bool) -> 
 mod tests {
     use super::*;
     use crate::{demo, limb::World};
+    use glam::Quat;
 
     /// The whole way from keys to a motion, on the plain body and without a net.
-    fn played(name: &str, text: &str) -> (Model, Rig, Made) {
-        let path = std::env::temp_dir().join(format!("untpose-make-{name}.glb"));
-        demo::write("person", &path).unwrap();
+    fn played(name: &str, text: &str) -> (Model, Rig, Made) { played_by("person", name, text) }
+    fn played_by(who: &str, name: &str, text: &str) -> (Model, Rig, Made) {
+        let path = std::env::temp_dir().join(format!("untpose-make-{who}-{name}.glb"));
+        demo::write(who, &path).unwrap();
         let mut m = Model::load(&path).unwrap();
         let r = Rig::detect(&m).unwrap();
         let mut s = Script::parse(text.as_bytes()).unwrap();
@@ -353,6 +355,40 @@ mod tests {
         assert!((0.05..0.3).contains(&high), "the foot goes {high:.2} up");
         assert!((foot(24, "foot.r").z - foot(0, "foot.r").z - 0.48).abs() < 0.05 && (foot(24, "foot.r").y - foot(0, "foot.r").y).abs() < 0.03, "{:?}", foot(24, "foot.r"));
         for f in 0..42 { assert!((foot(f, "foot.l") - foot(0, "foot.l")).with_y(0.0).length() < 0.03, "the other foot slips in frame {f}"); }
+    }
+
+    /// The lowest the pelvis gets, as a part of its height.
+    fn lowest(r: &Rig, m: &Model, made: &Made) -> f32 { made.clip.frames.iter().map(|p| World::of(m, p).at(r.roles["hips"]).y / r.hip_height).fold(f32::MAX, f32::min) }
+
+    /// A foot that reached across the other leg and comes back lands under its own hip, and the legs do not stay wound around each other. They did: below
+    /// the knees the nearest way out was taken, that held them crossed, and the pelvis sank by a foot and a half.
+    #[test]
+    fn legs_that_crossed_come_back_apart() {
+        for who in ["person", "man"] {
+            let (m, r, made) = played_by(who, "crossed", r#"[{"t":0,"hips":[0,0.95,0],"foot.l":{"at":[0.1,-0.1]},"foot.r":{"at":[-0.1,0.2]}},{"t":0.35,"hips":[0,1.1,0.9],"foot.l":{"at":[0.45,1.1],"up":0.55,"side":90}},{"t":0.55,"hips":[0,1.2,1.4],"foot.l":{"at":[0.45,1.1],"up":0.55,"side":90}},{"t":0.75,"hips":[0,1.22,2.0],"foot.r":{"at":[0.45,2.2],"up":0.7,"side":90}},{"t":0.95,"hips":[0,1.18,2.5],"foot.r":{"at":[0.45,2.2],"up":0.7,"side":90}},{"t":1.35,"hips":[-0.2,0.9,3.4],"foot.l":{"at":[-0.1,3.5]},"foot.r":{"at":[-0.3,3.3]}},{"t":1.7,"hips":[-0.2,0.97,3.4],"foot.l":{"at":[-0.1,3.5]},"foot.r":{"at":[-0.3,3.3]}}]"#);
+            // No key asks for less than 0.9, so no frame may sink much below that, on the way down either.
+            let low = lowest(&r, &m, &made);
+            assert!(low > 0.8, "{who}: the pelvis sinks to {low:.2} of its height");
+            let w = World::of(&m, made.clip.frames.last().unwrap());
+            let left = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z)) * Vec3::X;
+            for x in ["shin", "foot"] { let far = (w.at(r.roles[format!("{x}.l").as_str()]) - w.at(r.roles[format!("{x}.r").as_str()])).dot(left) / r.metre; assert!(far > 0.05, "{who}: {x}.l ends {far:.2} m left of the other one"); }
+        }
+    }
+
+    /// Along a beam or a rope both feet are on one line, and no side is told by where they stand. Each goes past the other on the side of its own hip;
+    /// the nearest way out wound them around each other, and the pelvis sank by a quarter of a metre at every step.
+    #[test]
+    fn a_step_along_one_line_does_not_tangle() {
+        for (who, high, step, aside) in [("person", 0.93, 0.3, 0.0), ("man", 0.93, 0.3, 0.0), ("man", 0.98, 0.4, 0.0), ("person", 0.98, 0.6, 0.0), ("man", 0.93, 0.4, 0.01), ("person", 0.98, 0.6, 0.01)] {
+            let keys: Vec<String> = (0..4).map(|i| {
+                let (z, front) = (i as f32 * step, i % 2 == 0);
+                let foot = |ahead: bool| z + if ahead { 0.5 } else { -0.5 } * step;
+                format!(r#"{{"t":{},"hips":[0,{high},{z}],"foot.l":{{"at":[{aside},{}]}},"foot.r":{{"at":[-{aside},{}]}}}}"#, i as f32 * 0.55, foot(!front), foot(front))
+            }).collect();
+            let (m, r, made) = played_by(who, &format!("line-{high}-{step}-{aside}"), &format!("[{}]", keys.join(",")));
+            let low = lowest(&r, &m, &made);
+            assert!(low > high - 0.07, "{who}, step {step} at {high}, {aside} aside: the pelvis sinks to {low:.2} of its height");
+        }
     }
 
     /// Who is set down on a bench over a recording that stands bends the knees on the way and stays there from key to key.
