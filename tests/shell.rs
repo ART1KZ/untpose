@@ -12,12 +12,12 @@ fn a_command_outlives_the_shell_that_started_it() {
     let _ = std::fs::remove_file(&out);
     let untpose = env!("CARGO_BIN_EXE_untpose");
     let script = format!(
-        "'{untpose}' demo man hero.vrm && '{untpose}' example laughing > keys.json && ('{untpose}' move hero.vrm keys.json out.glb > log.txt 2>&1 &)"
+        "'{untpose}' demo man hero.vrm && '{untpose}' example punch > keys.json && ('{untpose}' move hero.vrm keys.json out.glb > log.txt 2>&1 & sleep 1)"
     );
-    // On one thread it takes some seconds: long enough to notice that the shell is gone.
+    // The shell stays for a second, so that the command has seen whose it is, and on one thread the motion takes longer than that.
     let done = Command::new("sh").args(["-c", &script]).current_dir(&folder).env("RAYON_NUM_THREADS", "1").status();
     assert!(done.unwrap().success());
-    let there = (0..240).any(|_| {
+    let there = (0..480).any(|_| {
         std::thread::sleep(Duration::from_millis(500));
         out.exists()
     });

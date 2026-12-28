@@ -251,15 +251,12 @@ const ORPHAN: &str = "UNTPOSE_PARENT";
 /// Windows `tie_children` sees to it.
 pub fn mind_the_parent() {
     #[cfg(unix)]
-    if std::env::var_os(ORPHAN).is_some() {
-        std::thread::spawn(|| {
-            let was = std::os::unix::process::parent_id();
-            loop {
+    if let Some(server) = std::env::var(ORPHAN).ok().and_then(|id| id.parse::<u32>().ok()) {
+        std::thread::spawn(move || {
+            while std::os::unix::process::parent_id() == server {
                 std::thread::sleep(std::time::Duration::from_secs(1));
-                if std::os::unix::process::parent_id() != was {
-                    std::process::exit(1);
-                }
             }
+            std::process::exit(1);
         });
     }
 }
