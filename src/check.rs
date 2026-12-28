@@ -403,9 +403,9 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
                 .map(|w| {
                     let here = block.now(w);
                     skin.iter()
-                        .filter_map(|(b, at)| {
+                        .map(|(b, at)| {
                             let x = w.m[*b].transform_point3(*at);
-                            Some((here.deep(x), x))
+                            (here.deep(x), x)
                         })
                         .max_by(|a, b| a.0.total_cmp(&b.0))
                         .unwrap_or((0.0, Vec3::ZERO))

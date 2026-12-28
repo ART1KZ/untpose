@@ -86,7 +86,8 @@ fn stretch(a: &mut [f64], x: &mut [f64], b: usize) -> Option<()> {
         || forward(&mut a[..(mid + 2) * 3 * s], &mut x[..(mid + 2) * b], b, mid),
         || forward(&mut a2, &mut x2, b, far),
     );
-    (one?, two?);
+    one?;
+    two?;
     // The two frames in the middle have been told by both sides what is left for them.
     let (c, y) = (&mut a[mid * 3 * s..(mid + 2) * 3 * s], &mut x[mid * b..(mid + 2) * b]);
     let end = &a2[far * 3 * s..];
@@ -194,7 +195,7 @@ fn across(to: &mut [f64], from: &[f64], b: usize) {
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     let (mut s, n) = ([0.0f64; 8], a.len().min(b.len()));
     let k = n / 8 * 8;
-    for (x, y) in a[..k].chunks_exact(8).zip(b[..k].chunks_exact(8)) {
+    for (x, y) in a[..k].as_chunks::<8>().0.iter().zip(b[..k].as_chunks::<8>().0) {
         for i in 0..8 {
             s[i] += x[i] * y[i];
         }
@@ -335,7 +336,7 @@ mod tests {
         let (mut s, _) = some(20, 9);
         let (a, g) = (s.a.clone(), s.g.clone());
         let got = s.solve_only(&[(2, 6), (11, 19)]).unwrap().to_vec();
-        for (f, x) in got.chunks_exact(9).enumerate() {
+        for (f, x) in got.as_chunks::<9>().0.iter().enumerate() {
             assert_eq!(x.iter().all(|x| *x == 0.0), f < 2 || (7..11).contains(&f), "frame {f}");
         }
         let mut alone = Band { n: 5, b: 9, a: a[2 * 243..7 * 243].to_vec(), g: g[18..63].to_vec() };

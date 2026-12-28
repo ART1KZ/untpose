@@ -369,19 +369,19 @@ impl Plan {
             }
             let most = (upper + lower) * 0.985 + 0.02 * unit;
             let mut to = root + d * (most / d.length()).min(1.0);
-            if let (Some(s), Some(way)) = (&self.second, blades.iter().find(|b| b.0 == p.frame)) {
-                if let Some(o) = limbs.iter().find(|x| x[2] == s.hand && x[2] != p.bone) {
-                    let other = w.at(o[0]) + root - w.at(l[0]);
-                    let far = (rest.at(o[0]).distance(rest.at(o[1])) + rest.at(o[1]).distance(rest.at(o[2]))) * 0.985
-                        + 0.02 * unit;
-                    let below = way.1 * s.down.y;
-                    // Both spheres in turn: a few rounds end where both hands can be.
-                    for _ in 0..8 {
-                        let e = to + below - other;
-                        to = other + e * (far / e.length()).min(1.0) - below;
-                        let e = to - root;
-                        to = root + e * (most / e.length()).min(1.0);
-                    }
+            if let (Some(s), Some(way)) = (&self.second, blades.iter().find(|b| b.0 == p.frame))
+                && let Some(o) = limbs.iter().find(|x| x[2] == s.hand && x[2] != p.bone)
+            {
+                let other = w.at(o[0]) + root - w.at(l[0]);
+                let far = (rest.at(o[0]).distance(rest.at(o[1])) + rest.at(o[1]).distance(rest.at(o[2]))) * 0.985
+                    + 0.02 * unit;
+                let below = way.1 * s.down.y;
+                // Both spheres in turn: a few rounds end where both hands can be.
+                for _ in 0..8 {
+                    let e = to + below - other;
+                    to = other + e * (far / e.length()).min(1.0) - below;
+                    let e = to - root;
+                    to = root + e * (most / e.length()).min(1.0);
                 }
             }
             // The place may be taken on this body, by a wider hip, a belly or a scabbard: the hand lies beside it then. Without
@@ -527,18 +527,18 @@ impl Body1 {
         for l in &r.legs {
             for (k, i) in l.bones.iter().enumerate() {
                 weight.entry(*i).or_insert(([0.3; 3], None));
-                if k == 1 {
-                    if let Some(x) = weight.get_mut(i) {
-                        x.1 = Some(l.bones[0]);
-                    }
+                if k == 1
+                    && let Some(x) = weight.get_mut(i)
+                {
+                    x.1 = Some(l.bones[0]);
                 }
             }
         }
         for s in ["l", "r"] {
-            if let (Some(a), Some(f)) = (r.get(&format!("arm.{s}")), r.get(&format!("forearm.{s}"))) {
-                if let Some(x) = weight.get_mut(&f) {
-                    x.1 = Some(a);
-                }
+            if let (Some(a), Some(f)) = (r.get(&format!("arm.{s}")), r.get(&format!("forearm.{s}")))
+                && let Some(x) = weight.get_mut(&f)
+            {
+                x.1 = Some(a);
             }
         }
         let hips = r.roles["hips"];
@@ -1052,7 +1052,10 @@ fn hits(b: &Body1, l: usize, p: &Placed, felt: &Felt, sides: &Sides, moment: usi
         .iter()
         .filter_map(|(k, v)| {
             let at: Vec<Vec3> = skin.iter().zip(&felt.at).filter(|s| s.0.part == k.0).map(|s| *s.1).collect();
-            Some((k.0, k.1, v[moment]?, around(&at, p, reach, !bit(k.1)))).filter(|_| !at.is_empty())
+            if at.is_empty() {
+                return None;
+            }
+            Some((k.0, k.1, v[moment]?, around(&at, p, reach, !bit(k.1))))
         })
         .collect();
     let mut deep = felt.deep.iter().peekable();
@@ -1333,7 +1336,7 @@ pub fn solve_loop(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields
     long.frames.extend(c.frames.iter().cloned());
     long.frames.extend(c.frames[1..=extra].iter().map(|p| moved(p, gone)));
     let mut p = Plan::default();
-    p.stand(feet::stands(m, r, &long, &[], &[]), &Ground::of(&m, &r), r.height / 1.65);
+    p.stand(feet::stands(m, r, &long, &[], &[]), &Ground::of(m, r), r.height / 1.65);
     // The same step on both ends of the loop stands on the same spot.
     let world = |v: Vec3| {
         let w = World::of(m, &c.frames[0]);
@@ -1921,10 +1924,10 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
             x.hits = (0..b.limbs.len()).map(|l| hits(&b, l, &x.placed, &x.felt[l], &sides, i)).collect();
             x.by = by;
         });
-        if matches!(round, 0 | 1 | 3 | 6) {
-            if let Some(ribs) = ribs {
-                swings = choose_elbows(&b, body, fields.shells, plan, ribs, &now, r, n);
-            }
+        if matches!(round, 0 | 1 | 3 | 6)
+            && let Some(ribs) = ribs
+        {
+            swings = choose_elbows(&b, body, fields.shells, plan, ribs, &now, r, n);
         }
         if round % 3 == 0 && round < ROUNDS - 3 && !plan.apart {
             // Where the weight has to be: on a parabola in the air, over the feet on the ground.
@@ -3090,7 +3093,7 @@ pub fn solve_long(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields
         let z = (a + PIECE).min(n);
         let mut piece = c.with(source[a..z].to_vec());
         let mut plan = Plan { before: 0.0, ..Default::default() };
-        plan.stand(feet::stands(m, r, &piece, &[], &[]), &Ground::of(&m, &r), r.height / 1.65);
+        plan.stand(feet::stands(m, r, &piece, &[], &[]), &Ground::of(m, r), r.height / 1.65);
         for x in solve(m, r, &mut piece, body, fields, &plan) {
             if !notes.contains(&x) {
                 notes.push(x);
@@ -3547,7 +3550,7 @@ mod tests {
         p.within_reach(m, r, &c, &body, &fields);
         p.stand(
             feet::stands(m, r, &c, &[], &crate::fill::told(&s.keys, c.frames.len())),
-            &Ground::of(&m, &r),
+            &Ground::of(m, r),
             r.height / 1.65,
         );
         let notes = solve(m, r, &mut c, &body, &fields, &p);
@@ -3761,7 +3764,7 @@ mod tests {
                     r#"[{{"t":0,"hips":[0,1.0,0],"foot.l":{{"at":[0.1,0]}},"foot.r":{{"at":[-0.1,0]}}}},{{"t":0.5,"hips":[0,{hips},0],"foot.l":{{"at":[0.4,0.1],"up":{up},"side":90}}}},{{"t":0.8,"hips":[0,{hips},0],"foot.l":{{"at":[0.4,0.1],"up":{up},"side":90}}}},{{"t":1.2,"hips":[0,1.0,0.3],"foot.l":{{"at":[0.1,0.3]}},"foot.r":{{"at":[-0.1,0.3]}}}}]"#
                 ),
             );
-            let sole = feet::soles(&m, &r).into_iter().find(|s| s.side == 0).unwrap();
+            let sole = feet::soles(&m, &r).iter().find(|s| s.side == 0).unwrap();
             let at: Vec<Vec3> = (15..=24).map(|f| sole.ball_at(&World::of(&m, &c.frames[f]))).collect();
             let far = at.iter().map(|p| p.distance(at[0])).fold(0.0, f32::max) / r.metre;
             assert!(far < 0.04, "{body}, {up} m up, pelvis at {hips}: the foot wanders {far:.3} m on the wall");
@@ -3786,7 +3789,7 @@ mod tests {
             let (bone, rest) = (r.get(near).unwrap(), World::of(&m, &m.rest()));
             let turn = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
             let up = rest.rot(bone).inverse() * Vec3::Y;
-            let sole = feet::soles(&m, &r).into_iter().find(|s| s.limb[2] == bone).unwrap();
+            let sole = feet::soles(&m, &r).iter().find(|s| s.limb[2] == bone).unwrap();
             let at: Vec<(Vec3, Vec3)> = (12..=18)
                 .map(|f| {
                     let w = World::of(&m, &c.frames[f]);
@@ -3850,7 +3853,7 @@ mod tests {
         p.lays = lays(m, r, &body, &k, &marks);
         p.stand(
             feet::stands(m, r, &c, &[], &crate::fill::told(&k, c.frames.len())),
-            &Ground::of(&m, &r),
+            &Ground::of(m, r),
             r.height / 1.65,
         );
         solve(m, r, &mut c, &body, &fields, &p);

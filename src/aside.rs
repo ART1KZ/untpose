@@ -285,7 +285,7 @@ pub fn make_room(m: &Model, room: &Room, c: &mut Clip, looped: bool) -> bool {
         };
         for f in 0..n {
             if let Some(d) = (0..n).filter(|k| busy[*k]).map(|k| k.abs_diff(f)).min() {
-                turn[f] = turn[f] * (d as f32 / long.max(1) as f32).min(1.0);
+                turn[f] *= (d as f32 / long.max(1) as f32).min(1.0);
             }
         }
         moved = true;

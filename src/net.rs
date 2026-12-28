@@ -152,13 +152,13 @@ impl Linear {
 }
 
 fn plain(x: &[u32], w: &[u16], a: &mut [[f32; LANES]; 12]) {
-    for (x, w) in x.chunks_exact(12).zip(w.chunks_exact(LANES * 2)) {
+    for (x, w) in x.as_chunks::<12>().0.iter().zip(w.as_chunks::<{ LANES * 2 }>().0) {
         let (mut u, mut v) = ([0.0f32; LANES], [0.0f32; LANES]);
-        for ((u, v), w) in u.iter_mut().zip(&mut v).zip(w.chunks_exact(2)) {
+        for ((u, v), w) in u.iter_mut().zip(&mut v).zip(w.as_chunks::<2>().0) {
             (*u, *v) = (f32::from_bits((w[0] as u32) << 16), f32::from_bits((w[1] as u32) << 16));
         }
-        for (a, x) in a.iter_mut().zip(x.chunks_exact(2)) {
-            let (x, y) = (f32::from_bits(x[0]), f32::from_bits(x[1]));
+        for (a, [x, y]) in a.iter_mut().zip(x.as_chunks().0) {
+            let (x, y) = (f32::from_bits(*x), f32::from_bits(*y));
             for ((a, u), v) in a.iter_mut().zip(&u).zip(&v) {
                 *a += x * u + y * v;
             }
@@ -251,7 +251,7 @@ fn bell(x: f32) -> f32 {
     let z = x.abs() * std::f32::consts::FRAC_1_SQRT_2;
     let t = 1.0 / (1.0 + 0.3275911 * z);
     let tail = t
-        * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))))
+        * (0.254_829_6 + t * (-0.284_496_72 + t * (1.421_413_8 + t * (-1.453_152_1 + t * 1.061_405_4))))
         * (-z * z).exp()
         * 0.5;
     if x < 0.0 { tail } else { 1.0 - tail }
@@ -405,7 +405,7 @@ fn look(q: &[f32], out: &mut [f32], width: usize, heads: usize, past_only: bool)
 
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     let mut s = [0.0f32; 8];
-    for (a, b) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
+    for (a, b) in a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0) {
         for ((s, a), b) in s.iter_mut().zip(a).zip(b) {
             *s += a * b;
         }

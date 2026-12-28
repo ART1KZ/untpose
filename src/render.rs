@@ -109,7 +109,7 @@ fn sharp(model: &Model, pose: &Pose, cam: Camera, w: usize, h: usize) -> Canvas 
         let rows = out.len() / (w * 3);
         for y in 0..rows {
             let v = (h as f32 * 0.5 - (y0 + y) as f32 - 0.5) / scale;
-            for (x, px) in out[y * w * 3..(y + 1) * w * 3].chunks_exact_mut(3).enumerate() {
+            for (x, px) in out[y * w * 3..(y + 1) * w * 3].as_chunks_mut::<3>().0.iter_mut().enumerate() {
                 let u = (x as f32 + 0.5 - w as f32 * 0.5) / scale;
                 // Where the line of sight through this point meets the ground.
                 let from = cam.center + right * u + up * v;
@@ -118,7 +118,7 @@ fn sharp(model: &Model, pose: &Pose, cam: Camera, w: usize, h: usize) -> Canvas 
                 let c: [f32; 3] = if deep < -tile * 14.0 {
                     [232.0, 233.0, 236.0]
                 } else {
-                    let even = (hit.x / tile).floor() as i64 + (hit.z / tile).floor() as i64 & 1 == 0;
+                    let even = ((hit.x / tile).floor() as i64 + (hit.z / tile).floor() as i64) & 1 == 0;
                     let c = if even { [211.0, 211.0, 215.0] } else { [194.0, 195.0, 201.0] };
                     let dark = near
                         .iter()

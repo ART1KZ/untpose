@@ -71,10 +71,10 @@ pub fn human(
     // Only what moves skin, itself or through its children, is part of the body; helpers and controls are not.
     let mut alive: Vec<bool> = b.skin.iter().map(|s| *s > 0.0).collect();
     for &i in m.order.iter().rev() {
-        if alive[i] {
-            if let Some(p) = m.nodes[i].parent {
-                alive[p] = true;
-            }
+        if alive[i]
+            && let Some(p) = m.nodes[i].parent
+        {
+            alive[p] = true;
         }
     }
     for &i in &m.order {
@@ -258,7 +258,6 @@ impl Body<'_> {
     }
 
     /// Two alike chains that reach far to both sides: the collar bone, if there is one, and arm, forearm, hand.
-    #[allow(clippy::type_complexity)]
     fn arms(
         &self,
         legs: &[Vec<usize>; 2],
@@ -368,7 +367,7 @@ impl Body<'_> {
             .collect();
         let held = |i: usize| self.under(i).iter().filter(|x| !not.contains(x)).map(|x| self.top[*x]).sum::<f32>();
         let all: f32 = (0..self.at.len()).filter(|i| !not.contains(i)).map(|i| self.top[i]).sum();
-        self.m.order.iter().copied().filter(|i| !not.contains(i) && held(*i) > all * 0.75).next_back()
+        self.m.order.iter().copied().rfind(|i| !not.contains(i) && held(*i) > all * 0.75)
     }
 
     /// Chains on the hand: the thumb is the one that starts nearest to the wrist, the others follow from its side.

@@ -48,18 +48,21 @@ fn chains(m: &Model, r: &Rig, b: &Body) -> Vec<Chain> {
     // A bone from which several strands start only holds them, and so does everything above it.
     let mut kids = vec![Vec::new(); m.nodes.len()];
     for &i in &m.order {
-        if let Some(p) = m.nodes[i].parent {
-            if loose(i) && loose(p) {
-                kids[p].push(i);
-            }
+        if let Some(p) = m.nodes[i].parent
+            && loose(i)
+            && loose(p)
+        {
+            kids[p].push(i);
         }
     }
     let mut stiff: Vec<bool> = kids.iter().map(|k| k.len() > 1).collect();
     for &i in m.order.iter().rev() {
-        if let Some(p) = m.nodes[i].parent {
-            if stiff[i] && loose(i) && loose(p) {
-                stiff[p] = true;
-            }
+        if let Some(p) = m.nodes[i].parent
+            && stiff[i]
+            && loose(i)
+            && loose(p)
+        {
+            stiff[p] = true;
         }
     }
     let mut out: Vec<Chain> = Vec::new();

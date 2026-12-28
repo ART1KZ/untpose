@@ -271,12 +271,13 @@ impl Body {
         }
         add("the hair", Kind::Hair, hair, &mut owner);
         // Files tie the strips of one skirt to the pelvis and to both thighs. What hangs from one thigh alone is a strap.
-        if let (Some(l), Some(r), Some(hips)) = (r.get("thigh.l"), r.get("thigh.r"), r.get("hips")) {
-            if hung.contains_key(&l) && hung.contains_key(&r) {
-                for side in [l, r] {
-                    let v = hung.remove(&side).unwrap_or_default();
-                    hung.entry(hips).or_default().extend(v);
-                }
+        if let (Some(l), Some(r), Some(hips)) = (r.get("thigh.l"), r.get("thigh.r"), r.get("hips"))
+            && hung.contains_key(&l)
+            && hung.contains_key(&r)
+        {
+            for side in [l, r] {
+                let v = hung.remove(&side).unwrap_or_default();
+                hung.entry(hips).or_default().extend(v);
             }
         }
         for (from, bones) in hung {
@@ -395,13 +396,13 @@ impl Body {
         let mut joint = vec![vec![0usize; count]; count];
         // From the body outwards, so that the first bone of the outer part is the joint.
         for &i in m.order.iter().rev() {
-            if let (Some(a), Some(Some(b))) = (owner[i], m.nodes[i].parent.map(|p| owner[p])) {
-                if a != b {
-                    joined[a][b] = true;
-                    joined[b][a] = true;
-                    joint[a][b] = i;
-                    joint[b][a] = i;
-                }
+            if let (Some(a), Some(Some(b))) = (owner[i], m.nodes[i].parent.map(|p| owner[p]))
+                && a != b
+            {
+                joined[a][b] = true;
+                joined[b][a] = true;
+                joint[a][b] = i;
+                joint[b][a] = i;
             }
         }
         let mut body = Body {
@@ -444,22 +445,22 @@ impl Body {
             body.parts[i].padding = ((far[far.len() * 3 / 4] - flesh) * 0.8).clamp(0.0, 0.06) * unit;
         }
         // So does a wide jacket under the arms: people let them hang in it, and only a doll holds them off.
-        if let (Some(hips), Some(l), Some(r_)) = (r.get("hips"), r.get("arm.l"), r.get("arm.r")) {
-            if let Some(p) = body.parts.iter_mut().find(|p| p.bones.contains(&hips)) {
-                let (a, z) = (w.at(hips), (w.at(l) + w.at(r_)) * 0.5);
-                let (side, long) = ((w.at(l) - w.at(r_)).normalize_or(Vec3::X), a.distance(z).max(1e-6));
-                let up = (z - a) / long;
-                let mut far: Vec<f32> = p
-                    .verts
-                    .iter()
-                    .map(|v| rest[v.0 as usize][v.1 as usize] - a)
-                    .filter(|x| (0.3..0.85).contains(&(x.dot(up) / long)))
-                    .map(|x| x.dot(side).abs() / unit)
-                    .collect();
-                far.sort_by(f32::total_cmp);
-                if far.len() > 30 {
-                    p.padding = ((far[far.len() * 95 / 100] - 0.15) * 0.9).clamp(0.0, 0.06) * unit;
-                }
+        if let (Some(hips), Some(l), Some(r_)) = (r.get("hips"), r.get("arm.l"), r.get("arm.r"))
+            && let Some(p) = body.parts.iter_mut().find(|p| p.bones.contains(&hips))
+        {
+            let (a, z) = (w.at(hips), (w.at(l) + w.at(r_)) * 0.5);
+            let (side, long) = ((w.at(l) - w.at(r_)).normalize_or(Vec3::X), a.distance(z).max(1e-6));
+            let up = (z - a) / long;
+            let mut far: Vec<f32> = p
+                .verts
+                .iter()
+                .map(|v| rest[v.0 as usize][v.1 as usize] - a)
+                .filter(|x| (0.3..0.85).contains(&(x.dot(up) / long)))
+                .map(|x| x.dot(side).abs() / unit)
+                .collect();
+            far.sort_by(f32::total_cmp);
+            if far.len() > 30 {
+                p.padding = ((far[far.len() * 95 / 100] - 0.15) * 0.9).clamp(0.0, 0.06) * unit;
             }
         }
         for p in &mut body.parts {
@@ -509,17 +510,16 @@ impl Body {
                 let of = t.map(|i| owner[main_bone(&mesh.skin[i as usize])]);
                 let mid = t.iter().map(|i| rest[k][*i as usize]).sum::<Vec3>() / 3.0;
                 for (a, b) in [(0, 1), (1, 2), (2, 0)] {
-                    if let (Some(a), Some(b)) = (of[a], of[b]) {
-                        if a != b
-                            && !self.joined[a][b]
-                            && self.parts[a].kind == Kind::Solid
-                            && self.parts[b].kind == Kind::Solid
-                            && along(a, mid) > 0.35
-                            && along(b, mid) > 0.35
-                        {
-                            seams[a][b] += 1;
-                            seams[b][a] += 1;
-                        }
+                    if let (Some(a), Some(b)) = (of[a], of[b])
+                        && a != b
+                        && !self.joined[a][b]
+                        && self.parts[a].kind == Kind::Solid
+                        && self.parts[b].kind == Kind::Solid
+                        && along(a, mid) > 0.35
+                        && along(b, mid) > 0.35
+                    {
+                        seams[a][b] += 1;
+                        seams[b][a] += 1;
                     }
                 }
             }
@@ -968,34 +968,33 @@ impl Body {
                         if solids[b]
                             .as_ref()
                             .is_some_and(|x| x.min.cmple(boxes[a].1).all() && x.max.cmpge(boxes[a].0).all())
+                            && let Some((d, at, i)) = self.into(a, b, &s, &solids, &w, unit)
                         {
-                            if let Some((d, at, i)) = self.into(a, b, &s, &solids, &w, unit) {
-                                // Flesh gives way a little; hair, cloth and steel do not.
-                                let flesh = self.parts[a].kind == Kind::Solid;
-                                let limit = match (flesh, self.joined[a][b]) {
-                                    (true, true) if !self.trunk(a) && !self.trunk(b) => 0.05,
-                                    (true, true) => 0.035,
-                                    (true, false) => 0.012,
-                                    _ => 0.007,
-                                } * unit
-                                    + if flesh { self.gives(a, b) } else { 0.0 };
-                                if d > limit {
-                                    found.push(Hit {
-                                        a,
-                                        b,
-                                        frame: f,
-                                        depth: d,
-                                        frames: 1,
-                                        seen: vec![f],
-                                        at,
-                                        how: "goes into",
-                                        bone: {
-                                            let v = self.parts[a].verts[i];
-                                            let mesh = &m.meshes[v.0 as usize];
-                                            mesh.skin.get(v.1 as usize).map_or(mesh.node, main_bone)
-                                        },
-                                    });
-                                }
+                            // Flesh gives way a little; hair, cloth and steel do not.
+                            let flesh = self.parts[a].kind == Kind::Solid;
+                            let limit = match (flesh, self.joined[a][b]) {
+                                (true, true) if !self.trunk(a) && !self.trunk(b) => 0.05,
+                                (true, true) => 0.035,
+                                (true, false) => 0.012,
+                                _ => 0.007,
+                            } * unit
+                                + if flesh { self.gives(a, b) } else { 0.0 };
+                            if d > limit {
+                                found.push(Hit {
+                                    a,
+                                    b,
+                                    frame: f,
+                                    depth: d,
+                                    frames: 1,
+                                    seen: vec![f],
+                                    at,
+                                    how: "goes into",
+                                    bone: {
+                                        let v = self.parts[a].verts[i];
+                                        let mesh = &m.meshes[v.0 as usize];
+                                        mesh.skin.get(v.1 as usize).map_or(mesh.node, main_bone)
+                                    },
+                                });
                             }
                         }
                     }

@@ -330,10 +330,10 @@ fn pictures(v: &mut Value, by: usize) {
     match v {
         Value::Object(o) => {
             for (k, x) in o.iter_mut() {
-                if k.ends_with("Texture") {
-                    if let Some(n) = x["index"].as_u64() {
-                        x["index"] = json!(n as usize + by);
-                    }
+                if k.ends_with("Texture")
+                    && let Some(n) = x["index"].as_u64()
+                {
+                    x["index"] = json!(n as usize + by);
                 }
                 pictures(x, by);
             }

@@ -477,13 +477,13 @@ impl<'a> Sheet<'a> {
     }
 
     /// One step of the simulation from the moment `was` to the moment `mo`.
-    fn step(&self, x: &mut Vec<Vec3>, old: &mut Vec<Vec3>, side: &mut [Vec<Side>], was: &Moment, mo: &Moment, dt: f32) {
+    fn step(&self, x: &mut [Vec3], old: &mut [Vec3], side: &mut [Vec<Side>], was: &Moment, mo: &Moment, dt: f32) {
         let (w, net) = (self.w, &self.net);
         let steady = dt * 240.0;
         let ((_, to), (_, from), hang) = (self.held(mo), self.held(was), self.hanging(mo));
         let along = (to(net.mid) - from(net.mid)) * ALONG;
         let (keep, drop) = (KEEP.powf(steady), Vec3::NEG_Y * 9.8 * w.metre * dt * dt);
-        let seen = x.clone();
+        let seen = x.to_vec();
         for n in 0..x.len() {
             if n < net.wide {
                 x[n] = to(net.x[n]);

@@ -339,7 +339,7 @@ pub fn act(
                 let mut sum = Quat::from_xyzw(0.0, 0.0, 0.0, 0.0);
                 for k in -far..=far {
                     let p = turn((f as i32 + k).clamp(0, n as i32 - 1) as usize, b);
-                    sum = sum + (if p.dot(q) < 0.0 { -p } else { p }) * (-(k * k) as f32 / (2.0 * wide * wide)).exp();
+                    sum += (if p.dot(q) < 0.0 { -p } else { p }) * (-(k * k) as f32 / (2.0 * wide * wide)).exp();
                 }
                 let by = (sum.normalize().inverse() * q).normalize().to_scaled_axis();
                 let x = &mut c.frames[f].local[b].r;

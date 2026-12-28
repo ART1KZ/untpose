@@ -11,7 +11,7 @@ pub fn read(path: &Path) -> Res<Vec<u8>> {
 /// Shells and editors on Windows save text with a mark in front, or two bytes to a letter.
 pub fn text(raw: Vec<u8>) -> Result<Vec<u8>, String> {
     let wide = |b: &[u8], pair: fn([u8; 2]) -> u16| {
-        String::from_utf16(&b.chunks_exact(2).map(|x| pair([x[0], x[1]])).collect::<Vec<_>>())
+        String::from_utf16(&b.as_chunks().0.iter().map(|x| pair(*x)).collect::<Vec<_>>())
             .map(String::into_bytes)
             .map_err(|_| "this is no text".to_owned())
     };

@@ -249,9 +249,7 @@ const ORPHAN: &str = "UNTPOSE_PARENT";
 
 /// A command whose server was killed ends too, instead of working on for nobody.
 pub fn mind_the_parent() {
-    if std::env::var_os(ORPHAN).is_none() {
-        return;
-    }
+    if std::env::var_os(ORPHAN).is_none() {}
     #[cfg(unix)]
     std::thread::spawn(|| {
         let was = std::os::unix::process::parent_id();
@@ -457,7 +455,7 @@ impl Temp {
     /// The folder for temporary things may belong to everybody: one that is there already is somebody else's.
     fn new() -> Result<Temp, String> {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        #[allow(unused_mut)]
+        #[cfg_attr(not(unix), expect(unused_mut, reason = "only unix has the mode of a folder to set"))]
         let mut make = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);

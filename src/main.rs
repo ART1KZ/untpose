@@ -211,10 +211,10 @@ fn overview(
     let n = c.frames.len().min(18);
     let mut frames: Vec<usize> = (0..n).map(|i| i * last / (n - 1).max(1)).collect();
     for k in &marks {
-        if let Some(f) = (0..n).min_by_key(|i| frames[*i].abs_diff(*k)) {
-            if !marks.contains(&frames[f]) {
-                frames[f] = *k;
-            }
+        if let Some(f) = (0..n).min_by_key(|i| frames[*i].abs_diff(*k))
+            && !marks.contains(&frames[f])
+        {
+            frames[f] = *k;
         }
     }
     frames.sort();
@@ -232,7 +232,7 @@ fn overview(
     shots.par_extend(some.par_iter().map(|f| one(f, face)));
     shots.resize_with(shots.len().next_multiple_of(6), || render::blank(260, 300));
     shots.extend(worst(m, r, c, found, 3, 0.24, 260).into_iter().map(|s| render::pad(s, 300)));
-    Ok(render::save(&render::sheet(&shots, 6), out)?)
+    render::save(&render::sheet(&shots, 6), out)
 }
 
 fn pick<'a>(m: &'a model::Model, name: Option<&String>) -> Res<&'a model::Clip> {
@@ -1126,7 +1126,8 @@ fn run() -> Res<()> {
                     .enumerate()
                     .map(|(i, p)| {
                         let v = view(&m, &r, p, s);
-                        let mut px: Vec<u8> = v.rgb.chunks_exact(3).flat_map(|x| [x[0], x[1], x[2], 255]).collect();
+                        let mut px: Vec<u8> =
+                            v.rgb.as_chunks().0.iter().flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect();
                         let mut f = gif::Frame::from_rgba_speed(v.w as u16, v.h as u16, &mut px, 20);
                         f.delay = (tick(n * 64 + i + 1) - tick(n * 64 + i)) as u16;
                         f.dispose = gif::DisposalMethod::Background;

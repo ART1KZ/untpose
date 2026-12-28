@@ -97,22 +97,22 @@ impl Fields {
         }
         let f = Fields::measure(m, r, b);
         // Only a convenience: a full or read-only disk changes nothing.
-        if let Some(folder) = file.parent() {
-            if std::fs::create_dir_all(folder).is_ok() {
-                let mut all: Vec<_> = std::fs::read_dir(folder)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-                    .collect();
-                all.sort();
-                for (_, p) in all.iter().take(all.len().saturating_sub(40)) {
-                    let _ = std::fs::remove_file(p);
-                }
-                let half = file.with_extension(std::process::id().to_string());
-                if std::fs::write(&half, f.pack()).is_ok() {
-                    let _ = std::fs::rename(&half, &file);
-                }
+        if let Some(folder) = file.parent()
+            && std::fs::create_dir_all(folder).is_ok()
+        {
+            let mut all: Vec<_> = std::fs::read_dir(folder)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+                .collect();
+            all.sort();
+            for (_, p) in all.iter().take(all.len().saturating_sub(40)) {
+                let _ = std::fs::remove_file(p);
+            }
+            let half = file.with_extension(std::process::id().to_string());
+            if std::fs::write(&half, f.pack()).is_ok() {
+                let _ = std::fs::rename(&half, &file);
             }
         }
         f
@@ -179,7 +179,8 @@ impl Fields {
                 *x = real(take(4)?)?;
             }
             let size = (dim.x as usize).checked_mul(dim.y as usize)?.checked_mul(dim.z as usize)?;
-            let v: Vec<f32> = take(size.checked_mul(4)?)?.chunks_exact(4).filter_map(real).collect();
+            let v: Vec<f32> =
+                take(size.checked_mul(4)?)?.as_chunks().0.iter().map(|x| f32::from_le_bytes(*x)).collect();
             grids.push(Grid {
                 bone,
                 part,

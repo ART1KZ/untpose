@@ -275,19 +275,18 @@ impl Rig {
             }
         }
         // Names are the quick way. Where they leave a person incomplete, the shape of the skeleton tells the rest.
-        if !shape::MAIN.iter().all(|r| roles.contains_key(*r)) {
-            if let Some(body) = shape::human(m, &world, lo, height, &roles) {
-                let same = |s: &str| roles.get(s) == body.get(s);
-                let known = [same("hand.l"), same("hand.r")];
-                // Fingers with names stay, if they are on the same hand.
-                roles.retain(|k, _| {
-                    finger(k) && known[usize::from(k.ends_with(".r"))]
-                        || matches!(k.as_str(), "jaw" | "eye.l" | "eye.r")
-                });
-                for (k, i) in body {
-                    if !finger(&k) || !roles.contains_key(&k) {
-                        roles.insert(k, i);
-                    }
+        if !shape::MAIN.iter().all(|r| roles.contains_key(*r))
+            && let Some(body) = shape::human(m, &world, lo, height, &roles)
+        {
+            let same = |s: &str| roles.get(s) == body.get(s);
+            let known = [same("hand.l"), same("hand.r")];
+            // Fingers with names stay, if they are on the same hand.
+            roles.retain(|k, _| {
+                finger(k) && known[usize::from(k.ends_with(".r"))] || matches!(k.as_str(), "jaw" | "eye.l" | "eye.r")
+            });
+            for (k, i) in body {
+                if !finger(&k) || !roles.contains_key(&k) {
+                    roles.insert(k, i);
                 }
             }
         }
@@ -821,10 +820,11 @@ pub fn unjoined(m: &Model) -> Vec<(usize, usize)> {
     };
     let mut all: Vec<(usize, usize, bool)> = Vec::new();
     let mut pair = |c: String, ups: &[String], limb: bool| {
-        if let (Some(&c), Some(&u)) = (roles.get(&c), ups.iter().find_map(|u| roles.get(u))) {
-            if !held(c, u) && !held(u, c) {
-                all.push((c, u, limb));
-            }
+        if let (Some(&c), Some(&u)) = (roles.get(&c), ups.iter().find_map(|u| roles.get(u)))
+            && !held(c, u)
+            && !held(u, c)
+        {
+            all.push((c, u, limb));
         }
     };
     let s = |x: &str| x.to_owned();

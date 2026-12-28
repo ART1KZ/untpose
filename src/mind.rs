@@ -606,7 +606,7 @@ pub fn pack(from: &Path, to: &Path) -> Result<(), String> {
                 .then(|| b.get(8 + n + at[0]..8 + n + at[1]))
                 .flatten()
                 .ok_or_else(|| bad(&format!("'{k}' is broken")))?;
-            let x: Vec<f32> = raw.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+            let x: Vec<f32> = raw.as_chunks().0.iter().map(|x| f32::from_le_bytes(*x)).collect();
             if x.len() != shape.iter().product::<usize>() || shape.is_empty() {
                 return Err(bad(&format!("'{k}' has a wrong size")));
             }
@@ -636,9 +636,9 @@ fn numbers(path: &Path) -> Result<Vec<f32>, String> {
     let n = 10 + u16::from_le_bytes([b[8], b[9]]) as usize;
     let head = b.get(10..n).map(String::from_utf8_lossy).ok_or_else(|| bad(&"it is cut short"))?;
     if head.contains("'<f8'") {
-        Ok(b[n..].chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap()) as f32).collect())
+        Ok(b[n..].as_chunks().0.iter().map(|x| f64::from_le_bytes(*x) as f32).collect())
     } else if head.contains("'<f4'") {
-        Ok(b[n..].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect())
+        Ok(b[n..].as_chunks().0.iter().map(|x| f32::from_le_bytes(*x)).collect())
     } else {
         Err(bad(&"unknown numbers"))
     }
