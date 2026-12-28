@@ -53,10 +53,17 @@ impl Sole {
     pub fn heel_at(&self, w: &World) -> Vec3 { w.m[self.limb[2]].transform_point3(self.heel) }
 }
 
-/// One leg has crossed the other once they lie over each other by so much of the body, about half as much as two shins are thick.
+/// One leg has crossed the other once they lie over each other by so much of the body, about half as much as two shins are thick; and with as much room
+/// between them two thighs have not.
 pub const CROSSED: f32 = 0.06;
 /// So far beyond the other foot one may come down and still have gone past it; further on it was put across.
 pub const ASTRIDE: f32 = 0.2;
+
+/// Where one leg lies across the other: from the moment they are over each other until they are side by side again, if it was by more than `CROSSED` in
+/// between. `clear` is how far it is on its own side, moment by moment. By the limit alone a leg that hovers around it changed sides to and fro.
+pub fn crossings(clear: &[f32]) -> Vec<(usize, usize)> {
+    runs(&clear.iter().map(|x| *x <= 0.0).collect::<Vec<_>>(), 0).into_iter().filter(|(a, z)| clear[*a..=*z].iter().any(|x| *x <= -CROSSED)).collect()
+}
 
 /// So much of the way from beside the other foot to where it comes down a foot goes around it. Then it is past, and may go on to the other side.
 pub const PAST: f32 = 0.65;
@@ -286,6 +293,13 @@ mod tests {
         let (r, c) = (Rig::detect(&m).unwrap(), m.clips.remove(0));
         let way = way(&m, &r, &c);
         (m, r, c, way)
+    }
+
+    /// Legs that lie a little over each other have not crossed, and those that have stay so until they are side by side again.
+    #[test]
+    fn a_crossing_lasts_until_the_legs_are_side_by_side() {
+        assert_eq!(crossings(&[0.1, 0.0, -0.05, -0.07, -0.05, -0.08, -0.01, 0.02, -0.04, 0.01]), [(1, 6)]);
+        assert!(crossings(&[0.1, -0.05, 0.1]).is_empty());
     }
 
     /// A step goes past the other foot, a foot that is put in front and taken back does not.

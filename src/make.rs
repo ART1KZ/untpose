@@ -430,6 +430,31 @@ mod tests {
         }
     }
 
+    /// The same person on hands and knees: the shins are crossed behind the body, the thighs stand side by side. When they were let go together with the
+    /// shins the legs of a body in wide trousers slid out from under it, and it lay flat.
+    #[test]
+    fn thighs_with_room_between_them_keep_it() {
+        let (m, r, made) = played_by("man", "hands-and-knees", crate::guide::example("collapsing").unwrap());
+        for f in [4.3, 4.5, 4.7].map(|t: f32| (t * made.clip.fps).round() as usize) { for s in ["l", "r"] {
+            let w = World::of(&m, &made.clip.frames[f]);
+            let down = (w.at(r.roles[&format!("thigh.{s}")]) - w.at(r.roles[&format!("shin.{s}")])).normalize().y;
+            assert!(down > 0.75, "thigh.{s} in frame {f}: {down:.2} of it goes down to the knee");
+        } }
+    }
+
+    /// Somebody lies down, and half way there the toes of one foot are over the other one while the shins stay side by side. When that crossed the whole leg
+    /// the shins tangled, and as a standing foot has one place the body stood on crossed feet from the first frame on.
+    #[test]
+    fn toes_over_the_other_foot_do_not_cross_the_legs() {
+        let (m, r, made) = played_by("man", "lies-down", crate::guide::example("lying-down").unwrap());
+        for f in [0, 8, 16] {
+            let w = World::of(&m, &made.clip.frames[f]);
+            let left = (w.at(r.roles["thigh.l"]) - w.at(r.roles["thigh.r"])).with_y(0.0).normalize();
+            let apart = (w.at(r.roles["foot.l"]) - w.at(r.roles["foot.r"])).dot(left) / r.hip_height;
+            assert!(apart > 0.08, "the feet are {apart:.2} apart in frame {f}");
+        }
+    }
+
     /// Who is set down on a bench over a recording that stands bends the knees on the way and stays there from key to key.
     #[test]
     fn who_is_told_to_sit_does_not_stand_up_between_the_keys() {
