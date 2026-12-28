@@ -28,7 +28,7 @@ type_complexity = "allow"
 too_many_arguments = "allow"
 # Frames, joints and rows are numbers here: the number is what several lists have in common.
 needless_range_loop = "allow"
-# Longer than clippy.toml says: new ones are refused, the old ones are marked and become fewer.
+# How long a function may be stands in clippy.toml.
 too_many_lines = "warn"
 # A map without an order gives another motion every time.
 iter_over_hash_type = "warn"
