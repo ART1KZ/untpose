@@ -1,5 +1,5 @@
 //! Where an elbow goes when the hand leaves it free.
-use super::body::Body1;
+use super::body::Figure;
 use super::feel::{FINE, Now};
 use super::plan::Plan;
 use crate::{feet, field::bit, limb::World, rig::Rig, touch::Body};
@@ -69,7 +69,7 @@ pub type Swing = ([usize; 3], usize, Vec<Option<f32>>);
 /// broken, a forearm that is not wrung, out of the body and the thing, and without jumps. Frame by frame it would creep into the
 /// end of a joint and stay there.
 pub fn choose_elbows(
-    b: &Body1,
+    b: &Figure,
     body: &Body,
     shells: u128,
     plan: &Plan,

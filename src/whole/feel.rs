@@ -1,5 +1,5 @@
 //! Where every point of the skin is, and what it is deeper in than it may be.
-use super::body::Body1;
+use super::body::Figure;
 use super::sides::Sides;
 use crate::{field::Deep, field::Near, field::Placed, field::Way, field::bit, limb::World};
 use glam::Vec3;
@@ -8,7 +8,7 @@ use glam::Vec3;
 pub const FINE: usize = 3;
 
 /// Most of the body is nowhere near one part of a limb: only what is within `more` of it is asked.
-pub fn close<'a>(b: &Body1, l: usize, part: usize, w: &World, p: &'a Placed, more: f32, skip: u128) -> Near<'a> {
+pub fn close<'a>(b: &Figure, l: usize, part: usize, w: &World, p: &'a Placed, more: f32, skip: u128) -> Near<'a> {
     let at: Vec<Vec3> =
         b.limbs[l].skin.iter().filter(|s| s.part == part).map(|s| w.m[s.bone].transform_point3(s.at)).collect();
     around(&at, p, more, skip)
@@ -48,7 +48,7 @@ pub struct Now<'a> {
     pub moved: bool,
 }
 
-pub fn feel(b: &Body1, l: usize, w: &World, p: &Placed, Felt { at, deep }: &mut Felt) {
+pub fn feel(b: &Figure, l: usize, w: &World, p: &Placed, Felt { at, deep }: &mut Felt) {
     let skin = &b.limbs[l].skin;
     at.clear();
     at.extend(skin.iter().map(|s| w.m[s.bone].transform_point3(s.at)));
@@ -68,7 +68,7 @@ pub fn feel(b: &Body1, l: usize, w: &World, p: &Placed, Felt { at, deep }: &mut 
     }
 }
 
-pub fn hits(b: &Body1, l: usize, p: &Placed, felt: &Felt, sides: &Sides, moment: usize) -> Vec<Hit> {
+pub fn hits(b: &Figure, l: usize, p: &Placed, felt: &Felt, sides: &Sides, moment: usize) -> Vec<Hit> {
     let margin = MARGIN * b.unit;
     // How far through a limb may have come and still be brought back to the side it belongs to.
     let reach = 0.13 * b.unit;

@@ -26,7 +26,8 @@ pub struct Skin {
     pub part: usize,
 }
 
-pub struct Body1 {
+/// The body as the calculation sees it: the joints it may turn, the limbs that must not go through anything, the soles that stand.
+pub struct Figure {
     pub joints: Vec<Joint>,
     pub chain: Vec<Vec<usize>>,
     pub hips: usize,
@@ -66,14 +67,8 @@ pub fn stiff(role: &str) -> Option<[f32; 3]> {
     })
 }
 
-impl Body1 {
-    pub fn of(
-        m: &Model,
-        r: &Rig,
-        b: &Body,
-        fields: &Fields,
-        lays: &[(usize, usize, crate::places::Lay)],
-    ) -> Body1 {
+impl Figure {
+    pub fn of(m: &Model, r: &Rig, b: &Body, fields: &Fields, lays: &[(usize, usize, crate::places::Lay)]) -> Figure {
         let rest = m.rest();
         let w = World::of(m, &rest);
         let unit = r.height / 1.65;
@@ -362,7 +357,7 @@ impl Body1 {
                     .flatten()
             })
             .collect();
-        Body1 {
+        Figure {
             beside,
             shoulder,
             joints,

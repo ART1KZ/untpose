@@ -1,6 +1,7 @@
 //! By which side one part of the body goes past another.
-use super::body::Body1;
+use super::body::Figure;
 use super::feel::{FINE, Now, close};
+use super::setup::Setup;
 use crate::{feet, field::Near, touch};
 use glam::Vec3;
 use rayon::prelude::*;
@@ -11,7 +12,7 @@ use std::collections::HashMap;
 /// In order, so that sums come out the same every time.
 pub type Sides = std::collections::BTreeMap<(usize, usize), Vec<Option<Vec3>>>;
 
-pub fn choose_sides(b: &Body1, now: &[Now], fps: f32, old: &Sides, own_side: &[Vec<bool>]) -> Sides {
+pub fn choose_sides(b: &Figure, now: &[Now], fps: f32, old: &Sides, own_side: &[Vec<bool>]) -> Sides {
     let n = now.len();
     let mut out = Sides::new();
     let own: Vec<Vec<usize>> = b
@@ -176,4 +177,73 @@ pub fn choose_sides(b: &Body1, now: &[Now], fps: f32, old: &Sides, own_side: &[V
         }
     }
     out
+}
+
+/// By which side a hand has come is not always a matter of what is near: the keys and the recorded person say it. What comes later here wins.
+pub fn told_sides(s: &Setup, now: &[Now], sides: &mut Sides) {
+    let (plan, b, r, rest, ribs, head, n, fine) = (s.plan, &s.b, s.r, &s.rest, s.ribs, s.head, s.n, now.len());
+    // A hand on a thing is on the side it was told, and the forearm comes from there too: there is nothing to choose.
+    let way_in = (0.3 * s.fps) as usize;
+    // A hand on the own chest or on the other arm has come past the front of the trunk. Where a bust or a jacket is in the way there the
+    // nearest free place is behind the back, and nobody crosses the arms there.
+    for (from, to, l) in plan.lays.iter().filter(|x| x.2.front) {
+        let Some((c, _)) = ribs else { continue };
+        let ahead = rest.rot(c).inverse() * r.forward;
+        for bone in [l.hand, l.arm[1]] {
+            let Some(part) = s.part(bone) else { continue };
+            for trunk in [b.hips, head.map_or(b.hips, |h| h.0)] {
+                let Some(other) = s.part(trunk) else { continue };
+                let way = sides.entry((part, other)).or_insert_with(|| vec![None; fine]);
+                for i in from.saturating_sub(way_in) * FINE..=((to + way_in) * FINE).min(fine - 1) {
+                    way[i] = Some(now[i].w.rot(c) * ahead);
+                }
+            }
+        }
+    }
+    for (f, bone, other, out) in &plan.sides {
+        let (Some(part), Some(to)) = (s.part(*bone), s.part(*other)) else { continue };
+        // What a key says about this hand comes first.
+        if *f >= n
+            || plan
+                .lays
+                .iter()
+                .any(|l| f + way_in >= l.0 && *f <= l.1 + way_in && (l.2.hand == *bone || l.2.arm[1] == *bone))
+        {
+            continue;
+        }
+        let way = sides.entry((part, to)).or_insert_with(|| vec![None; fine]);
+        for i in f * FINE..((f + 1) * FINE).min(fine) {
+            way[i] = Some(now[i].w.rot(*other) * *out);
+        }
+    }
+    for (from, to, l) in &plan.lays {
+        let Some(thing) = l.thing.and_then(|t| s.part(t)) else {
+            continue;
+        };
+        for bone in [l.hand, l.arm[1]] {
+            let Some(part) = s.part(bone) else { continue };
+            let way = sides.entry((part, thing)).or_insert_with(|| vec![None; fine]);
+            // On the way there and back it is so already, unless another place comes first.
+            let near = |f: usize| {
+                plan.lays
+                    .iter()
+                    .filter(|x| x.2.hand == l.hand)
+                    .map(|x| x.0.saturating_sub(f).max(f.saturating_sub(x.1)))
+                    .min()
+                    .unwrap_or(0)
+            };
+            for i in from.saturating_sub(way_in) * FINE..=((to + way_in) * FINE).min(fine - 1) {
+                let f = i / FINE;
+                if from.saturating_sub(f).max(f.saturating_sub(*to)) == near(f) {
+                    let w = &now[i].w;
+                    let out = w.rot(l.bone) * l.out;
+                    // The forearm comes over the edge that is nearer to the shoulder, so its way out is aslant.
+                    let to = w.at(l.arm[0]) - w.m[l.bone].transform_point3(l.spot);
+                    let along = w.rot(l.bone) * l.axis;
+                    let edge = (to - along * to.dot(along) - out * to.dot(out)).normalize_or_zero();
+                    way[i] = Some(if bone == l.hand { out } else { (out + edge).normalize() });
+                }
+            }
+        }
+    }
 }

@@ -1,5 +1,5 @@
 //! Wishes as rows of a least squares system, one block for every frame.
-use super::body::Body1;
+use super::body::Figure;
 use crate::{limb::World, model::Model};
 use glam::{Quat, Vec3};
 
@@ -10,13 +10,13 @@ pub struct Row {
 
 /// The joints of one moment.
 pub struct Stance<'a> {
-    pub b: &'a Body1,
+    pub b: &'a Figure,
     pub at: Vec<Vec3>,
     pub inv: Vec<Quat>,
 }
 
 impl<'a> Stance<'a> {
-    pub fn of(m: &Model, b: &'a Body1, w: &World) -> Stance<'a> {
+    pub fn of(m: &Model, b: &'a Figure, w: &World) -> Stance<'a> {
         Stance {
             b,
             at: b.joints.iter().map(|j| w.at(j.node)).collect(),

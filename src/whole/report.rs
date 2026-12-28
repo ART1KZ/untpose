@@ -1,7 +1,8 @@
 //! What could not be fulfilled, in words.
-use super::body::Body1;
+use super::body::Figure;
 use super::feel::{FINE, Felt, feel, hits};
 use super::plan::Plan;
+use super::setup::Setup;
 use super::sides::Sides;
 use crate::{feet, field::Fields, limb::World, model::Clip, model::Model, rig::Rig, solve::Key};
 use glam::Vec3;
@@ -24,7 +25,7 @@ pub fn sinks(keys: &[(usize, f32)], was: &[f32], now: &[f32], most: f32) -> Vec<
 pub fn why(
     m: &Model,
     r: &Rig,
-    b: &Body1,
+    b: &Figure,
     fields: &Fields,
     plan: &Plan,
     w: &World,
@@ -155,4 +156,157 @@ pub fn unturned(m: &Model, r: &Rig, c: &Clip, plan: &Plan) -> Vec<String> {
         if matches!(role, "hips" | "chest") && lean.abs() > 10.0 { format!("the {role} {when} leans {:.0} degrees {} than asked: hands, feet or the head pull it there; move them, or say head too", lean.abs(), if lean > 0.0 { "further" } else { "less" }) }
         else { format!("{role} {when} is turned {off:.0} degrees away from what was asked: something else in this key pulls at it") }
     }).collect()
+}
+
+/// What the plan asked for and the clip does not do, in words.
+pub fn unfulfilled(s: &Setup, c: &Clip) -> Vec<String> {
+    let mut notes = short_limbs(s, c);
+    notes.extend(short_touches(s, c));
+    // A loop is solved with a piece of itself on both sides: the time is that of the clip somebody will see, and what is said once is not said again.
+    let t = Time { fps: c.fps, before: s.plan.before, shown: s.plan.shown };
+    notes.extend(walls(s, c, &t));
+    notes.extend(places(s, c, &t));
+    if !s.plan.apart {
+        notes.extend(sunk(s, c, &t));
+    }
+    notes
+}
+
+/// Rounds that change nothing are left out, but the last one is always told.
+pub fn told_rounds(why: &[String]) -> Vec<String> {
+    let place = |x: &str| x.split_once(": ").and_then(|x| x.1.split(',').next()).unwrap_or_default().to_owned();
+    let last = why.len().saturating_sub(1);
+    (0..why.len())
+        .filter(|i| *i == 0 || *i == last || place(&why[*i]) != place(&why[i - 1]))
+        .map(|i| why[i].clone())
+        .collect()
+}
+
+struct Time {
+    fps: f32,
+    before: f32,
+    shown: Option<f32>,
+}
+
+impl Time {
+    fn at(&self, f: usize) -> f32 {
+        f as f32 / self.fps - self.before
+    }
+    fn seen(&self, a: usize, z: usize) -> bool {
+        self.at(z) >= 0.0 && self.shown.is_none_or(|l| self.at(a) <= l)
+    }
+}
+
+/// The numbers of the keys are those of an average person: a hand that stops a little earlier goes where it was meant to go.
+fn short_limbs(s: &Setup, c: &Clip) -> Vec<String> {
+    let (plan, r) = (s.plan, s.r);
+    let mut notes = Vec::new();
+    let mut names: Vec<&String> = plan.short.iter().filter(|x| x.2 / r.metre > 0.04).map(|x| &x.0).collect();
+    names.sort();
+    names.dedup();
+    for name in names {
+        let Some(far) = plan.short.iter().filter(|x| x.0 == *name).max_by(|a, b| a.2.total_cmp(&b.2)) else { continue };
+        let when = if plan.apart { format!("in pose {}", far.1) } else { format!("at {:.2} s", far.1 as f32 / c.fps) };
+        notes.push(format!("{name} {when} ends {:.0} cm from where it was asked: the limb is too short for it, or the body or clothes are in the way; bring the place nearer, lean there or move it off the body", far.2 / r.metre * 100.0));
+    }
+    notes
+}
+
+fn short_touches(s: &Setup, c: &Clip) -> Vec<String> {
+    let (plan, r, m) = (s.plan, s.r, s.m);
+    let mut notes = Vec::new();
+    let mut told: Vec<usize> = Vec::new();
+    for (from, _, l) in &plan.lays {
+        if told.contains(&l.hand) {
+            continue;
+        }
+        let w = World::of(m, &c.frames[*from]);
+        let far = if l.far { w.m[l.hand].transform_point3(l.at) } else { l.goal(&w) }
+            .distance(w.m[l.bone].transform_point3(l.spot))
+            / r.metre
+            * 100.0;
+        // In a motion the check tells how far it stays away, moment by moment.
+        if far > 4.0 && l.hangs.is_none() && (plan.apart || !l.far) {
+            told.push(l.hand);
+            notes.push(format!(
+                "the arm is {far:.0} cm too short for the place it should touch {}: lean that way",
+                if plan.apart { format!("in pose {from}") } else { format!("at {:.2} s", *from as f32 / c.fps) }
+            ));
+        }
+    }
+    notes
+}
+
+/// A key is looked at together with the stretch that goes on from it: what a foot does between two keys is seen as well as what it does in them.
+fn walls(s: &Setup, c: &Clip, t: &Time) -> Vec<String> {
+    let (plan, b, m, r, rest, unit) = (s.plan, &s.b, s.m, s.r, &s.rest, s.unit);
+    let mut notes = Vec::new();
+    for x in plan.walls.iter().filter(|x| t.seen(x.from, x.to)).filter(|x| {
+        x.from < x.to
+            || !plan.walls.iter().any(|y| y.foot == x.foot && y.from < y.to && x.from >= y.from && x.from <= y.to)
+    }) {
+        let Some(foot) = b.soles.iter().find(|s| s.side == x.foot) else { continue };
+        let (bone, name) = (foot.limb[2], if x.foot == 0 { "foot.l" } else { "foot.r" });
+        let sole: Vec<(Vec3, f32)> = c.frames[x.from..=x.to]
+            .iter()
+            .map(|p| {
+                let w = World::of(m, p);
+                (
+                    foot.ball_at(&w),
+                    (w.rot(bone) * (rest.rot(bone).inverse() * Vec3::Y)).angle_between(x.away).to_degrees(),
+                )
+            })
+            .collect();
+        let when = |f: usize| {
+            if plan.apart { format!("in pose {}", x.from + f) } else { format!("at {:.2} s", t.at(x.from + f)) }
+        };
+        let long = (sole.len() - 1).max(1) as f32;
+        let (f, far) = sole
+            .iter()
+            .enumerate()
+            .map(|(f, p)| (f, p.0.distance(sole[0].0.lerp(sole[sole.len() - 1].0, f as f32 / long))))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap_or((0, 0.0));
+        if far > 0.03 * unit {
+            notes.push(format!(
+                "{name} {} is {:.0} cm off its place on the wall: move the hips a little in the keys around it",
+                when(f),
+                far / r.metre * 100.0
+            ));
+        }
+        let (f, off) =
+            sole.iter().enumerate().map(|(f, p)| (f, p.1)).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
+        if off > 20.0 {
+            notes.push(format!("{name} {} does not lie flat on the wall, {off:.0} degrees off: no ankle turns that far, the leg has to reach over to it, so move the hips further from the wall", when(f)));
+        }
+    }
+    notes
+}
+
+fn places(s: &Setup, c: &Clip, t: &Time) -> Vec<String> {
+    let (plan, m, r, unit) = (s.plan, s.m, s.r, s.unit);
+    let mut notes = Vec::new();
+    for p in plan.points.iter().filter(|p| t.seen(p.frame, p.frame)) {
+        let when = if plan.apart { format!("in pose {}", p.frame) } else { format!("at {:.2} s", t.at(p.frame)) };
+        let far = World::of(m, &c.frames[p.frame]).m[p.bone].transform_point3(p.at).distance(p.to);
+        // An elbow or a knee is a hint about the side, a hand or a foot is a promise.
+        let most = if p.name.starts_with("elbow") || p.name.starts_with("knee") { 0.12 } else { 0.03 };
+        if far > most * unit && !p.name.is_empty() {
+            notes.push(format!("{} {when} stays {:.0} cm away from where it was asked: {}", p.name, far / r.metre * 100.0, if most > 0.1 { "it fights the hand or the foot of that limb and spoils the motion around it, so leave it out or move it" } else { "out of reach, or the body is in the way" }));
+        }
+    }
+    notes
+}
+
+fn sunk(s: &Setup, c: &Clip, t: &Time) -> Vec<String> {
+    let (plan, b, m, r) = (s.plan, &s.b, s.m, s.r);
+    let keys: Vec<(usize, f32)> = {
+        let mut v: Vec<(usize, f32)> =
+            plan.points.iter().filter(|p| p.name == "hips").map(|p| (p.frame, p.to.y)).collect();
+        v.sort_by_key(|x| x.0);
+        v
+    };
+    let high: Vec<f32> = c.frames.iter().map(|p| World::of(m, p).at(b.hips).y).collect();
+    let was: Vec<f32> = s.start.iter().map(|x| x.y).collect();
+    sinks(&keys, &was, &high, 0.1 * r.hip_height).into_iter().map(|(f, far)| format!("hips at {:.2} s are {:.0} cm lower than both keys around it ask: the legs are in each other's way there or a foot cannot reach its place; add a key at that moment and say where both feet are", t.at(f), far / r.metre * 100.0)).collect()
 }
