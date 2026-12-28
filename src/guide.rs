@@ -48,6 +48,10 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "breath": [...], "style": "
   foot.l foot.r          {"at":[x,z], "yaw":deg, "heel":deg, "up":height}. "at" is the middle of the sole. heel + lifts the heel,
                          - lifts the toes; up lifts the whole foot. The same spot in two keys keeps the foot planted, two spots
                          make a step. Let one foot stand while the other steps. In the air leave both out
+                         On a wall beside the body: "side" 90 for one at the left of the foot, -90 at the right, and "up" says how high on it:
+                         "foot.l": {"at":[0.4,0.1], "up":0.6, "side":90} with "hips":[0,1.1,0]. Such a foot carries the body as one on the ground
+                         does, so leave the other one out while it swings. An ankle rolls 56 degrees at most: the leg has to reach over to the
+                         wall, so keep the hips 0.4 away from it or a little more
   fingers.l/r palm.l/r   directions [x,y,z], for a hand that must show something, and for a fast arm that swings over the head: said in every key of the swing, or the forearm
                          turns over on the way. Two wrists 0.07 apart with palms towards each other are palm on palm
   elbow.l/r knee.l/r     a point on the side where it bends; only when the side matters.    head: the point of the head joint

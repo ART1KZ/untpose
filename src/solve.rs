@@ -27,13 +27,22 @@ pub struct Foot {
     #[serde(default)] pub yaw: f32,
     /// Degrees the heel is raised while the toes stay down.
     #[serde(default)] pub heel: f32,
+    /// Degrees the sole is tipped sideways: 90 lies flat on a wall at the left, -90 on one at the right.
+    #[serde(default)] pub side: f32,
     /// Height of the whole foot over the ground.
     #[serde(default)] pub up: f32,
     /// How high what it stands on is over the floor: a step, a bench. Found in the room, not told.
     #[serde(skip)] pub on: f32,
 }
 
-impl Foot { pub fn stands(&self) -> bool { self.up - self.on < 0.02 } }
+impl Foot {
+    pub fn stands(&self) -> bool { self.up - self.on < 0.02 }
+    /// The way the foot points and how far it is tipped, without the raised heel. A foot that is not tipped is reckoned as it always
+    /// was, to the last bit: the net makes another motion of the smallest difference.
+    pub fn turn(&self) -> Quat { let yaw = Quat::from_rotation_y(self.yaw.to_radians()); if self.side == 0.0 { yaw } else { yaw * Quat::from_rotation_z(self.side.to_radians()) } }
+    /// Where a point goes that is one metre over the sole, seen from where it would be over a foot that is not tipped.
+    pub fn tip(&self) -> Vec3 { if self.side == 0.0 { Vec3::ZERO } else { self.turn() * Vec3::Y - Vec3::Y } }
+}
 
 /// Where the eyes go: a point of the room, or something that moves along: a hand, a thing on the body, ahead or down.
 #[derive(Clone, Debug, Deserialize)]
@@ -128,9 +137,9 @@ fn goals(k: &Key) -> Vec<Goal> {
     for (side, f) in [("l", k.foot_l), ("r", k.foot_r)] {
         let Some(f) = f else { continue };
         let (foot, toe) = (id(&format!("foot.{side}")), id(&format!("toe.{side}")));
-        let turn = Quat::from_rotation_y(f.yaw.to_radians()) * Quat::from_rotation_x(f.heel.to_radians());
+        let turn = f.turn() * Quat::from_rotation_x(f.heel.to_radians());
         // The ball of the foot stays where it is when the heel comes up.
-        let ball = Vec3::new(f.at[0], 0.03 + f.up, f.at[1]) + Quat::from_rotation_y(f.yaw.to_radians()) * Vec3::new(0.0, 0.0, 0.07);
+        let ball = Vec3::new(f.at[0], 0.03 + f.up, f.at[1]) + f.turn() * Vec3::new(0.0, 0.0, 0.07) + f.tip() * 0.03;
         let ankle = Vec3::from(BODY[foot].2) - Vec3::from(BODY[toe].2);
         g.push(Goal::Point(toe, ball, 6.0));
         g.push(Goal::Point(foot, ball + turn * ankle, 6.0));
@@ -360,7 +369,7 @@ mod tests {
 
     #[test]
     fn reaches_what_it_is_asked_for() {
-        let foot = |x, z| Some(Foot { at: [x, z], yaw: 0.0, heel: 0.0, up: 0.0, on: 0.0 });
+        let foot = |x, z| Some(Foot { at: [x, z], yaw: 0.0, heel: 0.0, side: 0.0, up: 0.0, on: 0.0 });
         let k = Key { hips: Some([0.0, 0.85, 0.0]), foot_l: foot(0.1, 0.25), foot_r: foot(-0.1, -0.2), hand_r: Some([-0.05, 1.3, 0.5]), ..Key::default() };
         let s = solve(&k, None);
         assert!(s.misses.is_empty(), "{:?}", s.misses);
@@ -368,7 +377,7 @@ mod tests {
 
     #[test]
     fn knees_never_bend_backwards() {
-        let k = Key { hips: Some([0.0, 0.6, 0.0]), foot_l: Some(Foot { at: [0.1, 0.0], yaw: 0.0, heel: 0.0, up: 0.0, on: 0.0 }), foot_r: Some(Foot { at: [-0.1, 0.0], yaw: 0.0, heel: 0.0, up: 0.0, on: 0.0 }), ..Key::default() };
+        let k = Key { hips: Some([0.0, 0.6, 0.0]), foot_l: Some(Foot { at: [0.1, 0.0], yaw: 0.0, heel: 0.0, side: 0.0, up: 0.0, on: 0.0 }), foot_r: Some(Foot { at: [-0.1, 0.0], yaw: 0.0, heel: 0.0, side: 0.0, up: 0.0, on: 0.0 }), ..Key::default() };
         let s = solve(&k, None);
         for side in ["l", "r"] { assert!(s.pos[id(&format!("shin.{side}"))].z > s.pos[id(&format!("foot.{side}"))].z); }
     }
@@ -387,7 +396,7 @@ mod tests {
 
     #[test]
     fn with_no_wishes_it_stands_upright_over_its_feet() {
-        let foot = |x| Some(Foot { at: [x, 0.02], yaw: 0.0, heel: 0.0, up: 0.0, on: 0.0 });
+        let foot = |x| Some(Foot { at: [x, 0.02], yaw: 0.0, heel: 0.0, side: 0.0, up: 0.0, on: 0.0 });
         let s = solve(&Key { foot_l: foot(0.1), foot_r: foot(-0.1), ..Key::default() }, None);
         assert!(s.root.y > 0.95, "sits at {}", s.root.y);
         assert!((s.root.z - 0.02).abs() < 0.05, "hips are {} m behind the feet", 0.02 - s.root.z);

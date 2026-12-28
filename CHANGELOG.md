@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5
+
+- `"side"` for a foot: the sole lies on a wall beside the body, 90 on one at the left, -90 on one at the right, and `"up"` says how high on it. It stays there while two keys say the same spot, and carries the body meanwhile: nothing pulls the other foot, or this one, down to the ground. For a run along a wall and a push off it.
+- `check` sees an ankle that is rolled over sideways. Before, only a foot that pointed too far up, down or round was named.
+- Motions that do not use `"side"` come out as before, to the last bit.
+
 ## 0.1.4
 
 - What 0.1.3 fixed, now with downloads: 0.1.3 never came out, no machine turned up to build it for Macs with Apple chips.

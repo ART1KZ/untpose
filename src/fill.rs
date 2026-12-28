@@ -24,7 +24,7 @@ pub fn ground(k: &mut Key) {
     for (s, f) in [(1.0, &mut k.foot_l), (-1.0, &mut k.foot_r)] {
         if f.is_none() {
             let p = Vec3::new(h[0], 0.0, h[2]) + q * Vec3::new(wide * s, 0.0, 0.02);
-            *f = Some(solve::Foot { at: [p.x, p.z], yaw: yaw + 12.0 * s, heel: if h[1] < 0.5 { 35.0 } else { 0.0 }, up: 0.0, on: 0.0 });
+            *f = Some(solve::Foot { at: [p.x, p.z], yaw: yaw + 12.0 * s, heel: if h[1] < 0.5 { 35.0 } else { 0.0 }, side: 0.0, up: 0.0, on: 0.0 });
         }
     }
 }
@@ -50,7 +50,7 @@ pub fn keep_feet(keys: &mut [Key]) {
             let same = (a.at[0] - b.at[0]).hypot(a.at[1] - b.at[1]) < 0.06 && (a.up - b.up).abs() < 0.04;
             let other = if side == 0 { was[i].foot_r } else { was[i].foot_l };
             let mix = |x: f32, y: f32| x + (y - x) * u;
-            if same { Some(a) } else if other.is_some_and(|f| f.stands()) { Some(solve::Foot { at: [mix(a.at[0], b.at[0]), mix(a.at[1], b.at[1])], yaw: mix(a.yaw, b.yaw), heel: mix(a.heel, b.heel), up: mix(a.up, b.up).max(mix(a.on, b.on) + 0.05), on: mix(a.on, b.on) }) } else { None }
+            if same { Some(a) } else if other.is_some_and(|f| f.stands()) { Some(solve::Foot { at: [mix(a.at[0], b.at[0]), mix(a.at[1], b.at[1])], yaw: mix(a.yaw, b.yaw), heel: mix(a.heel, b.heel), side: mix(a.side, b.side), up: mix(a.up, b.up).max(mix(a.on, b.on) + 0.05), on: mix(a.on, b.on) }) } else { None }
         } else if of(&was[i]).is_none() {
             // Behind the last word about it, as long as the body has not gone away from it or left the ground.
             (0..i).rev().find_map(|k| Some((k, of(&was[k])?))).filter(|(k, f)| f.stands() && match (hips[*k], hips[i]) { (Some(a), Some(b)) => (a[0] - b[0]).hypot(a[2] - b[2]) < 0.15 && b[1] < 1.05, _ => true }).map(|x| x.1)

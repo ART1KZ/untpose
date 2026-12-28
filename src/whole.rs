@@ -12,6 +12,9 @@ pub struct Point { pub frame: usize, pub bone: usize, pub at: Vec3, pub to: Vec3
 pub struct Axis { pub frame: usize, pub bone: usize, pub at: Vec3, pub to: Vec3, pub weight: f32 }
 /// A foot that stands: the ball stays on its spot, the heel is down unless it was raised on purpose.
 pub struct Stand { pub foot: usize, pub from: usize, pub to: usize, pub spot: Vec3 }
+/// A foot that lies on a wall, and which way its sole looks away from it.
+#[derive(Clone)]
+pub struct Wall { pub foot: usize, pub from: usize, pub to: usize, pub away: Vec3 }
 /// The other hand on a handle: a point and an axis of the hand lie on a point and the axis of the thing.
 #[derive(Clone)]
 pub struct Second { hand: usize, at: Vec3, axis: Vec3, thing: usize, down: Vec3 }
@@ -21,7 +24,7 @@ pub type Seen = (Option<usize>, Vec3);
 
 /// What the motion has to do. Everything it leaves open stays as the source moves.
 #[derive(Default)]
-pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, /** How high a standing heel is raised by the keys that speak of the foot: frame and height, left and right. */ pub heels: [Vec<(usize, f32)>; 2], /** An arm that hangs swings: the hand, and in every frame how far it is from where it would come to rest. */ pub sway: Vec<(usize, Vec<Vec3>)>, /** Frame, what the eyes come from and what they go to, how far on the way, how firmly. */ pub looks: Vec<(usize, [Seen; 2], f32, f32)>, pub stands: Vec<Stand>,
+pub struct Plan { pub points: Vec<Point>, pub axes: Vec<Axis>, /** How high a standing heel is raised by the keys that speak of the foot: frame and height, left and right. */ pub heels: [Vec<(usize, f32)>; 2], /** An arm that hangs swings: the hand, and in every frame how far it is from where it would come to rest. */ pub sway: Vec<(usize, Vec<Vec3>)>, /** Frame, what the eyes come from and what they go to, how far on the way, how firmly. */ pub looks: Vec<(usize, [Seen; 2], f32, f32)>, pub stands: Vec<Stand>, /** A foot against a wall: it carries the body as one on the ground does. */ pub walls: Vec<Wall>,
     /// Hands that lie on the own body, from one frame to another.
     pub lays: Vec<(usize, usize, crate::places::Lay)>, pub second: Option<Second>,
     /// Where a held thing points between two keys that say it, within a cone: the source knows nothing of a sword in the hand.
@@ -325,7 +328,7 @@ impl Body1 {
             let side = if (Quat::from_axis_angle(hinge, -1.0) * end).dot(w.rot(up) * *h) < 0.0 { 1.0 } else { -1.0 };
             let most = (18..=33).map(|k| k as f32 * 5.0).find(|a| shut(*a * side) > 0.024 * unit).unwrap_or(165.0) - 3.0;
             let dir = end.normalize_or(Vec3::Y);
-            ranges.push(Range { name: String::new(), bone: low, base: up, axis: w.rot(low).inverse() * dir, from: w.rot(up).inverse() * along, most: most.to_radians(), firm: joint::HARD });
+            ranges.push(Range { roll: false, name: String::new(), bone: low, base: up, axis: w.rot(low).inverse() * dir, from: w.rot(up).inverse() * along, most: most.to_radians(), firm: joint::HARD });
         }
         let across = Vec3::Y.cross(r.forward).normalize_or(Vec3::X);
         let pairs = r.legs.iter().flat_map(|x| r.legs.iter().map(move |y| (x.bones[0], y.bones[0]))).filter(|(x, y)| (w.at(*x) - w.at(*y)).normalize_or_zero().dot(across).abs() > 0.8)
@@ -660,6 +663,7 @@ pub fn solve_round(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Field
     for x in &plan.blades { for f in places(x.0) { p.blades.push((f, x.1, x.2)); } }
     for x in &plan.lays { for (a, z) in spans(x.0, x.1) { p.lays.push((a, z, x.2.clone())); } }
     for x in &plan.stands { for (a, z) in spans(x.from, x.to) { p.stands.push(Stand { foot: x.foot, from: a, to: z, spot: x.spot }); } }
+    for x in &plan.walls { for (a, z) in spans(x.from, x.to) { p.walls.push(Wall { from: a, to: z, ..x.clone() }); } }
     for (to, from) in p.heels.iter_mut().zip(&plan.heels) { for x in from { for f in places(x.0) { to.push((f, x.1)); } } to.sort_by_key(|x| x.0); }
     p.sway = plan.sway.iter().map(|(b, v)| (*b, wrap(v))).collect();
     let notes = solve(m, r, &mut long, body, fields, &p);
@@ -724,6 +728,16 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     let start: Vec<Vec3> = source.iter().map(|p| World::of(m, p).at(b.hips)).collect();
     // Unless the source flies, something of it is always on the ground.
     let flies = if plan.apart { source.iter().map(|p| { let w = World::of(m, p); b.soles.iter().all(|s| s.lowest(&w) > r.hip_height * 0.05) }).collect() } else { balance::flies(m, r, c) };
+    // Whoever has a foot against a wall is carried by it, however high the feet are and however fast the pelvis comes down.
+    let held: Vec<bool> = (0..source.len()).map(|f| plan.walls.iter().any(|x| f >= x.from && f <= x.to)).collect();
+    let flies: Vec<bool> = flies.into_iter().zip(&held).map(|(x, held)| x && !held).collect();
+    // On the way to a wall and off it the pelvis may be higher than legs and toes can lift it. Pulling a foot down to the ground all the same asks
+    // for two things at once, and the legs tangle.
+    let tall: Vec<(usize, f32)> = { let mut v: Vec<(usize, f32)> = plan.points.iter().filter(|p| p.name == "hips").map(|p| (p.frame, p.to.y - b.ground.floor)).collect(); v.sort_by_key(|x| x.0); v };
+    let loose: Vec<f32> = (0..source.len()).map(|f| if held[f] { 1.0 } else { tall.windows(2).find(|x| f >= x[0].0 && f <= x[1].0 && plan.walls.iter().any(|w| x.iter().any(|k| k.0 >= w.from && k.0 <= w.to))).map_or(0.0, |x| {
+        let u = (f - x[0].0) as f32 / (x[1].0 - x[0].0).max(1) as f32;
+        ((x[0].1 + (x[1].1 - x[0].1) * u) / r.hip_height - TIPTOE[0]).clamp(0.0, TIPTOE[1] - TIPTOE[0]) / (TIPTOE[1] - TIPTOE[0])
+    }) }).collect();
     // A body whose soles are far from the ground climbs, swims, sits or hangs: it is not pulled down. One that lies or kneels is.
     let skins = rest::skins(m, r);
     let stands: Vec<bool> = source.iter().map(|p| { let w = World::of(m, p); b.soles.iter().any(|s| s.lowest(&w) < r.hip_height * 0.1) || !b.soles.is_empty() && skins.iter().any(|s| s.may(&w, r) && s.low(&w).first().is_some_and(|x| x.0 < r.hip_height * 0.1)) }).collect();
@@ -853,10 +867,10 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         if matches!(round, 0 | 1 | 3 | 6) { if let Some(ribs) = ribs { swings = choose_elbows(&b, body, fields.shells, plan, ribs, &now, r, n); } }
         if round % 3 == 0 && round < ROUNDS - 3 && !plan.apart {
             // Where the weight has to be: on a parabola in the air, over the feet on the ground.
-            let (fly, told) = air::flight(m, r, c);
+            let (fly, told) = air::flight(m, r, c, &held);
             notes = told.into_iter().filter(|(t, _)| *t >= plan.before && plan.shown.is_none_or(|l| *t <= plan.before + l)).map(|(t, text)| format!("the flight at {:.2} s {text}", t - plan.before)).collect();
             let mut goals: Vec<(usize, Vec3, f32)> = fly.into_iter().map(|(f, p)| (f, p, 12.0)).collect();
-            for (f, d) in balance::lean(m, r, c).into_iter().enumerate() { if d.length() > 1e-4 * unit { goals.push((f, air::centre(r, &now[f * FINE].w) + d, 4.0)); } }
+            for (f, d) in balance::lean(m, r, c).into_iter().enumerate() { if d.length() > 1e-4 * unit && loose[f] < 1.0 { goals.push((f, air::centre(r, &now[f * FINE].w) + d, 4.0 * (1.0 - loose[f]))); } }
             for g in weight { let g: (usize, Vec3, f32) = g; if !goals.iter().any(|x| x.0 == g.0) { goals.push(g); } }
             weight = goals;
         }
@@ -867,7 +881,8 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         }).collect()).collect();
         let carry: Vec<Vec<f32>> = (0..b.soles.len()).map(|k| (0..n).map(|f| {
             if plan.apart || plan.stands.iter().any(|x| x.foot == b.soles[k].side && f >= x.from && f <= x.to) { return 0.0; }
-            let other = plan.stands.iter().any(|x| x.foot != b.soles[k].side && f >= x.from && f <= x.to);
+            if plan.walls.iter().any(|x| x.foot == b.soles[k].side && f >= x.from && f <= x.to) { return r.hip_height * 0.05; }
+            let other = plan.stands.iter().any(|x| x.foot != b.soles[k].side && f >= x.from && f <= x.to) || loose[f] > 0.5;
             // With nothing standing the slower foot stays down.
             if !flies[f] && !other && speed.iter().enumerate().any(|(j, s)| j != k && s[f] * 1.3 > speed[k][f]) { return 0.0; }
             r.hip_height * 0.05 * ((speed[k][f] - 0.06) / 0.22).clamp(0.0, 1.0)
@@ -997,9 +1012,9 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     let (v, to) = (w.rot(*bone) * axis, *was * axis);
                     for a in AXES { let mut row = st.row(); st.turn(&mut row, *bone, v, a, 99); sum.add(&row, (to - v).dot(a), 3.0 * weight, 0.0); }
                 } }
-                if !flies[f] && stands[f] && !plan.stands.iter().any(|x| f >= x.from && f <= x.to) && !told.iter().any(|x| x.weight > 0.5) {
+                if !flies[f] && stands[f] && !plan.stands.iter().any(|x| f >= x.from && f <= x.to) && loose[f] < 1.0 && !told.iter().any(|x| x.weight > 0.5) {
                     let sole = b.soles.iter().enumerate().filter(|(k, _)| carry[*k][f] <= 0.0).flat_map(|(_, s)| s.points()).map(|(bone, p)| { let x = w.m[bone].transform_point3(p); (x.y - b.ground.at(x), bone, x) }).min_by(|a, b| a.0.total_cmp(&b.0));
-                    if let Some((y, bone, x)) = sole.into_iter().chain(lowest).min_by(|a, b| a.0.total_cmp(&b.0)) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, -y, 12.0 / unit, 0.0); }
+                    if let Some((y, bone, x)) = sole.into_iter().chain(lowest).min_by(|a, b| a.0.total_cmp(&b.0)) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, -y, 12.0 * (1.0 - loose[f]) / unit, 0.0); }
                 }
                 for l in &b.limbs {
                     if let Some((x, bone)) = l.skin.iter().map(|s| (w.m[s.bone].transform_point3(s.at), s.bone)).min_by(|a, b| a.0.y.total_cmp(&b.0.y)).filter(|x| x.0.y < b.ground.floor) { let mut row = st.row(); st.point(&mut row, bone, x, Vec3::Y); sum.add(&row, b.ground.floor - x.y, 15.0 / unit, 0.0); }
@@ -1054,6 +1069,7 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
                     }
                 }
                 for x in &b.ranges {
+                    if x.roll && plan.walls.is_empty() { continue; }
                     let over = x.over(w);
                     if over <= 0.0 { continue; }
                     let (v, home) = x.now(w);
@@ -1229,6 +1245,18 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
         // In a motion the check tells how far it stays away, moment by moment.
         if far > 4.0 && l.hangs.is_none() && (plan.apart || !l.far) { told.push(l.hand); notes.push(format!("the arm is {far:.0} cm too short for the place it should touch {}: lean that way", if plan.apart { format!("in pose {from}") } else { format!("at {:.2} s", *from as f32 / c.fps) })); }
     }
+    // A key is looked at together with the stretch that goes on from it: what a foot does between two keys is seen as well as what it does in them.
+    for x in plan.walls.iter().filter(|x| x.from < x.to || !plan.walls.iter().any(|y| y.foot == x.foot && y.from < y.to && x.from >= y.from && x.from <= y.to)) {
+        let Some(s) = b.soles.iter().find(|s| s.side == x.foot) else { continue };
+        let (bone, name) = (s.limb[2], if x.foot == 0 { "foot.l" } else { "foot.r" });
+        let at: Vec<(Vec3, f32)> = c.frames[x.from..=x.to].iter().map(|p| { let w = World::of(m, p); (s.ball_at(&w), (w.rot(bone) * (rest.rot(bone).inverse() * Vec3::Y)).angle_between(x.away).to_degrees()) }).collect();
+        let when = |f: usize| if plan.apart { format!("in pose {}", x.from + f) } else { format!("at {:.2} s", (x.from + f) as f32 / c.fps) };
+        let long = (at.len() - 1).max(1) as f32;
+        let (f, far) = at.iter().enumerate().map(|(f, p)| (f, p.0.distance(at[0].0.lerp(at[at.len() - 1].0, f as f32 / long)))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
+        if far > 0.03 * unit { notes.push(format!("{name} {} is {:.0} cm off its place on the wall: move the hips a little in the keys around it", when(f), far / r.metre * 100.0)); }
+        let (f, off) = at.iter().enumerate().map(|(f, p)| (f, p.1)).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
+        if off > 20.0 { notes.push(format!("{name} {} does not lie flat on the wall, {off:.0} degrees off: no ankle turns that far, the leg has to reach over to it, so move the hips further from the wall", when(f))); }
+    }
     for p in &plan.points {
         let when = if plan.apart { format!("in pose {}", p.frame) } else { format!("at {:.2} s", p.frame as f32 / c.fps) };
         let far = World::of(m, &c.frames[p.frame]).m[p.bone].transform_point3(p.at).distance(p.to);
@@ -1373,6 +1401,8 @@ fn why(m: &Model, r: &Rig, b: &Body1, fields: &Fields, plan: &Plan, w: &World, s
 
 /// It ends by itself when nothing moves any more, after 25 to 40 of them.
 const ROUNDS: usize = 40;
+/// How high the pelvis comes when somebody stands on the toes, counted from where it is on flat feet: easily, and at the very most.
+const TIPTOE: [f32; 2] = [1.02, 1.06];
 const SWING: f32 = 0.7;
 /// So much harder than the recorded person an arm may be thrown about before that counts, per second and second: a lively gesture has as much.
 const ROUGH: f32 = 22.0;
@@ -1546,7 +1576,8 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
             let (Some(f), Some(s)) = (f, soles.iter().find(|s| s.side == i)) else { continue };
             let (ball, heel) = (s.ball_at(&rest), s.heel_at(&rest));
             let long = Vec3::new(ball.x - heel.x, 0.0, ball.z - heel.z).length();
-            let way = turn * Quat::from_rotation_y(f.yaw.to_radians()) * Vec3::Z;
+            let tipped = turn * f.turn();
+            let (way, tip) = (tipped * Vec3::Z, turn * f.tip());
             let mid = place([f.at[0], 0.0, f.at[1]]) + Vec3::Y * f.up * k;
             let mut at = mid + way * long * 0.5;
             if f.stands() {
@@ -1556,10 +1587,11 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
             if f.stands() { p.heels[i].push((frame, long * raise.sin().max(0.0))); }
             let bone = s.limb[2];
             let name = if i == 0 { "foot.l" } else { "foot.r" };
-            p.points.push(Point { frame, bone, at: s.ball, to: Vec3::new(at.x, at.y - floor + ball.y, at.z), weight: 30.0, slack: 0.0, name: name.into() });
+            p.points.push(Point { frame, bone, at: s.ball, to: Vec3::new(at.x, at.y - floor + ball.y, at.z) + tip * (ball.y - floor), weight: 30.0, slack: 0.0, name: name.into() });
             let back = at - way * long * raise.cos();
-            p.points.push(Point { frame, bone, at: s.heel, to: Vec3::new(back.x, at.y - floor + heel.y + long * raise.sin(), back.z), weight: 15.0, slack: 0.0, name: String::new() });
-            p.axes.push(Axis { frame, bone, at: local(bone, turn * Vec3::X), to: turn * Quat::from_rotation_y(f.yaw.to_radians()) * Vec3::X, weight: 3.0 });
+            p.points.push(Point { frame, bone, at: s.heel, to: Vec3::new(back.x, at.y - floor + heel.y + long * raise.sin(), back.z) + tip * (heel.y - floor + long * raise.sin()), weight: 15.0, slack: 0.0, name: String::new() });
+            p.axes.push(Axis { frame, bone, at: local(bone, turn * Vec3::X), to: tipped * Vec3::X, weight: 3.0 });
+            if f.side != 0.0 && !f.stands() { p.walls.push(Wall { foot: i, from: frame, to: frame, away: tipped * Quat::from_rotation_x(raise) * Vec3::Y }); }
         }
     }
     // The same place in two keys in a row keeps a hand there, as it keeps a foot. The pelvis of somebody who sits, kneels or only stands
@@ -1569,6 +1601,23 @@ pub fn plan(m: &Model, r: &Rig, keys: &[Key], marks: &[usize], start: Vec3, thin
         let still = role == "hips";
         if Vec3::from(a).distance(b.into()) > if still { 0.025 } else { 0.05 } { continue; }
         for frame in at[0] + 1..at[1] { let u = (frame - at[0]) as f32 / (at[1] - at[0]) as f32; p.points.push(Point { frame, bone, at: Vec3::ZERO, to: place(a).lerp(place(b), u), weight: if still { 16.0 } else { 10.0 }, slack: if still { 0.015 * k } else { 0.0 }, name: String::new() }); }
+    } } }
+    // A foot that lies against a wall on the same spot in both keys stays there as well. One that is only held in the air goes on as it always did.
+    if !apart { for (x, at) in keys.windows(2).zip(marks.windows(2)) { for (foot, name, a, b) in [(0, "foot.l", x[0].foot_l, x[1].foot_l), (1, "foot.r", x[0].foot_r, x[1].foot_r)] {
+        let (Some(a), Some(b)) = (a, b) else { continue };
+        if a.side == 0.0 || b.side == 0.0 || a.stands() || b.stands() || Vec3::new(a.at[0], a.up, a.at[1]).distance(Vec3::new(b.at[0], b.up, b.at[1])) > 0.03 { continue; }
+        // The ball of the foot, and the heel right behind it.
+        let pair = |f: usize| { let i = p.points.iter().position(|p| p.frame == f && p.name == name)?; Some([i, i + 1].map(|i| (p.points[i].bone, p.points[i].at, p.points[i].to))) };
+        let (Some(from), Some(to)) = (pair(at[0]), pair(at[1])) else { continue };
+        let bone = from[0].0;
+        let across = |f: usize| p.axes.iter().find(|a| a.frame == f && a.bone == bone).map(|a| (a.at, a.to));
+        let breadth = across(at[0]).zip(across(at[1]));
+        if let Some(w) = p.walls.iter().find(|w| w.foot == foot && w.from == at[0]).cloned() { p.walls.push(Wall { to: at[1], ..w }); }
+        for frame in at[0] + 1..at[1] {
+            let u = (frame - at[0]) as f32 / (at[1] - at[0]) as f32;
+            if let Some(((at, a), (_, b))) = breadth { p.axes.push(Axis { frame, bone, at, to: a.lerp(b, u).normalize_or(a), weight: 3.0 }); }
+            for ((a, b), weight) in from.iter().zip(&to).zip([20.0, 10.0]) { p.points.push(Point { frame, bone: a.0, at: a.1, to: a.2.lerp(b.2, u), weight, slack: 0.0, name: String::new() }); }
+        }
     } } }
     // And it goes on pointing where both say it points.
     let mut plan_axes: Vec<Axis> = Vec::new();
@@ -1728,6 +1777,41 @@ mod tests {
         assert!(at(0).distance(at(60)) < 1e-3, "{} m apart", at(0).distance(at(60)));
         let (last, first) = (at(60) - at(59), at(1) - at(0));
         assert!((last - first).length() < 0.012, "over the seam the hand changes its speed by {} m in a frame", (last - first).length());
+    }
+
+    /// While one foot is on a wall and the other one swings, nothing stands on the ground, and nothing has to: neither of them is pulled down to it.
+    #[test]
+    fn a_foot_on_a_wall_carries_the_body() {
+        // The last ones are the key of the guide and the heights of the pelvis around it: legs that hardly reach the ground tangled there.
+        for (body, up, hips) in [("person", 0.5, 1.05), ("man", 0.5, 1.05), ("man", 0.8, 1.05), ("man", 0.6, 1.1), ("person", 0.6, 1.1), ("man", 0.6, 1.08), ("man", 0.6, 1.07)] {
+            let path = std::env::temp_dir().join(format!("untpose-wall-{body}-{up}-{hips}.glb"));
+            demo::write(body, &path).unwrap();
+            let m = Model::load(&path).unwrap();
+            let r = Rig::detect(&m).unwrap();
+            let (c, ..) = act(&m, &r, &format!(r#"[{{"t":0,"hips":[0,1.0,0],"foot.l":{{"at":[0.1,0]}},"foot.r":{{"at":[-0.1,0]}}}},{{"t":0.5,"hips":[0,{hips},0],"foot.l":{{"at":[0.4,0.1],"up":{up},"side":90}}}},{{"t":0.8,"hips":[0,{hips},0],"foot.l":{{"at":[0.4,0.1],"up":{up},"side":90}}}},{{"t":1.2,"hips":[0,1.0,0.3],"foot.l":{{"at":[0.1,0.3]}},"foot.r":{{"at":[-0.1,0.3]}}}}]"#));
+            let sole = feet::soles(&m, &r).into_iter().find(|s| s.side == 0).unwrap();
+            let at: Vec<Vec3> = (15..=24).map(|f| sole.ball_at(&World::of(&m, &c.frames[f]))).collect();
+            let far = at.iter().map(|p| p.distance(at[0])).fold(0.0, f32::max) / r.metre;
+            assert!(far < 0.04, "{body}, {up} m up, pelvis at {hips}: the foot wanders {far:.3} m on the wall");
+        }
+    }
+
+    /// Running along a wall, a push off it: the sole lies on what is beside the body, and stays there while both keys say so.
+    #[test]
+    fn a_sole_lies_flat_on_a_wall_beside_the_body() {
+        for (side, x) in [(-90.0f32, -0.34f32), (90.0, 0.34)] {
+            let (m, r) = person("wall");
+            let (near, far) = if x < 0.0 { ("foot.r", "foot.l") } else { ("foot.l", "foot.r") };
+            let (c, ..) = act(&m, &r, &format!(r#"[{{"t":0,"hips":[0,0.97,0]}},{{"t":0.4,"hips":[0,1.0,0],"{near}":{{"at":[{x},0.1],"up":0.5,"side":{side}}},"{far}":{{"at":[{},0]}}}},{{"t":0.6,"hips":[0,1.0,0.05],"{near}":{{"at":[{x},0.1],"up":0.5,"side":{side}}},"{far}":{{"at":[{},0]}}}},{{"t":1.0,"hips":[0,0.97,0]}}]"#, -0.1 * x.signum(), -0.1 * x.signum()));
+            let (bone, rest) = (r.get(near).unwrap(), World::of(&m, &m.rest()));
+            let turn = Quat::from_rotation_y(r.forward.x.atan2(r.forward.z));
+            let up = rest.rot(bone).inverse() * Vec3::Y;
+            let sole = feet::soles(&m, &r).into_iter().find(|s| s.limb[2] == bone).unwrap();
+            let at: Vec<(Vec3, Vec3)> = (12..=18).map(|f| { let w = World::of(&m, &c.frames[f]); (sole.ball_at(&w), w.rot(bone) * up) }).collect();
+            let away = turn * Vec3::X * -x.signum();
+            assert!(at.iter().all(|a| a.1.dot(away) > 0.9), "{near} is {:.0} degrees off the wall", at.iter().map(|a| a.1.dot(away).clamp(-1.0, 1.0).acos()).fold(0.0, f32::max).to_degrees());
+            assert!(at.iter().all(|a| a.0.distance(at[0].0) < 0.03), "{near} wanders {:.3} m on the wall", at.iter().map(|a| a.0.distance(at[0].0)).fold(0.0, f32::max));
+        }
     }
 
     #[test]

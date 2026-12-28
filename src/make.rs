@@ -56,6 +56,11 @@ impl Script {
         let mut keys: Vec<Key> = serde_json::from_value(keys)?;
         if let Some((i, a)) = keys.iter().enumerate().find_map(|(i, k)| Some((i, k.accent.filter(|a| !(0.0..=1.0).contains(a))?))) { return Err(format!("key {i} has the accent {a}, it goes from 0 to 1").into()); }
         if keys.is_empty() && recording.is_none() { return Err("there are no keys".into()); }
+        for (i, k) in keys.iter().enumerate() { for (name, f) in [("foot.l", k.foot_l), ("foot.r", k.foot_r)] {
+            let Some(f) = f.filter(|f| f.side != 0.0) else { continue };
+            if f.side.abs() > 90.0 { return Err(format!("key {i}: {name} has \"side\": {}, it goes from -90 to 90", f.side).into()); }
+            if f.up < 0.05 { return Err(format!("key {i}: {name} is tipped with \"side\" and lies on the floor; \"side\" is for a wall beside the body, and \"up\" says how high on it the foot is, like \"up\": 0.4").into()); }
+        } }
         let thing: Option<prop::Prop> = thing.map(serde_json::from_value).transpose()?;
         if let Some(p) = &thing {
             for (name, x, low, high) in [("length", p.length, 1.0, 400.0), ("radius", p.radius, 0.1, 15.0), ("handle", p.handle, 5.0, 200.0), ("second", p.second.unwrap_or(1.0), 1.0, p.handle.max(p.length))] {

@@ -5,7 +5,10 @@ use glam::Vec3;
 /// How far a bone may turn away from where its neighbour carries it: `from` is that direction seen from the neighbour.
 pub struct Range { pub name: String, pub bone: usize, pub base: usize, pub axis: Vec3, pub from: Vec3, pub most: f32,
     /// How hard it is. A comfortable range is a wish, the end of a joint is not.
-    pub firm: f32 }
+    pub firm: f32,
+    /// How far a foot is rolled over. The check always looks at it; a motion is only held to it where a foot lies on a wall: recorded people
+    /// stay inside it by themselves, and one more wish changes how all the others are met.
+    pub roll: bool }
 
 impl Range {
     /// The direction of the bone and the one it would have at rest, both in the world.
@@ -21,10 +24,11 @@ pub fn ranges(m: &Model, r: &Rig) -> Vec<Range> {
     let w = World::of(m, &m.rest());
     [("hand.l", "forearm.l", 62.0f32, "the left wrist"), ("hand.r", "forearm.r", 62.0, "the right wrist"), ("foot.l", "shin.l", 48.0, "the left ankle"), ("foot.r", "shin.r", 48.0, "the right ankle")].iter().filter_map(|(a, z, most, name)| {
         let (bone, base) = (r.get(a)?, r.get(z)?);
-        // A hand is watched along its length, the trunk and the feet by where they face.
-        let dir = if a.starts_with("hand") { (w.at(bone) - w.at(base)).normalize_or(Vec3::Y) } else { r.forward };
-        Some(Range { name: (*name).to_owned(), bone, base, axis: w.rot(bone).inverse() * dir, from: w.rot(base).inverse() * dir, most: most.to_radians(), firm: HARD })
-    }).chain(["l", "r"].into_iter().flat_map(|s| shoulder(r, &w, s))).chain(back(r, &w)).collect()
+        // A hand is watched along its length, a foot by where it faces, and by its breadth: that is how far it is rolled over and turned in or
+        // out. In thirty-nine recorded pieces it never went further than 56 degrees from the shin, and in 999 moments of a thousand not beyond 48.
+        let ways = if a.starts_with("hand") { vec![((w.at(bone) - w.at(base)).normalize_or(Vec3::Y), *most)] } else { vec![(r.forward, *most), (Vec3::Y.cross(r.forward).normalize_or(Vec3::X), 56.0)] };
+        Some(ways.into_iter().map(move |(dir, most)| (bone, base, dir, most, *name)))
+    }).flatten().map(|(bone, base, dir, most, name)| Range { roll: most == 56.0, name: name.to_owned(), bone, base, axis: w.rot(bone).inverse() * dir, from: w.rot(base).inverse() * dir, most: most.to_radians(), firm: HARD }).chain(["l", "r"].into_iter().flat_map(|s| shoulder(r, &w, s))).chain(back(r, &w)).collect()
 }
 
 /// The upper arm goes nearly everywhere in front and to the side, but not behind the back towards the other side, and not backwards
@@ -37,11 +41,11 @@ fn shoulder(r: &Rig, w: &World, s: &str) -> Vec<Range> {
     let dir = (w.at(end) - w.at(bone)).normalize_or(out);
     let mut all: Vec<Range> = [((0.82, 0.0, 0.57), 104.5f32), ((0.0, -0.45, 0.89), 148.0)].into_iter().map(|((o, u, f), most)| {
         let to = (out * o + Vec3::Y * u + r.forward * f).normalize();
-        Range { name: format!("the {word} shoulder"), bone, base, axis: w.rot(bone).inverse() * dir, from: w.rot(base).inverse() * to, most: most.to_radians(), firm: HARD }
+        Range { roll: false, name: format!("the {word} shoulder"), bone, base, axis: w.rot(bone).inverse() * dir, from: w.rot(base).inverse() * to, most: most.to_radians(), firm: HARD }
     }).collect();
     if let Some(c) = r.get(&format!("clavicle.{s}")) {
         let dir = (w.at(bone) - w.at(c)).normalize_or(out);
-        all.push(Range { name: format!("the {word} collarbone"), bone: c, base, axis: w.rot(c).inverse() * dir, from: w.rot(base).inverse() * dir, most: 45f32.to_radians(), firm: HARD });
+        all.push(Range { roll: false, name: format!("the {word} collarbone"), bone: c, base, axis: w.rot(c).inverse() * dir, from: w.rot(base).inverse() * dir, most: 45f32.to_radians(), firm: HARD });
     }
     all
 }
@@ -58,7 +62,7 @@ const NECK: Bend = Bend { back: 55.0, forward: 55.0, aside: 34.0, twist: 75.0 };
 impl Bend {
     fn ranges(self, w: &World, r: &Rig, name: &str, base: usize, bone: usize) -> Vec<Range> {
         let (up, left) = (Vec3::Y, Vec3::Y.cross(r.forward).normalize_or(Vec3::X));
-        let one = |axis: Vec3, from: Vec3, most: f32| Range { name: name.to_owned(), bone, base, axis: w.rot(bone).inverse() * axis, from: w.rot(base).inverse() * from, most: most.to_radians(), firm: HARD };
+        let one = |axis: Vec3, from: Vec3, most: f32| Range { roll: false, name: name.to_owned(), bone, base, axis: w.rot(bone).inverse() * axis, from: w.rot(base).inverse() * from, most: most.to_radians(), firm: HARD };
         let mid = ((self.forward - self.back) * 0.5).to_radians();
         let mut v = vec![one(up, up * mid.cos() + r.forward * mid.sin(), (self.forward + self.back) * 0.5), one(left, left, self.twist)];
         for s in [left, -left] { v.push(one(up, s, 90.0 + self.aside)); }
@@ -78,7 +82,7 @@ fn back(r: &Rig, w: &World) -> Vec<Range> {
     // An animal carries its back lengthwise.
     if r.legs.len() != 2 {
         for (bone, base, most, name) in [(Some(chest), hips, 48.0f32, "the waist"), (r.get("head"), chest, 68.0, "the neck")] {
-            if let Some(bone) = bone.filter(|b| *b != base) { all.push(Range { name: name.to_owned(), bone, base, axis: w.rot(bone).inverse() * r.forward, from: w.rot(base).inverse() * r.forward, most: most.to_radians(), firm: HARD }); }
+            if let Some(bone) = bone.filter(|b| *b != base) { all.push(Range { roll: false, name: name.to_owned(), bone, base, axis: w.rot(bone).inverse() * r.forward, from: w.rot(base).inverse() * r.forward, most: most.to_radians(), firm: HARD }); }
         }
         return all;
     }
@@ -94,6 +98,25 @@ fn back(r: &Rig, w: &World) -> Vec<Range> {
 mod tests {
     use super::*;
     use glam::Quat;
+
+    /// A foot rolls over sideways only so far, however well its toes still point ahead.
+    #[test]
+    fn an_ankle_does_not_roll_over() {
+        let path = std::env::temp_dir().join("untpose-ankle.glb");
+        crate::demo::write("person", &path).unwrap();
+        let m = Model::load(&path).unwrap();
+        let r = Rig::detect(&m).unwrap();
+        let foot = r.get("foot.l").unwrap();
+        let over = |angle: f32| {
+            let mut p = m.rest();
+            let w = World::of(&m, &p);
+            crate::limb::set_rot(&m, &mut p, &w, foot, Quat::from_axis_angle(r.forward, angle.to_radians()) * w.rot(foot));
+            let w = World::of(&m, &p);
+            ranges(&m, &r).iter().filter(|x| x.name == "the left ankle").map(|x| x.over(&w).to_degrees()).fold(0.0, f32::max)
+        };
+        assert!(over(35.0) < 1.0 && over(-35.0) < 1.0);
+        assert!(over(85.0) > 25.0 && over(-85.0) > 25.0);
+    }
 
     /// People fold forward to pick something up and hardly arch backwards, and no single joint does it alone.
     #[test]

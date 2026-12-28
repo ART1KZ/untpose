@@ -35,13 +35,14 @@ fn arc(h: f32, d: f32, t: f32) -> (f32, f32) {
 }
 
 /// Where the centre of mass has to be in every frame of a flight, and a note for every flight that is far from what gravity allows.
-pub fn flight(m: &Model, r: &Rig, c: &Clip) -> (Vec<(usize, Vec3)>, Vec<(f32, String)>) {
+/// `held` are the frames in which something else than the ground carries the body, a wall for example: there it does not fly.
+pub fn flight(m: &Model, r: &Rig, c: &Clip, held: &[bool]) -> (Vec<(usize, Vec3)>, Vec<(f32, String)>) {
     let soles = feet::soles(m, r);
     let n = c.frames.len();
     if soles.len() < 2 || n < 6 { return (Vec::new(), Vec::new()); }
     let mut goals = Vec::new();
     let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
-    let up = balance::flies(m, r, c);
+    let up: Vec<bool> = balance::flies(m, r, c).into_iter().zip(held).map(|(up, held)| up && !held).collect();
     let mut notes = Vec::new();
     let mut f = 0;
     while f < n {

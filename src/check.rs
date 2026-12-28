@@ -81,7 +81,7 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
         let all: Vec<&joint::Range> = ranges.iter().filter(|x| x.name == name).collect();
         let over: Vec<f32> = w.iter().map(|w| all.iter().map(|x| x.over(w)).fold(0.0, f32::max).to_degrees()).collect();
         let (f, d) = over.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
-        let how = if name == "the waist" { "run fix, or let the hips lean as well: hips_lean in the nearest key" } else { "run fix, or give this hand or head another direction in the nearest key" };
+        let how = if name == "the waist" { "run fix, or let the hips lean as well: hips_lean in the nearest key" } else if name.ends_with("ankle") { "run fix, or turn this foot less in the nearest key, or lean the shin over it" } else { "run fix, or give this hand or head another direction in the nearest key" };
         if d > 12.0 { add(&mut out, "bends too far", name.to_owned(), f, d, "deg past what a human joint does", how, w[f].at(all[0].bone)); if let Some(p) = out.last_mut() { p.frames = over.iter().filter(|o| **o > 6.0).count(); } }
     }
 
@@ -91,7 +91,7 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
     }
 
     // Standing still in the air is no jump: in a jump the body falls.
-    if let Some((f, up, long)) = balance::floating(m, r, c) { add(&mut out, "floats", "the body".into(), f, up * cm, "cm over the ground", "run fix, or lower the hips; ignore it if the body hangs, climbs or sits", r.get("hips").map_or(Vec3::ZERO, |h| w[f].at(h))); if let Some(p) = out.last_mut() { p.frames = long; } }
+    if let Some((f, up, long)) = balance::floating(m, r, c) { add(&mut out, "floats", "the body".into(), f, up * cm, "cm over the ground", "run fix, or lower the hips; ignore it if the body hangs, climbs, sits or runs along a wall", r.get("hips").map_or(Vec3::ZERO, |h| w[f].at(h))); if let Some(p) = out.last_mut() { p.frames = long; } }
 
     // Losing balance for a moment is part of a strike; standing like that is not.
     let (f, d) = balance::lasting(&balance::outside(m, r, c), c.fps);
