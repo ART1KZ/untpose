@@ -14,6 +14,8 @@ pub struct Joint {
 /// Skin of an arm or a leg that must stay out of everything else.
 pub struct Limb {
     pub skin: Vec<Skin>,
+    /// Every part it consists of and which points of the skin are its own: they follow each other.
+    pub parts: Vec<(usize, std::ops::Range<usize>)>,
     /// Where it begins.
     pub root: usize,
 }
@@ -111,8 +113,9 @@ impl Still<'_> {
         let carried = self.b.parts.iter().enumerate().filter(|(_, p)| p.carried).fold(0u128, |x, (i, _)| x | bit(i));
         let mine: u128 = own.iter().fold(if arm { worn } else { self.fields.shells }, |x, p| x | bit(*p));
         let (root, bend) = (self.w.at(c[0]), self.w.at(c[1]));
-        let mut skin = Vec::new();
+        let (mut skin, mut parts) = (Vec::new(), Vec::new());
         for (k, p) in own.iter().copied().chain(held).enumerate() {
+            let first = skin.len();
             let prop = Some(p) == held;
             let sewn = (0..self.b.parts.len()).filter(|q| self.b.sewn[p][*q]).fold(0u128, |s, q| s | bit(q));
             // How deep is still a touch: flesh gives way, hair gives way more, steel does not. A skirt stands off further than at
@@ -166,8 +169,11 @@ impl Still<'_> {
                     part: p,
                 });
             }
+            if skin.len() > first {
+                parts.push((p, first..skin.len()));
+            }
         }
-        Some(Limb { skin, root: c[0] })
+        Some(Limb { skin, parts, root: c[0] })
     }
 
     /// How far a knee or an elbow closes.

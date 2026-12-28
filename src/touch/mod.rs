@@ -330,7 +330,7 @@ impl Body {
             || self.sewn[a][b]
     }
 
-    /// Points of `a` inside the solid `b` in one frame: how deep the deepest one is, and where.
+    /// Points of `a` that are deeper than `limit` inside the solid `b` in one frame: how deep the deepest one is, and where.
     fn into(
         &self,
         a: usize,
@@ -339,6 +339,7 @@ impl Body {
         solids: &[Option<Solid>],
         w: &World,
         unit: f32,
+        limit: f32,
     ) -> Option<(f32, Vec3, usize)> {
         let solid = solids[b].as_ref()?;
         let rest = &self.inside_at_rest[a][b];
@@ -359,62 +360,61 @@ impl Body {
         let touched = part.kind == Kind::Hair && self.parts[b].name.ends_with("hand");
         let skull =
             (0..self.parts.len()).find(|p| self.parts[*p].name.contains("head")).and_then(|p| solids[p].as_ref());
+        let at = |i: usize| {
+            let v = part.verts[i];
+            s[v.0 as usize][v.1 as usize]
+        };
+        // What is in there and may not be. Of the bunches told that all of their points are inside none is asked for itself.
+        let counts = |i: usize, all: bool| {
+            let p = at(i);
+            !rest.get(i).copied().unwrap_or(false)
+                && solid.near(p)
+                && hinge.is_none_or(|h| h.distance(p) >= soft)
+                && (all || solid.holds(p))
+                && !fold.iter().any(|t| t.nearer(p, 0.03 * unit) || t.holds(p))
+                && !(touched && skull.is_some_and(|h| h.nearer(p, 0.045 * unit)))
+        };
         let mut best: Option<(f32, Vec3, usize)> = None;
-        let mut count = 0;
+        let mut inside: Vec<(&[u32], bool)> = Vec::new();
         for bunch in &part.bunches {
-            let (lo, hi) = bunch
-                .iter()
-                .map(|i| {
-                    let v = part.verts[*i as usize];
-                    s[v.0 as usize][v.1 as usize]
-                })
-                .fold((Vec3::MAX, Vec3::MIN), |x, v| (x.0.min(v), x.1.max(v)));
+            let (lo, hi) =
+                bunch.iter().map(|i| at(*i as usize)).fold((Vec3::MAX, Vec3::MIN), |x, v| (x.0.min(v), x.1.max(v)));
             if lo.cmpgt(solid.max).any() || hi.cmplt(solid.min).any() {
                 continue;
             }
             // Where no surface comes near a bunch of points, all of them are on the same side of it, and one answer is enough.
             let (mid, far) = ((lo + hi) * 0.5, (hi - lo).length() * 0.5);
-            let side = if bunch.len() < 3 || solid.nearer(mid, far * 1.05 + 1e-4 * unit) {
-                None
+            let wide = far * 1.05 + 1e-4 * unit;
+            let all = if bunch.len() < 3 || solid.nearer(mid, wide) {
+                false
             } else {
                 match solid.wraps(mid) {
-                    x if x < 0.25 => Some(false),
-                    x if x > 0.75 => Some(true),
-                    _ => None,
+                    x if x < 0.25 => continue,
+                    x => x > 0.75,
                 }
             };
-            if side == Some(false) {
+            inside.push((bunch, all));
+            // Most of them are so near the surface that none can be deeper than it may be. To know that is much cheaper than to know who is inside.
+            if solid.nearer(mid, limit - wide) {
                 continue;
             }
             for i in bunch {
-                let i = *i as usize;
-                if rest.get(i).copied().unwrap_or(false) {
-                    continue;
-                }
-                let v = part.verts[i];
-                let p = s[v.0 as usize][v.1 as usize];
-                if !solid.near(p) || hinge.is_some_and(|h| h.distance(p) < soft) || side.is_none() && !solid.holds(p) {
-                    continue;
-                }
-                if fold.iter().any(|t| t.nearer(p, 0.03 * unit) || t.holds(p)) {
-                    continue;
-                }
-                if touched && skull.is_some_and(|h| h.nearer(p, 0.045 * unit)) {
-                    continue;
-                }
-                count += 1;
+                let (i, p) = (*i as usize, at(*i as usize));
                 // Only the deepest one has to be known exactly.
-                if best.is_some_and(|b| solid.nearer(p, b.0)) {
+                if solid.nearer(p, best.map_or(limit, |b| b.0)) || !counts(i, all) {
                     continue;
                 }
                 let d = solid.depth(p);
-                if best.is_none_or(|b| d > b.0 || d == b.0 && i > b.2) {
+                if d > limit && best.is_none_or(|b| d > b.0 || d == b.0 && i > b.2) {
                     best = Some((d, p, i));
                 }
             }
         }
         // One stray point is noise of the mesh, three are a hole somebody sees.
-        best.filter(|_| count >= 3)
+        let many = |_: &(f32, Vec3, usize)| {
+            inside.iter().flat_map(|(b, all)| b.iter().filter(|i| counts(**i as usize, *all))).nth(2).is_some()
+        };
+        best.filter(many)
     }
 
     /// A folded knee presses calf into thigh deeper than an arm presses into the side.
@@ -768,38 +768,32 @@ impl Body {
                 if a == b || self.forgiven(a, b) {
                     continue;
                 }
-                if l.solids[b]
-                    .as_ref()
-                    .is_some_and(|x| x.min.cmple(l.boxes[a].1).all() && x.max.cmpge(l.boxes[a].0).all())
-                    && let Some((d, at, i)) = self.into(a, b, &l.skin, &l.solids, &l.w, unit)
-                {
-                    // Flesh gives way a little; hair, cloth and steel do not.
-                    let flesh = self.parts[a].kind == Kind::Solid;
-                    let limit = match (flesh, self.joined[a][b]) {
-                        (true, true) if !self.trunk(a) && !self.trunk(b) => 0.05,
-                        (true, true) => 0.035,
-                        (true, false) => 0.012,
-                        _ => 0.007,
-                    } * unit
-                        + if flesh { self.gives(a, b) } else { 0.0 };
-                    if d > limit {
-                        found.push(Hit {
-                            a,
-                            b,
-                            frame: 0,
-                            depth: d,
-                            frames: 1,
-                            seen: Vec::new(),
-                            at,
-                            how: "goes into",
-                            bone: {
-                                let v = self.parts[a].verts[i];
-                                let mesh = &m.meshes[v.0 as usize];
-                                mesh.bone_at(v.1 as usize)
-                            },
-                        });
-                    }
+                let meet = |x: &Solid| x.min.cmple(l.boxes[a].1).all() && x.max.cmpge(l.boxes[a].0).all();
+                if !l.solids[b].as_ref().is_some_and(meet) {
+                    continue;
                 }
+                // Flesh gives way a little; hair, cloth and steel do not.
+                let flesh = self.parts[a].kind == Kind::Solid;
+                let limit = match (flesh, self.joined[a][b]) {
+                    (true, true) if !self.trunk(a) && !self.trunk(b) => 0.05,
+                    (true, true) => 0.035,
+                    (true, false) => 0.012,
+                    _ => 0.007,
+                } * unit
+                    + if flesh { self.gives(a, b) } else { 0.0 };
+                let Some((d, at, i)) = self.into(a, b, &l.skin, &l.solids, &l.w, unit, limit) else { continue };
+                let v = self.parts[a].verts[i];
+                found.push(Hit {
+                    a,
+                    b,
+                    frame: 0,
+                    depth: d,
+                    frames: 1,
+                    seen: Vec::new(),
+                    at,
+                    how: "goes into",
+                    bone: m.meshes[v.0 as usize].bone_at(v.1 as usize),
+                });
             }
         }
         found
