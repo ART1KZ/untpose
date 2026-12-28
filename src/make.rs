@@ -393,6 +393,22 @@ mod tests {
         }
     }
 
+    /// On hands and knees the shins stick up behind the body, and the feet, crossed there, change places. They stay as the recorded person has them. They
+    /// were taken for a step, and each part of a leg had a side of its own: a thigh that was not across the other foot sent it out while the shins were
+    /// held crossed, and one leg went around the other and under the body.
+    #[test]
+    fn feet_crossed_in_the_air_stay_crossed() {
+        for (who, from, to) in [("person", 4.6, 7.0), ("man", 4.6, 7.0), ("man", 4.0, 6.2)] {
+            let (m, r, made) = played_by(who, &format!("in-the-air-{from}"), &format!(r#"{{"recording":{{"file":"people:collapsing","from":{from},"to":{to}}}}}"#));
+            let [hips, feet] = ["thigh", "foot"].map(|x| ["l", "r"].map(|s| r.roles[format!("{x}.{s}").as_str()]));
+            let apart = |p: &Pose| { let w = World::of(&m, p); let left = w.at(hips[0]) - w.at(hips[1]); (w.at(feet[0]) - w.at(feet[1])).dot(Vec3::new(left.x, 0.0, left.z).normalize()) / r.metre };
+            // From 5.2 to 5.6 s the left foot of the person is 9 to 14 cm to the right of the other one.
+            let [a, z] = [5.2, 5.6].map(|t: f32| ((t - from) * made.clip.fps).round() as usize);
+            let far = made.clip.frames[a..=z].iter().map(apart).fold(f32::MIN, f32::max);
+            assert!(far < 0.03, "{who} from {from} s: the left foot comes out {far:.2} m to the left of the right one");
+        }
+    }
+
     /// Who is set down on a bench over a recording that stands bends the knees on the way and stays there from key to key.
     #[test]
     fn who_is_told_to_sit_does_not_stand_up_between_the_keys() {
