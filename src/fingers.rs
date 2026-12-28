@@ -152,10 +152,7 @@ mod tests {
     /// The back of a neck: a soft hand lies around it, no finger sticks out behind it and none goes into it.
     #[test]
     fn soft_fingers_close_around_a_neck() {
-        let path = std::env::temp_dir().join(format!("untpose-neck-{}.glb", std::process::id()));
-        crate::demo::write("person", &path).unwrap();
-        let m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
+        let (m, r) = crate::demo::body("person");
         let body = Body::of(&m, &r);
         let fields = Fields::of(&m, &r, &body);
         let k: Vec<crate::solve::Key> = serde_json::from_str(r#"[{"t":0,"touch.r":"nape","grip.r":"soft"}]"#).unwrap();
@@ -194,10 +191,7 @@ mod tests {
 
     #[test]
     fn fingers_of_a_fist_open_on_a_board() {
-        let path = std::env::temp_dir().join("untpose-give-way.glb");
-        crate::demo::write("person", &path).unwrap();
-        let mut m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
+        let (mut m, r) = crate::demo::body("person");
         let h = Hand::of(&m, &r, 'l').unwrap();
         let w = World::of(&m, &m.rest());
         // A thick board right under the palm of the left hand, which is held out to the side.

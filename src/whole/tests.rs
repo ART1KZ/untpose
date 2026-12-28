@@ -3,14 +3,6 @@ use super::*;
 use crate::{check, demo, feet, room::Ground, script, solve::Key};
 use glam::Quat;
 
-fn person(name: &str) -> (Model, Rig) {
-    let path = std::env::temp_dir().join(format!("untpose-{name}.glb"));
-    demo::write("person", &path).unwrap();
-    let m = Model::load(&path).unwrap();
-    let r = Rig::detect(&m).unwrap();
-    (m, r)
-}
-
 fn act(m: &Model, r: &Rig, keys: &str) -> (Clip, Vec<String>, Body) {
     let s = script::Script::parse(keys.as_bytes()).unwrap();
     let poses = crate::fill::solve_keys(&s.keys);
@@ -44,7 +36,7 @@ fn act(m: &Model, r: &Rig, keys: &str) -> (Clip, Vec<String>, Body) {
 
 #[test]
 fn a_hand_told_to_pass_through_the_head_goes_around_it() {
-    let (m, r) = person("head");
+    let (m, r) = demo::body("person");
     // Straight from one ear to the other.
     let (c, _, body) = act(
         &m,
@@ -66,7 +58,7 @@ fn a_hand_told_to_pass_through_the_head_goes_around_it() {
 
 #[test]
 fn hands_and_feet_reach_what_is_possible_and_say_what_is_not() {
-    let (m, r) = person("reach");
+    let (m, r) = demo::body("person");
     let (c, notes, _) = act(
         &m,
         &r,
@@ -82,7 +74,7 @@ fn hands_and_feet_reach_what_is_possible_and_say_what_is_not() {
 
 #[test]
 fn nobody_bends_double_because_an_arm_is_short() {
-    let (mut m, r) = person("short");
+    let (mut m, r) = demo::body("person");
     for x in ["forearm.l", "hand.l", "forearm.r", "hand.r"] {
         m.nodes[r.get(x).unwrap()].rest.t *= 0.6;
     }
@@ -101,7 +93,7 @@ fn nobody_bends_double_because_an_arm_is_short() {
 /// As recorded people have it: nearly straight, a little away from the body, and plumb although the trunk leans.
 #[test]
 fn an_arm_that_hangs_hangs_from_the_shoulder() {
-    let (m, r) = person("hangs");
+    let (m, r) = demo::body("person");
     let key = |t: f32, lean: f32| {
         format!(
             r#"{{"t":{t},"hips":[0,0.98,0],"chest_lean":{lean},"touch.l":"rest","touch.r":"rest","foot.l":{{"at":[0.1,0]}},"foot.r":{{"at":[-0.1,0]}}}}"#
@@ -127,7 +119,7 @@ fn an_arm_that_hangs_hangs_from_the_shoulder() {
 /// The brain likes to wander off between two keys that say the same: somebody who sits has to stay on the seat.
 #[test]
 fn the_same_pelvis_in_two_keys_stays() {
-    let (m, r) = person("seat");
+    let (m, r) = demo::body("person");
     let key = r#""hips":[0,0.55,0],"hips_lean":0,"foot.l":{"at":[0.1,0.35]},"foot.r":{"at":[-0.1,0.35]}"#;
     let k: Vec<Key> = serde_json::from_str(&format!("[{{\"t\":0,{key}}},{{\"t\":1,{key}}}]")).unwrap();
     let (mo, _) = crate::fill::fill(
@@ -186,7 +178,7 @@ fn a_heel_goes_from_key_to_key() {
 /// The last frame is the first one, and the body goes over the seam as fast as it came to it.
 #[test]
 fn a_loop_has_no_seam() {
-    let (m, r) = person("round");
+    let (m, r) = demo::body("person");
     let text = r#"{"loop":2.0,"keys":[{"t":0,"hips":[0.03,0.98,0],"hand.r":[-0.2,1.2,0.3],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}},{"t":1.0,"hips":[-0.04,0.95,0],"hand.r":[-0.25,1.0,0.25],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}}]}"#;
     let s = script::Script::parse(text.as_bytes()).unwrap();
     assert!(s.round && s.keys.len() == 3 && s.keys[2].t == 2.0 && s.keys[2].hand_r == s.keys[0].hand_r);
@@ -238,10 +230,7 @@ fn a_foot_on_a_wall_carries_the_body() {
         ("man", 0.6, 1.08),
         ("man", 0.6, 1.07),
     ] {
-        let path = std::env::temp_dir().join(format!("untpose-wall-{body}-{up}-{hips}.glb"));
-        demo::write(body, &path).unwrap();
-        let m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
+        let (m, r) = crate::demo::body(body);
         let (c, ..) = act(
             &m,
             &r,
@@ -260,7 +249,7 @@ fn a_foot_on_a_wall_carries_the_body() {
 #[test]
 fn a_sole_lies_flat_on_a_wall_beside_the_body() {
     for (side, x) in [(-90.0f32, -0.34f32), (90.0, 0.34)] {
-        let (m, r) = person("wall");
+        let (m, r) = demo::body("person");
         let (near, far) = if x < 0.0 { ("foot.r", "foot.l") } else { ("foot.l", "foot.r") };
         let (c, ..) = act(
             &m,
@@ -297,7 +286,7 @@ fn a_sole_lies_flat_on_a_wall_beside_the_body() {
 
 #[test]
 fn the_same_place_in_two_keys_keeps_a_hand_there() {
-    let (m, r) = person("hold");
+    let (m, r) = demo::body("person");
     let (c, ..) = act(
         &m,
         &r,
@@ -399,7 +388,7 @@ fn any_thing_can_be_held() {
         }
     }
     let out: Vec<String> = all.par_iter().map(|(n, rings, tilt, x, side)| {
-        let (mut m, r) = person(&format!("grid{n}{tilt}{}", std::process::id()));
+        let (mut m, r) = demo::body("person");
         demo::hang(&mut m, &r, rings, *tilt, Vec3::new(*x, 0.08, 0.2));
         let r = Rig::detect(&m).unwrap();
         let (h, l) = if *side > 0.0 { ("l", "r") } else { ("r", "l") };
@@ -424,7 +413,7 @@ fn hands_stay_on_a_thing_whatever_it_is_and_whoever_plays_it() {
         ("lute of a left-handed player", lute, -62.0, 0.12, 0.6, 0.78, "r", "l"),
         ("bar", bar, 90.0, 0.0, 0.7, 0.85, "l", "r"),
     ] {
-        let (mut m, r) = person(&format!("thing{tilt}{x}"));
+        let (mut m, r) = demo::body("person");
         demo::hang(&mut m, &r, rings, tilt, Vec3::new(x, 0.08, 0.2));
         let r = Rig::detect(&m).unwrap();
         let key = |t: f32, sway: f32, u: f32| {
@@ -452,7 +441,7 @@ fn hands_stay_on_a_thing_whatever_it_is_and_whoever_plays_it() {
 
 #[test]
 fn a_straight_arm_does_not_wind_up_the_back() {
-    let (m, r) = person("windup");
+    let (m, r) = demo::body("person");
     // Both elbows are bent a little the wrong way, as in a bad recording. Nothing else is wrong with this body.
     let mut p = m.rest();
     for side in ["l", "r"] {
@@ -477,7 +466,7 @@ fn a_straight_arm_does_not_wind_up_the_back() {
 
 #[test]
 fn arms_give_way_to_legs() {
-    let (m, r) = person("yield");
+    let (m, r) = demo::body("person");
     // Both arms hang so far inwards that the hands are in the thighs. Alike on both sides, so nothing else moves the legs.
     let mut p = m.rest();
     let at = |p: &Pose, x: &str| World::of(&m, p).at(r.get(x).unwrap());
@@ -516,7 +505,7 @@ fn arms_give_way_to_legs() {
 
 #[test]
 fn a_standing_foot_does_not_slide() {
-    let (m, r) = person("feet");
+    let (m, r) = demo::body("person");
     let (c, ..) = act(
         &m,
         &r,

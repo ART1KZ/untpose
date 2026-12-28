@@ -7,6 +7,7 @@ use crate::{
 };
 use glam::{Quat, Vec3};
 use rayon::prelude::*;
+use std::collections::HashMap;
 
 /// The body, what it should do, and everything the source tells about it.
 pub struct Setup<'a> {
@@ -112,7 +113,7 @@ impl<'a> Setup<'a> {
                 on.iter().map(|x| (skins[x.skin].bone, w.rot(skins[x.skin].bone), x.weight)).collect()
             })
             .collect();
-        let own_side = own_side(r, &b, &source.iter().map(|p| World::of(m, p)).collect::<Vec<_>>());
+        let own_side = own_side(r, &b, plan, &source.iter().map(|p| World::of(m, p)).collect::<Vec<_>>());
         let rest = World::of(m, &m.rest());
         let height: Vec<(f32, f32)> = b.soles.iter().map(|s| (s.ball_at(&rest).y, s.heel_at(&rest).y)).collect();
         let long = if plan.apart { 0.0 } else { (0.17 * c.fps).powi(4) as f64 };
@@ -216,38 +217,56 @@ impl<'a> Setup<'a> {
     }
 }
 
-/// Whether a part of one leg goes past the other leg on the side of its own hip. Thighs always do. The rest does until the source has it across, and
-/// also then where a foot overtakes the other one: on a catwalk it comes down beyond the middle, and still the leg swings around on its own side.
-fn own_side(r: &Rig, b: &Figure, w: &[World]) -> Vec<Vec<bool>> {
+/// Whether two parts of two legs go past each other each on the side of its own hip, for every pair of `beside` and every frame. Thighs always do.
+fn own_side(r: &Rig, b: &Figure, plan: &Plan, source: &[World]) -> Vec<Vec<bool>> {
+    let mut legs: HashMap<[usize; 2], Vec<bool>> = HashMap::new();
     b.beside
         .iter()
-        .map(|&((p, q), [hip, other], thighs)| {
-            let out = |w: &World| (w.at(hip) - w.at(other)).normalize_or(Vec3::X);
-            let line = |w: &World, q: usize| {
-                b.sticks[q].map(|(bone, end)| [w.at(bone), w.m[bone].transform_point3(end)].map(|x| x.dot(out(w))))
-            };
-            let clear: Vec<f32> = w
-                .iter()
-                .map(|w| {
-                    line(w, p).zip(line(w, q)).map_or(f32::MIN, |(x, y)| (x[0].min(x[1]) - y[0].max(y[1])) / b.unit)
-                })
-                .collect();
-            let foot = |hip: usize| {
-                r.legs.iter().find(|l| l.bones[0] == hip).and_then(|l| l.bones.last()).copied().unwrap_or(hip)
-            };
-            let ahead: Vec<f32> = w
-                .iter()
-                .map(|w| (w.at(foot(hip)) - w.at(foot(other))).dot(Vec3::Y.cross(out(w)).normalize_or_zero()) / b.unit)
-                .collect();
-            let past: Vec<(usize, usize)> = feet::overtakes(&ahead, 0.02)
-                .into_iter()
-                .filter(|(a, z)| clear[*a..=*z].iter().all(|x| *x > -feet::ASTRIDE))
-                .collect();
-            (0..w.len())
-                .map(|f| thighs || clear[f] > -feet::CROSSED || past.iter().any(|(a, z)| (*a..=*z).contains(&f)))
-                .collect()
+        .map(|&(_, hips, thighs)| {
+            if thighs {
+                vec![true; source.len()]
+            } else {
+                legs.entry(hips).or_insert_with(|| leg_past_leg(r, b, plan, source, hips)).clone()
+            }
         })
         .collect()
+}
+
+/// Below the thighs a leg has one side, whatever part of it is meant: its own until the source has any of it across the other leg. A foot that overtakes
+/// one that somebody stands on stays on its own side also then: on a catwalk it comes down beyond the middle, and still the leg swings around the other
+/// one. Feet that change places in the air, behind somebody on hands and knees, take no step.
+fn leg_past_leg(r: &Rig, b: &Figure, plan: &Plan, source: &[World], hips: [usize; 2]) -> Vec<bool> {
+    let out = |w: &World| (w.at(hips[0]) - w.at(hips[1])).normalize_or(Vec3::X);
+    let line = |w: &World, q: usize| {
+        b.sticks[q].map(|(bone, end)| [w.at(bone), w.m[bone].transform_point3(end)].map(|x| x.dot(out(w)) / b.unit))
+    };
+    // How far the part that is furthest across is on its own side.
+    let clear = |w: &World| {
+        b.beside
+            .iter()
+            .filter(|x| !x.2 && x.1 == hips)
+            .filter_map(|x| {
+                let (p, q) = (line(w, x.0.0)?, line(w, x.0.1)?);
+                Some(p[0].min(p[1]) - q[0].max(q[1]))
+            })
+            .fold(f32::MAX, f32::min)
+    };
+    let clear: Vec<f32> = source.iter().map(clear).collect();
+    let foot =
+        |hip: usize| r.legs.iter().find(|l| l.bones[0] == hip).and_then(|l| l.bones.last()).copied().unwrap_or(hip);
+    let feet = hips.map(foot);
+    let ahead: Vec<f32> = source
+        .iter()
+        .map(|w| (w.at(feet[0]) - w.at(feet[1])).dot(Vec3::Y.cross(out(w)).normalize_or_zero()) / b.unit)
+        .collect();
+    let bears = |a: usize, z: usize| {
+        plan.stands.iter().any(|x| x.from <= z && x.to >= a) || plan.walls.iter().any(|x| x.from <= z && x.to >= a)
+    };
+    let past: Vec<(usize, usize)> = feet::overtakes(&ahead, 0.02)
+        .into_iter()
+        .filter(|(a, z)| bears(*a, *z) && clear[*a..=*z].iter().all(|x| *x > -feet::ASTRIDE))
+        .collect();
+    (0..source.len()).map(|f| clear[f] > -feet::CROSSED || past.iter().any(|(a, z)| (*a..=*z).contains(&f))).collect()
 }
 
 /// How hard every arm is thrown about, frame by frame. An arm on a body thicker than that of the recorded person is pushed out here and let in there, and

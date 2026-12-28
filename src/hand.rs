@@ -476,10 +476,7 @@ mod tests {
 
     #[test]
     fn one_finger_bends_and_the_others_stay() {
-        let path = std::env::temp_dir().join("untpose-fingers.glb");
-        crate::demo::write("person", &path).unwrap();
-        let m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
+        let (m, r) = crate::demo::body("person");
         for s in ['l', 'r'] {
             let h = Hand::of(&m, &r, s).unwrap();
             let tips = |wish: &str| {
@@ -513,12 +510,9 @@ mod tests {
 
     #[test]
     fn a_hand_drawn_half_closed_makes_the_same_shapes() {
-        let path = std::env::temp_dir().join("untpose-curled.glb");
-        crate::demo::write("person", &path).unwrap();
-        let m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
+        let (m, r) = crate::demo::body("person");
         // The same body, but its author let the fingers hang: twenty degrees in every joint.
-        let mut k = Model::load(&path).unwrap();
+        let (mut k, _) = crate::demo::body("person");
         let open = Hand::of(&m, &r, 'l').unwrap();
         let w = World::of(&m, &m.rest());
         for c in &open.chains {
@@ -548,11 +542,15 @@ mod tests {
 
     #[test]
     fn the_thumb_goes_around_the_handle_and_not_into_the_palm() {
-        let path = std::env::temp_dir().join("untpose-thumb.glb");
-        crate::demo::write("person", &path).unwrap();
         // MODEL=body.glb asks the same of any other body.
-        let m = Model::load(&std::env::var("MODEL").map_or(path, Into::into)).unwrap();
-        let r = Rig::detect(&m).unwrap();
+        let (m, r) = std::env::var("MODEL").map_or_else(
+            |_| crate::demo::body("person"),
+            |other| {
+                let m = Model::load(other.as_ref()).unwrap();
+                let r = Rig::detect(&m).unwrap();
+                (m, r)
+            },
+        );
         for s in ['l', 'r'] {
             let h = Hand::of(&m, &r, s).unwrap();
             for cm in [1.4f32, 1.8, 2.2, 2.7, 3.2] {

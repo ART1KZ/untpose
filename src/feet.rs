@@ -446,10 +446,7 @@ mod tests {
     #[test]
     fn two_feet_do_not_stand_on_one_spot() {
         for who in ["person", "man"] {
-            let path = std::env::temp_dir().join(format!("untpose-room-{who}.glb"));
-            crate::demo::write(who, &path).unwrap();
-            let m = Model::load(&path).unwrap();
-            let r = Rig::detect(&m).unwrap();
+            let (m, r) = crate::demo::body(who);
             let w: Vec<World> = (0..9).map(|_| World::of(&m, &m.rest())).collect();
             let all = soles(&m, &r);
             let aside = (w[0].at(all[0].limb[0]) - w[0].at(all[1].limb[0])).with_y(0.0).normalize();

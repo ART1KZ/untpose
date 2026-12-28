@@ -554,14 +554,6 @@ mod tests {
         }
     }
 
-    fn person(name: &str) -> (Model, Rig) {
-        let path = std::env::temp_dir().join(format!("untpose-record-{name}.glb"));
-        crate::demo::write("person", &path).unwrap();
-        let m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
-        (m, r)
-    }
-
     /// A wave with a bow and a step to the side.
     fn acted(m: &Model, r: &Rig) -> Clip {
         Clip::new(
@@ -590,7 +582,7 @@ mod tests {
 
     #[test]
     fn a_clip_taken_off_a_body_and_put_back_is_the_same() {
-        let (m, r) = person("back");
+        let (m, r) = crate::demo::body("person");
         let c = acted(&m, &r);
         let mo = of(&m, &r, &c, 0.0, 1.0, 30.0);
         let back = crate::motion::apply(&m, &r, &mo, "back").unwrap();
@@ -614,7 +606,7 @@ mod tests {
     #[test]
     fn a_bvh_file_becomes_the_same_motion() {
         // The skeleton of the demo person written as BVH, in centimetres and with the usual order of turns.
-        let (m, r) = person("bvh");
+        let (m, r) = crate::demo::body("person");
         let c = acted(&m, &r);
         let rest = World::of(&m, &m.rest());
         let keep: Vec<usize> = m

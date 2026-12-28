@@ -366,10 +366,7 @@ mod tests {
 
     #[test]
     fn breath_moves_the_shoulders_and_not_the_head() {
-        let path = std::env::temp_dir().join("untpose-breath.glb");
-        crate::demo::write("person", &path).unwrap();
-        let m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
+        let (m, r) = crate::demo::body("person");
         let mut c = Clip::new("stand", 30.0, vec![m.rest(); 90]);
         act(&m, &r, &mut c, &[b(1.0, "gasp")], &vec![[1.0, 0.0]; 90]);
         let (w0, w) = (World::of(&m, &m.rest()), World::of(&m, &c.frames[40]));

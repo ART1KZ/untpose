@@ -1,4 +1,5 @@
 //! Simple rigged creatures made from scratch, for trying things out without anyone's model.
+use crate::Res;
 use glam::{Mat4, Vec3};
 use serde_json::json;
 use std::path::Path;
@@ -48,9 +49,21 @@ const COLORS: [[f32; 3]; 3] = [[0.42, 0.2, 0.07], [0.75, 0.62, 0.45], [0.16, 0.0
 /// Somebody with a face, fingers, hair and a wide jacket. Where he comes from: `assets/NOTICE.md`.
 const MAN: &[u8] = include_bytes!("../assets/man.vrm");
 
-pub fn write(kind: &str, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+pub fn write(kind: &str, out: &Path) -> Res<()> {
+    crate::files::put(out, &made(kind)?)
+}
+
+/// The same body in memory, opened, for tests: a file on the disk would be shared with other copies of this project that are tested at the same time.
+#[cfg(test)]
+pub fn body(kind: &str) -> (crate::model::Model, crate::rig::Rig) {
+    let m = crate::model::Model::inside(&made(kind).unwrap()).unwrap();
+    let r = crate::rig::Rig::detect(&m).unwrap();
+    (m, r)
+}
+
+fn made(kind: &str) -> Res<Vec<u8>> {
     if kind == "man" {
-        return Ok(std::fs::write(out, MAN)?);
+        return Ok(MAN.to_vec());
     }
     let bones: Vec<Bone> = match kind {
         "dog" => DOG.into_iter().collect(),
@@ -119,8 +132,7 @@ pub fn write(kind: &str, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
         json: serde_json::to_vec(&doc)?.into(),
         bin: Some(bin.into()),
     };
-    std::fs::write(out, glb.to_vec()?)?;
-    Ok(())
+    Ok(glb.to_vec()?)
 }
 
 /// A plain grown-up in a T-pose, with fingers, a ponytail and a skirt of strips: everything that can go wrong is there.

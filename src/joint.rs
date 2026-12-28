@@ -217,10 +217,7 @@ mod tests {
     /// A foot rolls over sideways only so far, however well its toes still point ahead.
     #[test]
     fn an_ankle_does_not_roll_over() {
-        let path = std::env::temp_dir().join("untpose-ankle.glb");
-        crate::demo::write("person", &path).unwrap();
-        let m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
+        let (m, r) = crate::demo::body("person");
         let foot = r.get("foot.l").unwrap();
         let over = |angle: f32| {
             let mut p = m.rest();
@@ -246,10 +243,7 @@ mod tests {
     /// People fold forward to pick something up and hardly arch backwards, and no single joint does it alone.
     #[test]
     fn a_back_folds_forward_and_not_backwards() {
-        let path = std::env::temp_dir().join("untpose-back.glb");
-        crate::demo::write("person", &path).unwrap();
-        let m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
+        let (m, r) = crate::demo::body("person");
         let left = Vec3::Y.cross(r.forward).normalize();
         let line: Vec<usize> = ["spine", "chest", "upperchest"].iter().filter_map(|x| r.get(x)).collect();
         let over = |axis: Vec3, all: f32, bones: &[usize]| {

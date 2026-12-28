@@ -463,18 +463,15 @@ pub fn hands(m: &Model, r: &Rig, c: &mut Clip, keys: &[Key], recorded: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{demo, limb::World};
+    use crate::limb::World;
     use glam::Quat;
 
     /// The whole way from keys to a motion, on the plain body and without a net.
-    fn played(name: &str, text: &str) -> (Model, Rig, Made) {
-        played_by("person", name, text)
+    fn played(text: &str) -> (Model, Rig, Made) {
+        played_by("person", text)
     }
-    fn played_by(who: &str, name: &str, text: &str) -> (Model, Rig, Made) {
-        let path = std::env::temp_dir().join(format!("untpose-make-{who}-{name}.glb"));
-        demo::write(who, &path).unwrap();
-        let mut m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
+    fn played_by(who: &str, text: &str) -> (Model, Rig, Made) {
+        let (mut m, r) = crate::demo::body(who);
         let mut s = Script::parse(text.as_bytes()).unwrap();
         let brain = s.record("keys.json").unwrap().unwrap_or(fill::Brain::Nobody);
         s.furnish(&mut m, &r).unwrap();
@@ -505,7 +502,6 @@ mod tests {
     #[test]
     fn a_foot_is_set_down_and_not_dragged() {
         let (m, r, made) = played(
-            "step",
             r#"{"keys":[{"t":0,"hips":[0,0.98,0],"foot.l":{"at":[0.1,0.02]},"foot.r":{"at":[-0.1,0.02]}},{"t":0.8,"hips":[0,0.96,0.25],"foot.l":{"at":[0.1,0.02]},"foot.r":{"at":[-0.1,0.5]}},{"t":1.4,"hips":[0,0.96,0.28],"foot.l":{"at":[0.1,0.02]},"foot.r":{"at":[-0.1,0.5]}}]}"#,
         );
         let foot = |f: usize, s: &str| World::of(&m, &made.clip.frames[f]).at(r.roles[s]) / r.hip_height;
@@ -537,7 +533,6 @@ mod tests {
         for who in ["person", "man"] {
             let (m, r, made) = played_by(
                 who,
-                "crossed",
                 r#"[{"t":0,"hips":[0,0.95,0],"foot.l":{"at":[0.1,-0.1]},"foot.r":{"at":[-0.1,0.2]}},{"t":0.35,"hips":[0,1.1,0.9],"foot.l":{"at":[0.45,1.1],"up":0.55,"side":90}},{"t":0.55,"hips":[0,1.2,1.4],"foot.l":{"at":[0.45,1.1],"up":0.55,"side":90}},{"t":0.75,"hips":[0,1.22,2.0],"foot.r":{"at":[0.45,2.2],"up":0.7,"side":90}},{"t":0.95,"hips":[0,1.18,2.5],"foot.r":{"at":[0.45,2.2],"up":0.7,"side":90}},{"t":1.35,"hips":[-0.2,0.9,3.4],"foot.l":{"at":[-0.1,3.5]},"foot.r":{"at":[-0.3,3.3]}},{"t":1.7,"hips":[-0.2,0.97,3.4],"foot.l":{"at":[-0.1,3.5]},"foot.r":{"at":[-0.3,3.3]}}]"#,
             );
             // No key asks for less than 0.9, so no frame may sink much below that, on the way down either.
@@ -578,8 +573,7 @@ mod tests {
                 let foot = |ahead: bool| z + if ahead { 0.5 } else { -0.5 } * step;
                 format!(r#"{{"t":{},"hips":[0,{high},{z}],"foot.l":{{"at":[-{beyond},{}]}},"foot.r":{{"at":[{beyond},{}]}}}}"#, i as f32 * 0.55, foot(!front), foot(front)).replace("--", "")
             }).collect();
-            let (m, r, made) =
-                played_by(who, &format!("line-{high}-{step}-{beyond}"), &format!("[{}]", keys.join(",")));
+            let (m, r, made) = played_by(who, &format!("[{}]", keys.join(",")));
             let low = lowest(&r, &m, &made);
             assert!(
                 low > high - 0.07,
@@ -588,16 +582,34 @@ mod tests {
         }
     }
 
+    /// On hands and knees the shins stick up behind the body, and the feet, crossed there, change places. They stay as the recorded person has them. They
+    /// were taken for a step, and each part of a leg had a side of its own: a thigh that was not across the other foot sent it out while the shins were
+    /// held crossed, and one leg went around the other and under the body.
+    #[test]
+    fn feet_crossed_in_the_air_stay_crossed() {
+        for (who, from, to) in [("person", 4.6, 7.0), ("man", 4.6, 7.0), ("man", 4.0, 6.2)] {
+            let (m, r, made) =
+                played_by(who, &format!(r#"{{"recording":{{"file":"people:collapsing","from":{from},"to":{to}}}}}"#));
+            let [hips, feet] = ["thigh", "foot"].map(|x| ["l", "r"].map(|s| r.roles[format!("{x}.{s}").as_str()]));
+            let apart = |p: &Pose| {
+                let w = World::of(&m, p);
+                let left = w.at(hips[0]) - w.at(hips[1]);
+                (w.at(feet[0]) - w.at(feet[1])).dot(Vec3::new(left.x, 0.0, left.z).normalize()) / r.metre
+            };
+            // From 5.2 to 5.6 s the left foot of the person is 9 to 14 cm to the right of the other one.
+            let [a, z] = [5.2, 5.6].map(|t: f32| ((t - from) * made.clip.fps).round() as usize);
+            let far = made.clip.frames[a..=z].iter().map(apart).fold(f32::MIN, f32::max);
+            assert!(far < 0.03, "{who} from {from} s: the left foot comes out {far:.2} m to the left of the right one");
+        }
+    }
+
     /// Who is set down on a bench over a recording that stands bends the knees on the way and stays there from key to key.
     #[test]
     fn who_is_told_to_sit_does_not_stand_up_between_the_keys() {
         let feet = r#""foot.l":{"at":[0.12,0.1]},"foot.r":{"at":[-0.12,0.1]}"#;
-        let (m, r, made) = played(
-            "sit",
-            &format!(
-                r#"{{"recording":{{"file":"people:thinking","from":0,"to":3}},"room":[{{"name":"Bench","size":[1.4,0.45,0.42],"at":[0,-0.42]}}],"keys":[{{"t":0.3,"hips":[0,0.98,0],{feet}}},{{"t":1.3,"hips":[0,0.57,-0.34],{feet}}},{{"t":2.9,"hips":[0.03,0.57,-0.32],{feet}}}]}}"#
-            ),
-        );
+        let (m, r, made) = played(&format!(
+            r#"{{"recording":{{"file":"people:thinking","from":0,"to":3}},"room":[{{"name":"Bench","size":[1.4,0.45,0.42],"at":[0,-0.42]}}],"keys":[{{"t":0.3,"hips":[0,0.98,0],{feet}}},{{"t":1.3,"hips":[0,0.57,-0.34],{feet}}},{{"t":2.9,"hips":[0.03,0.57,-0.32],{feet}}}]}}"#
+        ));
         let at = |f: usize, s: &str| World::of(&m, &made.clip.frames[f]).at(r.roles[s]) / r.hip_height;
         for f in 39..88 {
             assert!(at(f, "hips").y < 0.68, "the pelvis is at {:.2} in frame {f}", at(f, "hips").y);
@@ -611,10 +623,7 @@ mod tests {
     /// A box stays where it stands until hands are on it, and then it goes where they go: never up by itself, and never through the belly.
     #[test]
     fn what_is_lifted_goes_with_the_hands() {
-        let path = std::env::temp_dir().join("untpose-lift.glb");
-        demo::write("person", &path).unwrap();
-        let mut m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
+        let (mut m, r) = crate::demo::body("person");
         let foot = r#""foot.l":{"at":[0.17,0.05],"yaw":14},"foot.r":{"at":[-0.17,0.05],"yaw":-14}"#;
         let hold = r#""touch.l":"Box:0.5:left","touch.r":"Box:0.5:right""#;
         let text = format!(

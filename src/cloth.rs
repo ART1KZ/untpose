@@ -1108,10 +1108,7 @@ mod tests {
 
     #[test]
     fn what_is_switched_off_is_not_touched() {
-        let path = std::env::temp_dir().join(format!("untpose-off-{}.glb", std::process::id()));
-        crate::demo::write("person", &path).unwrap();
-        let m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
+        let (m, r) = crate::demo::body("person");
         let body = Body::of(&m, &r);
         let fields = Fields::of(&m, &r, &body);
         let rest = m.rest();
@@ -1148,10 +1145,7 @@ mod tests {
     /// Lifts the right thigh, holds it and puts it down again; tells how deep it goes into the skirt, in centimetres, and
     /// whether the skirt twitches.
     fn lifted(angle: f32) -> (f32, bool) {
-        let path = std::env::temp_dir().join(format!("untpose-skirt-{angle}.glb"));
-        demo::write("person", &path).unwrap();
-        let m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
+        let (m, r) = crate::demo::body("person");
         let thigh = r.get("thigh.r").unwrap();
         let mut c = Clip::new(
             "lift",
@@ -1189,10 +1183,7 @@ mod tests {
     /// again when the body stands up.
     #[test]
     fn a_skirt_hangs_down_in_a_deep_squat() {
-        let path = std::env::temp_dir().join("untpose-skirt-squat.glb");
-        demo::write("person", &path).unwrap();
-        let m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
+        let (m, r) = crate::demo::body("person");
         let body = Body::of(&m, &r);
         let (hips, side) = (r.roles["hips"], Vec3::Y.cross(r.forward));
         let mut c = Clip::new(
@@ -1256,10 +1247,7 @@ mod tests {
     /// Whoever sits down on the floor has the skirt lie on it, not hang through it.
     #[test]
     fn a_skirt_lies_on_the_floor() {
-        let path = std::env::temp_dir().join("untpose-skirt-floor.glb");
-        demo::write("person", &path).unwrap();
-        let m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
+        let (m, r) = crate::demo::body("person");
         let body = Body::of(&m, &r);
         let (hips, side) = (r.roles["hips"], Vec3::Y.cross(r.forward));
         let high = World::of(&m, &m.rest()).at(hips).y - r.floor;
@@ -1313,10 +1301,7 @@ mod tests {
     /// Whoever bends over does not wear a bell: behind the body the cloth falls to the back of the legs, in front it hangs free.
     #[test]
     fn a_skirt_hangs_down_however_the_pelvis_leans() {
-        let path = std::env::temp_dir().join("untpose-skirt-lean.glb");
-        demo::write("person", &path).unwrap();
-        let m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
+        let (m, r) = crate::demo::body("person");
         let body = Body::of(&m, &r);
         let strips = skirts(&m, &r, &body);
         assert!(!strips.is_empty());
@@ -1363,7 +1348,7 @@ mod tests {
 
     #[test]
     fn a_thing_that_hangs_over_the_skirt_does_not_lift_it() {
-        let path = std::env::temp_dir().join("untpose-skirt-thing.glb");
+        let path = std::env::temp_dir().join(format!("untpose-skirt-thing-{}.glb", std::process::id()));
         demo::write("person", &path).unwrap();
         let hem = |thing: bool| {
             let mut m = Model::load(&path).unwrap();

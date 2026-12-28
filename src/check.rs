@@ -718,10 +718,7 @@ mod tests {
     /// A forearm inside a belly shows nothing of itself: that is no reason to be silent about it.
     #[test]
     fn an_arm_that_is_gone_in_the_body_is_named() {
-        let path = std::env::temp_dir().join("untpose-check-inside.glb");
-        crate::demo::write("person", &path).unwrap();
-        let m = Model::load(&path).unwrap();
-        let r = Rig::detect(&m).unwrap();
+        let (m, r) = crate::demo::body("person");
         let body = Body::of(&m, &r);
         let mut p = m.rest();
         let w = World::of(&m, &p);

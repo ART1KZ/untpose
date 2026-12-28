@@ -396,13 +396,11 @@ impl Body<'_> {
 #[cfg(test)]
 mod tests {
     use super::MAIN;
-    use crate::{demo, model::Model, rig::Rig};
+    use crate::{model::Model, rig::Rig};
     /// The demo person with its bones called by numbers only.
     fn nameless(kind: &str) -> (Model, Model) {
-        let path = std::env::temp_dir().join(format!("untpose-nameless-{kind}.glb"));
-        demo::write(kind, &path).unwrap();
-        let m = Model::load(&path).unwrap();
-        let mut plain = Model::load(&path).unwrap();
+        let (m, _) = crate::demo::body(kind);
+        let (mut plain, _) = crate::demo::body(kind);
         for (i, n) in plain.nodes.iter_mut().enumerate() {
             n.name = format!("Bone.{i:03}");
         }

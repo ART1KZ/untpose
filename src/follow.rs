@@ -98,9 +98,7 @@ mod tests {
 
     #[test]
     fn a_sleeve_rolls_with_half_of_the_arm_and_does_not_bend_with_it() {
-        let path = std::env::temp_dir().join(format!("untpose-follow-{}.glb", std::process::id()));
-        crate::demo::write("person", &path).unwrap();
-        let mut m = Model::load(&path).unwrap();
+        let (mut m, _) = crate::demo::body("person");
         let find = |n: &str| m.nodes.iter().position(|x| x.name == n).unwrap();
         let (sleeve, hand) = (find("LeftLowerArm"), find("LeftHand"));
         m.follows = vec![Follow { node: sleeve, source: hand, how: How::Roll(Vec3::X), weight: 0.5 }];
