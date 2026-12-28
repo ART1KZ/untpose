@@ -394,14 +394,17 @@ mod tests {
     }
 
     /// Somebody stands with crossed ankles: a foot from just behind the other one is put down across it, a hand's breadth ahead, and stays there. It went
-    /// past the other foot, so it was told to stay on its own side until it stood, and as it could not the leg turned the foot out by 40 to 90 degrees.
+    /// past the other foot, so it was told to stay on its own side until it stood, and as it could not the leg turned the foot out by 40 to 90 degrees. Put
+    /// further across, the thighs lie over each other too: told to stay apart they threw the body to the ground.
     #[test]
     fn a_foot_put_down_across_the_other_one_stays_as_it_was() {
-        for (who, behind, beyond, ahead) in [("man", 0.05, 0.08, 0.15), ("man", 0.1, 0.1, 0.15), ("man", 0.1, 0.12, 0.12), ("person", 0.05, 0.12, 0.2), ("person", 0.1, 0.05, 0.15), ("person", 0.15, 0.1, 0.2)] {
-            let (right, before) = (r#""foot.r":{"at":[-0.1,0]}"#, format!(r#""foot.l":{{"at":[0.1,-{behind}]}}"#));
+        for (who, behind, beyond, ahead) in [("man", 0.05, 0.08, 0.15), ("man", 0.1, 0.12, 0.12), ("person", 0.1, 0.05, 0.15), ("person", -0.05, 0.1, 0.15), ("person", 0.0, 0.15, 0.18), ("man", 0.08, 0.15, 0.18)] {
+            let (right, before) = (r#""foot.r":{"at":[-0.1,0]}"#, format!(r#""foot.l":{{"at":[0.1,-{behind}]}}"#).replace("--", ""));
             let across = format!(r#""hips":[-0.08,0.96,{}],"foot.l":{{"at":[-{},{ahead}]}}"#, ahead / 2.0, 0.1 + beyond);
-            let keys = format!(r#"[{{"t":0,"hips":[0,0.98,0],{before},{right}}},{{"t":0.4,"hips":[-0.05,0.97,0],{before},{right}}},{{"t":0.8,{across},{right}}},{{"t":1.8,{across},{right}}}]"#);
+            let keys = format!(r#"[{{"t":0,"hips":[0,0.98,0],{before},{right}}},{{"t":0.4,"hips":[-0.05,0.97,0],{before},{right}}},{{"t":0.8,{across},{right}}},{{"t":1.8,{across},{right}}},{{"t":2.4,"hips":[0,0.98,0],{before},{right}}}]"#);
             let (m, r, made) = played_by(who, &format!("across-{behind}-{beyond}-{ahead}"), &keys);
+            let low = lowest(&r, &m, &made);
+            assert!(low > 0.88, "{who}, from {behind} behind to {ahead} ahead, {beyond} beyond the other foot: the pelvis sinks to {low:.2} of its height");
             let way = |f: usize, s: &str| World::of(&m, &made.clip.frames[f]).rot(r.roles[s]);
             for s in ["foot.l", "foot.r"] {
                 let turned = |f: usize| { let v = way(f, s) * way(0, s).inverse() * r.forward; v.with_y(0.0).angle_between(r.forward).to_degrees() };

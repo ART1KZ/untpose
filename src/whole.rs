@@ -228,7 +228,7 @@ struct Joint { node: usize, stay: Mat3 }
 struct Limb { skin: Vec<Skin>, /** Where it begins. */ root: usize }
 struct Skin { bone: usize, at: Vec3, skip: u128, limits: usize, part: usize }
 
-struct Body1 { joints: Vec<Joint>, chain: Vec<Vec<usize>>, hips: usize, limbs: Vec<Limb>, limits: Vec<Vec<f32>>, bends: Vec<([usize; 3], Vec3)>, ranges: Vec<Range>, sticks: Vec<Option<(usize, Vec3)>>, roots: Vec<usize>, /** Two legs that begin side by side: a part of each, the two hips, and whether both are thighs. */ beside: Vec<((usize, usize), [usize; 2], bool)>, /** For every bone of an arm the last joint of the trunk above it. */ shoulder: Vec<Option<usize>>, soles: Vec<feet::Sole>, unit: f32, ground: Ground, /** Skin of the trunk and the head, for what stands in the room. */ trunk: Vec<(usize, Vec3)> }
+struct Body1 { joints: Vec<Joint>, chain: Vec<Vec<usize>>, hips: usize, limbs: Vec<Limb>, limits: Vec<Vec<f32>>, bends: Vec<([usize; 3], Vec3)>, ranges: Vec<Range>, sticks: Vec<Option<(usize, Vec3)>>, roots: Vec<usize>, /** Two legs that begin side by side: a part of each, and the two hips. */ beside: Vec<((usize, usize), [usize; 2])>, /** For every bone of an arm the last joint of the trunk above it. */ shoulder: Vec<Option<usize>>, soles: Vec<feet::Sole>, unit: f32, ground: Ground, /** Skin of the trunk and the head, for what stands in the room. */ trunk: Vec<(usize, Vec3)> }
 
 fn stiff(role: &str) -> Option<[f32; 3]> {
     let base = role.split('.').next().unwrap_or(role);
@@ -331,11 +331,11 @@ impl Body1 {
             ranges.push(Range { roll: false, name: String::new(), bone: low, base: up, axis: w.rot(low).inverse() * dir, from: w.rot(up).inverse() * along, most: most.to_radians(), firm: joint::HARD });
         }
         let across = Vec3::Y.cross(r.forward).normalize_or(Vec3::X);
-        let mut beside: Vec<((usize, usize), [usize; 2], bool)> = Vec::new();
+        let mut beside: Vec<((usize, usize), [usize; 2])> = Vec::new();
         for (x, y) in r.legs.iter().flat_map(|x| r.legs.iter().map(move |y| (x, y))).filter(|(x, y)| (w.at(x.bones[0]) - w.at(y.bones[0])).normalize_or_zero().dot(across).abs() > 0.8) {
             for (i, j) in (0..x.bones.len()).flat_map(|i| (0..y.bones.len()).map(move |j| (i, j))) {
                 let (Some(p), Some(q)) = (part_of(x.bones[i]), part_of(y.bones[j])) else { continue };
-                if p != q && !b.sewn[p][q] && !beside.iter().any(|x| x.0 == (p, q)) { beside.push(((p, q), [x.bones[0], y.bones[0]], i + j == 0)); }
+                if p != q && !b.sewn[p][q] && !beside.iter().any(|x| x.0 == (p, q)) { beside.push(((p, q), [x.bones[0], y.bones[0]])); }
             }
         }
         let mut trunk = Vec::new();
@@ -532,21 +532,20 @@ fn hits(b: &Body1, l: usize, p: &Placed, felt: &Felt, sides: &Sides, moment: usi
     }).collect()
 }
 
-/// Whether two parts of two legs go past each other each on the side of its own hip, for every pair of `beside` and every frame. Thighs always do. The
-/// rest of a leg has one side, whatever part of it is meant: its own until the source has any of it across the other leg. A foot that overtakes one that
+/// Whether two parts of two legs go past each other each on the side of its own hip, for every pair of `beside` and every frame. A
+/// leg has one side, whatever part of it is meant: its own until the source has any of it across the other leg. A foot that overtakes one that
 /// somebody stands on goes past it on its own side also then: on a catwalk it comes down beyond the middle, and still the leg swings around the other one.
 /// Feet that change places in the air, behind somebody on hands and knees, take no step.
 fn own_side(r: &Rig, b: &Body1, plan: &Plan, source: &[World]) -> Vec<Vec<bool>> {
     let bears = |a: usize, z: usize| plan.stands.iter().map(|x| (x.from, x.to)).chain(plan.walls.iter().map(|x| (x.from, x.to))).any(|x| x.0 <= z && x.1 >= a);
     let foot = |hip: usize| r.legs.iter().find(|l| l.bones[0] == hip).and_then(|l| l.bones.last()).copied().unwrap_or(hip);
     let mut legs: HashMap<[usize; 2], Vec<bool>> = HashMap::new();
-    b.beside.iter().map(|&(_, [hip, other], thighs)| {
-        if thighs { return vec![true; source.len()]; }
+    b.beside.iter().map(|&(_, [hip, other])| {
         legs.entry([hip, other]).or_insert_with(|| {
             let out = |w: &World| (w.at(hip) - w.at(other)).normalize_or(Vec3::X);
             let line = |w: &World, q: usize| b.sticks[q].map(|(bone, end)| [w.at(bone), w.m[bone].transform_point3(end)].map(|x| x.dot(out(w)) / b.unit));
             // How far the part that is furthest across is on its own side.
-            let clear: Vec<f32> = source.iter().map(|w| b.beside.iter().filter(|x| !x.2 && x.1 == [hip, other]).filter_map(|x| { let (p, q) = (line(w, x.0.0)?, line(w, x.0.1)?); Some(p[0].min(p[1]) - q[0].max(q[1])) }).fold(f32::MAX, f32::min)).collect();
+            let clear: Vec<f32> = source.iter().map(|w| b.beside.iter().filter(|x| x.1 == [hip, other]).filter_map(|x| { let (p, q) = (line(w, x.0.0)?, line(w, x.0.1)?); Some(p[0].min(p[1]) - q[0].max(q[1])) }).fold(f32::MAX, f32::min)).collect();
             let ahead: Vec<f32> = source.iter().map(|w| (w.at(foot(hip)) - w.at(foot(other))).dot(Vec3::Y.cross(out(w)).normalize_or_zero()) / b.unit).collect();
             let past: Vec<(usize, usize)> = feet::overtakes(&ahead, 0.02).into_iter().filter(|(a, z)| bears(*a, *z) && clear[*a..=*z].iter().all(|x| *x > -feet::ASTRIDE)).collect();
             (0..source.len()).map(|f| clear[f] > -feet::CROSSED || past.iter().any(|(a, z)| (*a..=*z).contains(&f))).collect()
@@ -583,7 +582,7 @@ fn choose_sides(b: &Body1, now: &[Now], fps: f32, old: &Sides, own_side: &[Vec<b
     out.extend(pairs.into_iter().zip(passed).filter_map(|(k, v)| Some((k, v?))));
     // Two legs that begin side by side go past each other each on the side of its own hip, until the motion itself has one crossed over. Left to the
     // nearest way out they stay wound around each other and pull the pelvis down.
-    for (&((p, q), [hip, other], _), own) in b.beside.iter().zip(own_side) {
+    for (&((p, q), [hip, other]), own) in b.beside.iter().zip(own_side) {
         let way = out.entry((p, q)).or_insert_with(|| vec![None; n]);
         for (i, x) in way.iter_mut().enumerate() { if own[i / FINE] { *x = Some((now[i].w.at(hip) - now[i].w.at(other)).normalize_or(Vec3::X)); } }
     }
