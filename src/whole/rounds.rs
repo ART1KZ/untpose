@@ -15,6 +15,8 @@ const ROUGH: f32 = 22.0;
 pub struct Rounds<'a> {
     pub now: Vec<Now<'a>>,
     pub sides: Sides,
+    /// The way every leg was told to go past the other one.
+    own_side: Vec<Vec<bool>>,
     pub aims: Aims,
     /// What the flight does otherwise than somebody asked.
     pub flight: Vec<String>,
@@ -41,7 +43,7 @@ impl Aims {
 }
 
 impl<'a> Rounds<'a> {
-    pub fn new(s: &Setup<'a>) -> Rounds<'a> {
+    pub fn new(s: &Setup<'a>, own_side: Vec<Vec<bool>>) -> Rounds<'a> {
         let fine = (s.n - 1) * FINE + 1;
         let now = (0..fine)
             .map(|_| Now {
@@ -54,14 +56,14 @@ impl<'a> Rounds<'a> {
             })
             .collect();
         let aims = Aims { rough: vec![vec![0.0; s.n]; s.wings.len()], ..Aims::default() };
-        Rounds { now, sides: Sides::new(), aims, flight: Vec::new(), felt: vec![None; s.n] }
+        Rounds { now, sides: Sides::new(), own_side, aims, flight: Vec::new(), felt: vec![None; s.n] }
     }
 
     /// Everything the equations of this round want to know.
     pub fn look(&mut self, s: &Setup, c: &Clip, round: usize) {
         self.feel(s, c);
         if !s.plan.apart {
-            self.sides = choose_sides(&s.b, &self.now, c.fps * FINE as f32, &self.sides, &s.own_side);
+            self.sides = choose_sides(&s.b, &self.now, c.fps * FINE as f32, &self.sides, &self.own_side);
         }
         told_sides(s, &self.now, &mut self.sides);
         if round > 7 && !s.plan.apart {

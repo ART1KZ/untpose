@@ -36,9 +36,8 @@ pub struct Setup<'a> {
     pub skins: &'a [rest::Skin],
     /// A palm that carries lies as flat as that of the recorded person, whatever this arm has to do to get there.
     pub flat: Vec<Vec<(usize, Quat, f32)>>,
-    /// For every pair of `Figure::beside`, frame by frame: whether it goes past the other leg on the side of its own hip.
-    pub own_side: Vec<Vec<bool>>,
-    /// The same if every leg lies as the source has it, and where that is not the only way.
+    /// For every pair of `Figure::beside`, frame by frame: whether it goes past the other leg on the side of its own hip if every leg lies as the source
+    /// has it, and where that is not the only way.
     pub as_source: Vec<Vec<bool>>,
     pub forks: Vec<Fork>,
     /// How high the ball and the heel of every sole are over the ground when it stands.
@@ -189,7 +188,7 @@ impl<'a> Setup<'a> {
         };
         let hair = 2e-4 * unit / m.nodes[b.hips].parent.map_or(1.0, |p| rest.m[p].x_axis.truncate().length()).max(1e-6);
         let watched: Vec<usize> = std::iter::once(b.hips).chain(b.joints.iter().map(|j| j.node)).collect();
-        let mut s = Setup {
+        Setup {
             m,
             r,
             body,
@@ -206,7 +205,6 @@ impl<'a> Setup<'a> {
             stands,
             skins,
             flat,
-            own_side: Vec::new(),
             as_source,
             forks,
             height,
@@ -226,19 +224,18 @@ impl<'a> Setup<'a> {
             watched,
             source,
             b,
-        };
-        s.go(&vec![true; s.forks.len()]);
-        s
+        }
     }
 
-    /// At every fork the leg goes around the other one or lies as the source has it.
-    pub fn go(&mut self, around: &[bool]) {
-        self.own_side.clone_from(&self.as_source);
+    /// The sides of the legs when at every fork the leg goes around the other one or lies as the source has it.
+    pub fn go(&self, around: &[bool]) -> Vec<Vec<bool>> {
+        let mut own_side = self.as_source.clone();
         for (fork, _) in self.forks.iter().zip(around).filter(|x| *x.1) {
-            for (_, own) in self.b.beside.iter().zip(&mut self.own_side).filter(|x| fork.is_of(x.0.1)) {
+            for (_, own) in self.b.beside.iter().zip(&mut own_side).filter(|x| fork.is_of(x.0.1)) {
                 own[fork.from..=fork.to].fill(true);
             }
         }
+        own_side
     }
 
     /// What a way costs at a fork and a little before and after it, as far as the forks next to it.

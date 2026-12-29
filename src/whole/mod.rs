@@ -91,20 +91,19 @@ pub fn solve(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Fields, pla
     if c.frames.len() < 2 && !plan.apart {
         return Vec::new();
     }
-    let mut s = Setup::of(m, r, c, body, fields, plan);
+    let s = Setup::of(m, r, c, body, fields, plan);
+    let way = |around: bool| s.go(&vec![around; s.forks.len()]);
     if s.forks.is_empty() {
-        return rounds(&s, c).0;
+        return rounds(&s, way(true), c).0;
     }
     let mut over = c.clone();
     let mut mixed = c.clone();
-    let (mut notes, mut cost) = rounds(&s, c);
-    s.go(&vec![false; s.forks.len()]);
-    let (others, its) = rounds(&s, &mut over);
+    let ((mut notes, mut cost), (others, its)) =
+        rayon::join(|| rounds(&s, way(true), c), || rounds(&s, way(false), &mut over));
     let around: Vec<bool> = (0..s.forks.len()).map(|k| s.price(k, &cost) <= s.price(k, &its)).collect();
     let mut ways = vec![(others, its, over)];
     if around.contains(&true) && around.contains(&false) {
-        s.go(&around);
-        let (others, its) = rounds(&s, &mut mixed);
+        let (others, its) = rounds(&s, s.go(&around), &mut mixed);
         ways.push((others, its, mixed));
     }
     for (others, its, way) in ways {
@@ -122,10 +121,10 @@ fn total(cost: &[f64]) -> f64 {
 }
 
 /// The calculation itself. Returns what could not be fulfilled and, where that is needed for a choice, what every frame costs in the end.
-fn rounds(s: &Setup, c: &mut Clip) -> (Vec<String>, Vec<f64>) {
+fn rounds(s: &Setup, own_side: Vec<Vec<bool>>, c: &mut Clip) -> (Vec<String>, Vec<f64>) {
     let (m, r, fields, plan) = (s.m, s.r, s.fields, s.plan);
     let carried = Carried::all(m, plan, c);
-    let (mut look, mut stepper) = (Rounds::new(s), Stepper::new(s.n));
+    let (mut look, mut stepper) = (Rounds::new(s, own_side), Stepper::new(s.n));
     let (mut system, mut next) = (Band::new(s.n, s.size), (0..s.n).map(|_| Next::default()).collect::<Vec<_>>());
     let (mut whys, mut gave_up) = (Vec::new(), None);
     for round in 0..ROUNDS {

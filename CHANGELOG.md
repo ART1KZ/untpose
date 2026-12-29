@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Legs that can go past each other in two ways: both are calculated side by side now, and such a motion is done about a sixth sooner. It comes out as before, to the last bit.
+
 ## 0.1.5
 
 - `"side"` for a foot: the sole lies on a wall beside the body, 90 on one at the left, -90 on one at the right, and `"up"` says how high on it. It stays there while two keys say the same spot, and carries the body meanwhile: nothing pulls the other foot, or this one, down to the ground. For a run along a wall and a push off it.
