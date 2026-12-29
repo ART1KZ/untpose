@@ -86,7 +86,13 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
 fn advice(by: &str, hint: &str) -> String {
     match by {
         "move" => hint.replace("run fix; if it stays, ", "").replace("run fix, or ", ""),
-        "fix" => "it is in the clip itself; another recording, or a new motion with move".to_owned(),
+        "fix" => {
+            "it is in the clip itself; another recording, another --seed of walk, or a new motion with move".to_owned()
+        }
+        // Its steps have been through the calculation that fix would send them to.
+        "walk" if hint.starts_with("run fix") => {
+            "another --seed may help; paws that slip by a few centimetres are a known fault".to_owned()
+        }
         _ => {
             let h = hint.split_once("; if it stays").or(hint.split_once(", or ")).map_or(hint, |x| x.0);
             if h.starts_with("run fix") { "run fix".to_owned() } else { hint.to_owned() }
@@ -717,6 +723,16 @@ fn touching(m: &Model, r: &Rig) -> Vec<(String, Vec<(usize, Vec3)>)> {
 mod tests {
     use super::*;
     use glam::Vec3;
+    /// The steps of `walk` have been through the calculation of `fix` already, which left them as they are. To send anybody there is a circle (#4).
+    #[test]
+    fn a_walk_is_not_sent_to_fix() {
+        for hint in ["run fix", "run fix, or raise the foot", "run fix; if it stays, take another --seed"] {
+            assert!(!advice("walk", hint).contains("fix"), "{hint}");
+            assert!(advice("", hint).starts_with("run fix"), "{hint}");
+        }
+        assert_eq!(advice("walk", "lower the hips"), "lower the hips");
+    }
+
     /// A forearm inside a belly shows nothing of itself: that is no reason to be silent about it.
     #[test]
     fn an_arm_that_is_gone_in_the_body_is_named() {

@@ -84,9 +84,9 @@ pub fn floor(r: &Rig, all: &[Stand], feet: &[f32], fps: f32) -> Vec<f32> {
         .map(|s| heights(r, s)[2..FEET].iter().flatten().copied().fold(f32::MAX, f32::min) * r.hip_height)
         .collect();
     let Some(low) = percent(body.clone()).filter(|y| *y < whole + 0.1 * r.hip_height) else {
-        return vec![whole; all.len()];
+        return slope(r, all, whole, &vec![0.0; all.len()], fps);
     };
-    let mut lies: Vec<f32> = body
+    let lies: Vec<f32> = body
         .iter()
         .map(|y| {
             let u = ((FREE - (y - low) / r.hip_height) / (FREE - LIES)).clamp(0.0, 1.0);
@@ -96,15 +96,92 @@ pub fn floor(r: &Rig, all: &[Stand], feet: &[f32], fps: f32) -> Vec<f32> {
     let stands = percent(feet.iter().zip(&lies).filter(|x| *x.1 < 0.2).map(|x| *x.0).collect())
         .filter(|y| (y - low).abs() < 0.15 * r.hip_height)
         .unwrap_or(low);
+    let lies = soften(lies, fps);
+    slope(r, all, stands, &lies, fps).iter().zip(&lies).map(|(y, u)| y + (low - y) * u).collect()
+}
+
+/// A stretch in which a foot stays where it is: first frame, last frame, how high.
+type Still = (usize, usize, f32);
+
+/// The height at a moment, drawn on from one stretch to the next.
+fn between(all: &[Still], f: usize) -> Option<f32> {
+    let on: Vec<f32> = all.iter().filter(|x| (x.0..=x.1).contains(&f)).map(|x| x.2).collect();
+    if !on.is_empty() {
+        return Some(on.iter().sum::<f32>() / on.len() as f32);
+    }
+    let before = all.iter().filter(|x| x.1 < f).max_by_key(|x| x.1);
+    let after = all.iter().filter(|x| x.0 > f).min_by_key(|x| x.0);
+    match (before, after) {
+        (Some(p), Some(q)) => Some(p.2 + (q.2 - p.2) * (f - p.1) as f32 / (q.0 - p.1) as f32),
+        (x, y) => x.or(y).map(|p| p.2),
+    }
+}
+
+fn median(mut v: Vec<f32>) -> Option<f32> {
+    v.sort_by(f32::total_cmp);
+    v.get(v.len() / 2).copied()
+}
+
+/// The ground under somebody who goes somewhere, from one stand to the next. A room is not level for the cameras in it: whoever was recorded walking comes
+/// down by four centimetres in four steps. One height for the whole clip leaves the first steps in the air, and what is in the air nobody holds. Nobody has
+/// measured the shoes either, so one foot of the same person rests higher than the other in every step; that is told apart from the slope first, or the
+/// body would bob. Who stays on one spot or lies down tells nothing about the room: there the height is `level`, as before.
+fn slope(r: &Rig, all: &[Stand], level: f32, lies: &[f32], fps: f32) -> Vec<f32> {
+    let unit = r.hip_height;
+    let ways = ["l", "r"].map(|s| {
+        let bones: Vec<usize> = ["toe", "foot"].iter().filter_map(|b| r.get(&format!("{b}.{s}"))).collect();
+        let high: Vec<f32> = all
+            .iter()
+            .map(|x| bones.iter().map(|b| x.w.at(*b).y - x.rest.at(*b).y).fold(f32::MAX, f32::min) + r.floor)
+            .collect();
+        let slow: Vec<bool> = (0..all.len())
+            .map(|f| {
+                let (a, z) = (f.saturating_sub(2), (f + 2).min(all.len() - 1));
+                let way = |b: &usize| all[z].w.at(*b).distance(all[a].w.at(*b)) * fps / (z - a).max(1) as f32;
+                lies[f] < 0.2 && bones.first().is_some_and(|b| way(b) < 0.15 * unit)
+            })
+            .collect();
+        (high, slow)
+    });
+    // A foot that is held still in the air has the one that carries the body below it.
+    let stills = |up: [f32; 2], room: f32| {
+        [0, 1].map(|k| {
+            let ((high, slow), other) = (&ways[k], &ways[1 - k].0);
+            crate::feet::runs(slow, 0)
+                .into_iter()
+                .filter(|(a, z)| (z - a) as f32 >= 0.15 * fps)
+                .filter(|(a, z)| {
+                    let lower = |f: &usize| high[*f] - up[k] <= other[*f] - up[1 - k] + room * unit;
+                    (*a..=*z).filter(lower).count() * 2 > z - a
+                })
+                .filter_map(|(a, z)| Some((a, z, median(high[a..=z].to_vec())? - up[k])))
+                .filter(|x| (-0.03..0.08).contains(&((x.2 - level) / unit)))
+                .collect::<Vec<Still>>()
+        })
+    };
+    let [left, right] = stills([0.0; 2], 0.05);
+    let apart = right.iter().filter_map(|x| Some(x.2 - between(&left, (x.0 + x.1) / 2)?)).collect();
+    let up = median(apart).unwrap_or(0.0).clamp(-0.05 * unit, 0.05 * unit);
+    let steps = stills([(-up).max(0.0), up.max(0.0)], 0.02).concat();
+    let hips = |f: usize| all[f].w.at(r.roles["hips"]).with_y(0.0);
+    let (first, last) = steps.iter().fold((usize::MAX, 0), |m, x| (m.0.min(x.0), m.1.max(x.1)));
+    if steps.len() < 4 || hips(first).distance(hips(last)) < unit {
+        return vec![level; all.len()];
+    }
+    soften((0..all.len()).map(|f| between(&steps, f).unwrap_or(level)).collect(), fps)
+}
+
+/// Twice the mean over an eighth of a second to either side.
+fn soften(mut v: Vec<f32>, fps: f32) -> Vec<f32> {
     let wide = ((fps * 0.12) as usize).max(1);
     for _ in 0..2 {
-        let was = lies.clone();
-        for (f, x) in lies.iter_mut().enumerate() {
+        let was = v.clone();
+        for (f, x) in v.iter_mut().enumerate() {
             let near = &was[f.saturating_sub(wide)..(f + wide + 1).min(was.len())];
             *x = near.iter().sum::<f32>() / near.len() as f32;
         }
     }
-    lies.iter().map(|u| stands + (low - stands) * u).collect()
+    v
 }
 
 /// What of a recorded person lies on the ground, frame by frame.

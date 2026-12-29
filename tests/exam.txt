@@ -16,7 +16,7 @@ man foot-rests-on-wall 0 0
 man getting-up 1 0
 man grapevine 3 0
 man heel-click 0 0
-man hurrying 3 0
+man hurrying 4 0
 man jump-crossed 1 0
 man kick-across 1 0
 man kneel 1 0
@@ -65,7 +65,7 @@ man toe-tap 1 0
 man turn-around 0 0
 man turn-crossed 4 0
 man unwind 2 0
-man walking 3 0
+man walking 2 0
 man wall-crossed 3 0
 man wall-in-room 3 0
 man wall-in-room-other 3 0
@@ -137,7 +137,7 @@ person toe-tap 0 0
 person turn-around 0 0
 person turn-crossed 2 0
 person unwind 3 0
-person walking 2 0
+person walking 1 0
 person wall-crossed 1 0
 person wall-in-room 1 0
 person wall-in-room-other 2 0

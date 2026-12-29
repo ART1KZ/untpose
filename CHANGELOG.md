@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.7
+
+- A recorded walk no longer slides on the feet that carry it, or by far less. Rooms are not level for the cameras in them: in `walking` each foot comes down by about four centimetres from its first step to its last, so the first steps were taken for feet in the air, nobody held them, and the right one slid by 12 to 29 cm, depending on the body. The ground now follows the standing feet. Found and measured by [@denis-sj](https://github.com/denis-sj) (#7).
+- `check` no longer sends a clip made by `walk` to `fix`, which could not help and sent it on.
+
 ## 0.1.6
 
 - `untpose update` gets the newest version and puts it in the place of this one. The file is compared with the sum of the release first; if anything goes wrong, the old one stays.

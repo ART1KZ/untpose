@@ -580,6 +580,20 @@ mod tests {
         )
     }
 
+    /// The room of these recordings is not level: the walking lost its first four steps, for they were four centimetres over the lowest one.
+    #[test]
+    fn who_walks_has_a_foot_on_the_ground() {
+        for name in ["walking", "trudging", "swaying"] {
+            let m = Model::inside(crate::people::find(name).unwrap().glb).unwrap();
+            let r = Rig::detect(&m).unwrap();
+            let c = &m.clips[0];
+            let mo = of(&m, &r, c, 0.0, (c.frames.len() - 1) as f32 / c.fps, 30.0);
+            let air: Vec<bool> = mo.contacts.iter().map(|x| !x[0] && !x[1]).collect();
+            let longest = crate::feet::runs(&air, 0).iter().map(|x| x.1 - x.0 + 1).max().unwrap_or(0);
+            assert!(longest <= 8, "{name}: nobody stands for {longest} frames of 30 a second");
+        }
+    }
+
     #[test]
     fn a_clip_taken_off_a_body_and_put_back_is_the_same() {
         let (m, r) = crate::demo::body("person");
