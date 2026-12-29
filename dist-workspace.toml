@@ -20,7 +20,7 @@ install-path = "CARGO_HOME"
 # Whether to install an updater program
 install-updater = false
 # Which actions to run on pull requests
-pr-run-mode = "plan"
+pr-run-mode = "upload"
 
 # Machines with Apple chips do not turn up for hours, and one release never came out for it. Those with Intel do, and they build for both.
 [dist.github-custom-runners.aarch64-apple-darwin]
