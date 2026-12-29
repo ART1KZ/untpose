@@ -33,3 +33,16 @@ fn the_skill_is_where_every_assistant_looks() {
     );
     assert!(text.len() < 24_000, "Antigravity cuts longer skills");
 }
+
+/// The directory of Claude takes the icon once, when the plugin is handed in for the first time: a wrong one stays.
+#[test]
+fn the_icon_is_one_the_directory_of_claude_takes() {
+    let file = ".claude-plugin/icon.png";
+    let bytes =
+        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+    let icon =
+        image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).unwrap_or_else(|e| panic!("{file}: {e}"));
+    assert_eq!(icon.width(), icon.height(), "{file} is not square");
+    assert!((512..=2048).contains(&icon.width()), "{file} is {} points wide, not 512 to 2048", icon.width());
+    assert!(bytes.len() < 2_000_000, "{file} has 2 MB or more");
+}
