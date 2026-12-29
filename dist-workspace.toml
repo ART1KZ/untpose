@@ -22,6 +22,7 @@ install-updater = false
 # Which actions to run on pull requests
 pr-run-mode = "plan"
 
-# The usual macos-15 machine did not turn up three times in a row; the tests get this one every time
-[dist.github-custom-runners]
-aarch64-apple-darwin = "macos-latest"
+# Machines with Apple chips do not turn up for hours, and one release never came out for it. Those with Intel do, and they build for both.
+[dist.github-custom-runners.aarch64-apple-darwin]
+runner = "macos-15-intel"
+host = "x86_64-apple-darwin"
