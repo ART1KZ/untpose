@@ -80,11 +80,23 @@ Your assistant can install it for you, but it cannot agree for you. Say: "Set up
 - **The assistant can see.** Every try comes with a picture, so it judges with its eyes and not only by numbers.
 - **It repairs what you have.** Got a movement from somewhere else and the hands go through the body? Ask the assistant to clean it with untpose.
 
+## Newer versions
+
+`untpose update` gets the newest version and puts it in the place of yours. When there is one, untpose says so in a line under its answer, once a day at most. Your assistant sees that line too and can offer it to you. An assistant that is running has to be started again afterwards.
+
+| You want | Type |
+|---|---|
+| new versions that install themselves | `untpose update --auto on` |
+| no word about them, no looking, nothing by itself | `untpose update --tell off` |
+| only to look, now | `untpose update --check` |
+
+To know, untpose asks GitHub once a day which release is the latest, and tells nothing about you or your work. Yours is 0.1.5 or older? It has no such command yet: install once more, the same way as the first time.
+
 ## Good to know
 
 - Your character needs a skeleton inside (bones). Characters from Mixamo or VRoid have one, a scan or a statue usually does not. If the file is FBX, save it as GLB first, Blender does that for free.
 - It is an early version. Look at the result, the program cannot know whether a movement is *good*.
-- untpose itself uploads nothing. Your assistant does see the pictures and the files it opens.
+- untpose itself uploads nothing of yours. Your assistant does see the pictures and the files it opens.
 
 ---
 

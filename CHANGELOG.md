@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.6
+
+- `untpose update` gets the newest version and puts it in the place of this one. The file is compared with the sum of the release first; if anything goes wrong, the old one stays.
+- When there is a newer version, a line under the answer of a command says so, once a day at most. To see it, untpose asks GitHub once a day, in the background: no command waits for it. `untpose update --tell off` ends that.
+- `untpose update --auto on`: new versions install themselves. Off until you say so. One that could not says why the next day.
+- Installed by npm? Then npm has to bring the new one; `untpose update` says how.
+- A picture for the plugin, by [@denis-sj](https://github.com/denis-sj).
+
 ## 0.1.5
 
 - `"side"` for a foot: the sole lies on a wall beside the body, 90 on one at the left, -90 on one at the right, and `"up"` says how high on it. It stays there while two keys say the same spot, and carries the body meanwhile: nothing pulls the other foot, or this one, down to the ground. For a run along a wall and a push off it.

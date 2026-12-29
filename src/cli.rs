@@ -224,6 +224,16 @@ pub const COMMANDS: &[Command] = &[
         ]],
     },
     Command {
+        name: "update",
+        files: &[],
+        about: "get the newest version and put it in the place of this one",
+        opts: &[&[
+            opt("check", Flag, "only say whether there is a newer one"),
+            opt("tell", Text("on|off"), "name a new version when there is one, looked for once a day; on by default"),
+            opt("auto", Text("on|off"), "install new versions without asking; off by default"),
+        ]],
+    },
+    Command {
         name: "licences",
         files: &[],
         about: "whose recordings and character are inside, and on what terms",

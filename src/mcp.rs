@@ -245,7 +245,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// The name under which a command is told whose child it is.
-const ORPHAN: &str = "UNTPOSE_PARENT";
+pub const ORPHAN: &str = "UNTPOSE_PARENT";
 
 /// A command whose server was killed ends too, instead of working on for nobody. One that somebody has started from a shell goes on when that ends. On
 /// Windows `tie_children` sees to it.
@@ -291,7 +291,9 @@ fn tie_children() {
         fn GetCurrentProcess() -> *mut c_void;
     }
     const KILL_ON_CLOSE: u32 = 0x2000;
-    let l = Limits { flags: KILL_ON_CLOSE, ..Default::default() };
+    // An update goes on without us: whoever asks for it may leave.
+    const BREAKAWAY_OK: u32 = 0x800;
+    let l = Limits { flags: KILL_ON_CLOSE | BREAKAWAY_OK, ..Default::default() };
     // SAFETY: plain calls of the system with a structure of its own layout; the handle is meant to live as long as the process.
     unsafe {
         let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
@@ -302,6 +304,12 @@ fn tie_children() {
 }
 #[cfg(not(windows))]
 fn tie_children() {}
+
+/// This program. Asked once, before the first call: on Linux one that was replaced meanwhile is told the way to a file that is gone.
+pub fn me() -> &'static Path {
+    static ME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    ME.get_or_init(|| std::env::current_exe().unwrap_or_else(|_| "untpose".into()))
+}
 
 fn call(root: &Path, job: &Job, name: &str, a: &Value) -> Result<Vec<Value>, String> {
     let (c, seen) = TOOLS
@@ -322,8 +330,7 @@ fn call(root: &Path, job: &Job, name: &str, a: &Value) -> Result<Vec<Value>, Str
             known.join(", ")
         ));
     }
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let run = |args: Vec<String>| job.run(&me, root, &args);
+    let run = |args: Vec<String>| job.run(me(), root, &args);
     let here = Temp::new()?;
     let (picture, spec) = (here.0.join("picture.jpg"), here.0.join("spec.json"));
     let text = |p: &Path| p.to_string_lossy().into_owned();
@@ -418,6 +425,9 @@ fn call(root: &Path, job: &Job, name: &str, a: &Value) -> Result<Vec<Value>, Str
             drawn.len()
         );
     }
+    if let Some(line) = crate::update::news() {
+        said += &format!("\n{line}");
+    }
     let mut answer = vec![json!({"type": "text", "text": said})];
     for d in drawn.iter().take(MOST_PICTURES).filter_map(|p| std::fs::read(p).ok()) {
         answer.push(json!({"type": "image", "data": base64(&d), "mimeType": "image/jpeg"}));
@@ -509,6 +519,7 @@ pub fn serve(root: &str) -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut input = std::io::stdin().lock();
     let mut line = Vec::new();
+    me();
     tie_children();
     // Long jobs run one after another beside the reader, so a ping is answered at once and a job can be called off.
     let line_up: Arc<(Mutex<(VecDeque<Value>, bool)>, Condvar)> = Arc::default();
@@ -637,7 +648,9 @@ mod tests {
         ] {
             assert!(has(t, p), "{t} has no {p}");
         }
-        for c in cli::COMMANDS.iter().filter(|c| !["rig", "apply", "brain", "licences", "mcp"].contains(&c.name)) {
+        for c in
+            cli::COMMANDS.iter().filter(|c| !["rig", "apply", "brain", "licences", "mcp", "update"].contains(&c.name))
+        {
             assert!(TOOLS.iter().any(|t| t.0 == c.name), "{} is no tool", c.name);
         }
         assert!(

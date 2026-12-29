@@ -22,7 +22,7 @@ const FILES: [(&str, u64, &str); 8] = [
 ];
 
 /// The SHA-256 of a file, read piece by piece.
-fn hash(path: &Path) -> std::io::Result<String> {
+pub fn hash(path: &Path) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
     let mut f = std::fs::File::open(path)?;
@@ -38,7 +38,7 @@ fn hash(path: &Path) -> std::io::Result<String> {
 }
 
 /// `UNTPOSE_HOME`, or a folder of this program at the user's home.
-fn folder() -> Result<PathBuf, String> {
+pub fn folder() -> Result<PathBuf, String> {
     std::env::var_os("UNTPOSE_HOME")
         .map(PathBuf::from)
         .or_else(|| {

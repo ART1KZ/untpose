@@ -54,6 +54,7 @@ mod solve;
 mod sound;
 mod style;
 mod touch;
+mod update;
 mod whole;
 use std::{path::Path, time::Instant};
 
@@ -69,6 +70,7 @@ fn main() {
         eprintln!("error: {e}");
         std::process::exit(1);
     }
+    update::mention();
 }
 
 /// Where the answer goes is looked at before the work begins.
@@ -126,6 +128,16 @@ fn run() -> Res<()> {
                     "" => brain::tell()?,
                     "get" => brain::get(a.maybe("accept-license").is_some(), a.maybe("from").map(Path::new))?,
                     x => return Err(format!("brain knows only 'get', not '{x}'").into()),
+                }
+            );
+            Ok(())
+        }
+        "update" => {
+            say!(
+                "{}",
+                match (a.maybe("tell"), a.maybe("auto")) {
+                    (None, None) => update::now(a.maybe("check").is_some())?,
+                    (tell, auto) => update::set(tell.map(String::as_str), auto.map(String::as_str))?,
                 }
             );
             Ok(())
