@@ -9,6 +9,7 @@ https://art1kz.github.io/untpose/ is the same program as the one you install, bu
 | `stage.js` | shows the character, three.js and three-vrm |
 | `page.js`, `movements.js` | the words on the page and what stands behind them |
 | `part.js` | the sample's movements, made while building, as small additions to its file |
+| `vrma.js`, `pack.mjs` | the movement as a .vrma for every VRM character, and all of them in one zip |
 | `fbx.js` | turns an FBX into the GLB the program reads |
 | `sw.js` | adds the two headers without which a browser gives a page one core |
 

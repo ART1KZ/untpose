@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { VRMLoaderPlugin } from '@pixiv/three-vrm';
+import { bones, vrma } from './vrma.js';
 
 const TURN = 0.38;
 
@@ -74,6 +75,7 @@ export class Stage {
     this.clear();
     this.model = model;
     this.gltf = gltf;
+    this.named = vrm && bones(vrm);
     this.paint = vrm?.materials ?? [];
     // An outline thinner than a pixel falls into dots: it gets one width on the screen, near or far.
     for (const m of this.paint) if (m.isOutline) Object.assign(m, { outlineWidthMode: 'screenCoordinates', outlineWidthFactor: 0.0036 });
@@ -93,6 +95,17 @@ export class Stage {
     this.farGoal = this.distance(this.box);
     if (first) this.stand();
     return { seconds: clip?.duration, frames: clip?.tracks[0]?.times.length };
+  }
+
+  /** The movement that plays now as a file for any VRM character; nothing if this character is none. */
+  vrma(name) {
+    const clip = this.gltf.animations.at(-1);
+    if (!this.named || !clip) return undefined;
+    const at = this.actions?.map(a => a.time);
+    const file = vrma({ gltf: this.gltf, clip, bones: this.named, name });
+    this.start(clip);
+    this.actions[0].time = at?.[this.turn] ?? 0;
+    return file;
   }
 
   /** How much room it needs, from where its bones go, and where its middle is at every moment. */

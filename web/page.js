@@ -57,7 +57,7 @@ async function take(next) {
   await stage.show(next.data, next.front);
   hero = next;
   press();
-  $('take').hidden = true;
+  $('take').hidden = $('take-vrma').hidden = true;
 }
 
 function press(move, busy = false) {
@@ -106,6 +106,7 @@ async function make(move) {
     $('take').href = URL.createObjectURL(new Blob([out], { type: 'model/gltf-binary' }));
     $('take').download = `${hero.name}-${move.word.replaceAll(' ', '-')}.glb`;
     $('take').hidden = false;
+    $('take-vrma').hidden = !stage.named;
     press(move);
   } catch (e) {
     if (e.name === 'AbortError') return;
@@ -134,6 +135,13 @@ function hands() {
     $('back').hidden = true;
     $('own').textContent = 'Use your own character';
     tell('Pick what he should do.');
+  };
+  $('take-vrma').onclick = () => {
+    const name = $('take').download.replace(/\.glb$/, ''), a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([stage.vrma(name)], { type: 'model/gltf-binary' }));
+    a.download = `${name}.vrma`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
   };
   let deep = 0;
   const drag = on => $('studio').classList.toggle('dragging', on);
