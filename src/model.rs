@@ -216,7 +216,11 @@ fn opened(raw: Vec<u8>, path: &Path) -> Res<(serde_json::Value, Vec<Vec<u8>>)> {
         .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
         .unwrap_or_default();
     if let Some(x) = used.iter().find(|x| x.contains("draco") || x.contains("meshopt") || x.contains("quantization")) {
-        return Err(format!("the file is compressed with {x}; save it without compression first").into());
+        // `dequantize` undoes all three. `copy` leaves the quantization in the file that meshopt brings along.
+        return Err(format!(
+            "the file is compressed with {x}; save it without compression first: npx @gltf-transform/cli dequantize model.glb plain.glb"
+        )
+        .into());
     }
     if json["accessors"].as_array().into_iter().flatten().any(|a| a["count"].as_u64().unwrap_or(0) > 20_000_000) {
         return Err("the file claims more data than any model needs".into());
@@ -931,6 +935,14 @@ mod tests {
             let mut m = mesh(0.08);
             drop_unseen(&mut m, &[Texture { w: 2, h: 2, px: vec![[9, 9, 9, alpha]; 4] }]);
             assert_eq!(m.tris.len() == 1, stays, "alpha {alpha}");
+        }
+    }
+    #[test]
+    fn a_compressed_file_names_the_command_that_helps() {
+        for x in ["KHR_draco_mesh_compression", "EXT_meshopt_compression", "KHR_mesh_quantization"] {
+            let file = serde_json::json!({"asset": {"version": "2.0"}, "extensionsRequired": [x]}).to_string();
+            let said = opened(file.into_bytes(), Path::new("model.gltf")).expect_err(x).to_string();
+            assert!(said.contains(x) && said.contains("npx @gltf-transform/cli dequantize"), "{said}");
         }
     }
     #[test]

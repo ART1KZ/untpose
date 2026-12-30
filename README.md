@@ -95,6 +95,7 @@ To know, untpose asks GitHub once a day which release is the latest, and tells n
 ## Good to know
 
 - Your character needs a skeleton inside (bones). Characters from Mixamo or VRoid have one, a scan or a statue usually does not. If the file is FBX, save it as GLB first, Blender does that for free.
+- A compressed GLB (Draco, meshopt, quantized) has to be unpacked first. With Node on your computer one command does it: `npx @gltf-transform/cli dequantize model.glb plain.glb`.
 - It is an early version. Look at the result, the program cannot know whether a movement is *good*.
 - untpose itself uploads nothing of yours. Your assistant does see the pictures and the files it opens.
 
