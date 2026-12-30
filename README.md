@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/media/banner.png" alt="untpose: tell your AI assistant what your 3D character should do" width="100%"></p>
+<p align="center"><img src="docs/media/banner.webp" alt="untpose: tell your AI assistant what your 3D character should do" width="100%"></p>
 
 <p align="center">
   <a href="https://github.com/ART1KZ/untpose/releases/latest"><img alt="Latest version" src="https://img.shields.io/github/v/release/ART1KZ/untpose?color=ec543e"></a>
@@ -13,18 +13,18 @@ A 3D character that you made or downloaded usually just stands there with its ar
 
 <table>
   <tr>
-    <td align="center"><img src="docs/media/kick.gif" width="250" alt="A character kicks"><br>"He kicks"</td>
-    <td align="center"><img src="docs/media/cheering.gif" width="250" alt="A character cheers"><br>"His team just won"</td>
-    <td align="center"><img src="docs/media/crying.gif" width="250" alt="A character cries"><br>"He breaks down in tears"</td>
+    <td align="center"><img src="docs/media/kick.webp" width="250" alt="A character kicks"><br>"He kicks"</td>
+    <td align="center"><img src="docs/media/cheering.webp" width="250" alt="A character cheers"><br>"His team just won"</td>
+    <td align="center"><img src="docs/media/crying.webp" width="250" alt="A character cries"><br>"He breaks down in tears"</td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/media/greeting.gif" width="250" alt="A character greets somebody"><br>"He sees a friend"</td>
-    <td align="center"><img src="docs/media/box.gif" width="250" alt="A character picks up a box"><br>"He picks up a box"</td>
-    <td align="center"><img src="docs/media/cowering.gif" width="250" alt="A character cowers"><br>"Something scared him"</td>
+    <td align="center"><img src="docs/media/greeting.webp" width="250" alt="A character greets somebody"><br>"He sees a friend"</td>
+    <td align="center"><img src="docs/media/box.webp" width="250" alt="A character picks up a box"><br>"He picks up a box"</td>
+    <td align="center"><img src="docs/media/cowering.webp" width="250" alt="A character cowers"><br>"Something scared him"</td>
   </tr>
 </table>
 
-Nothing extra was needed for these six, a fresh install can do the same.
+The movements are just as untpose made them; the coloured studio, its light and the tape on the box are from Blender. Four of the six come out of a fresh install, for the kick and the box the [motion brain](#make-it-better-add-the-motion-brain) helped.
 
 ## Try it
 

@@ -831,13 +831,34 @@ fn triples(it: impl Iterator<Item = u32>) -> Vec<[u32; 3]> {
     v.as_chunks().0.to_vec()
 }
 
+/// How many values stand for one key: a spline has the slope before it, the value and the slope behind it.
+fn per_key(way: gltf::animation::Interpolation) -> usize {
+    if way == gltf::animation::Interpolation::CubicSpline { 3 } else { 1 }
+}
+
+/// Between two keys of a spline, `u` of the way through a gap of so many seconds; the sum is the one glTF asks for.
+fn spline<T>(at: impl Fn(usize) -> T, k: usize, k1: usize, u: f32, gap: f32) -> T
+where
+    T: std::ops::Add<Output = T> + std::ops::Mul<f32, Output = T>,
+{
+    // On a key only its value counts: the last one may have anything for a slope, it leads nowhere.
+    if u == 0.0 {
+        return at(3 * k + 1);
+    }
+    let (u2, u3) = (u * u, u * u * u);
+    at(3 * k + 1) * (2.0 * u3 - 3.0 * u2 + 1.0)
+        + at(3 * k + 2) * (gap * (u3 - 2.0 * u2 + u))
+        + at(3 * k1 + 1) * (3.0 * u2 - 2.0 * u3)
+        + at(3 * k1) * (gap * (u3 - u2))
+}
+
 fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
-    use gltf::animation::util::ReadOutputs;
+    use gltf::animation::{Interpolation, util::ReadOutputs};
     struct Track {
         times: Vec<f32>,
         node: usize,
         out: Out,
-        step: bool,
+        way: Interpolation,
     }
     enum Out {
         T(Vec<Vec3>),
@@ -849,15 +870,11 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
     for ch in a.channels() {
         let rd = ch.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
         let (Some(i), Some(o)) = (rd.read_inputs(), rd.read_outputs()) else { continue };
-        let mode = ch.sampler().interpolation();
-        let cubic = mode == gltf::animation::Interpolation::CubicSpline;
-        fn mid<T>(v: Vec<T>, cubic: bool) -> Vec<T> {
-            if cubic { v.into_iter().skip(1).step_by(3).collect() } else { v }
-        }
+        let way = ch.sampler().interpolation();
         let out = match o {
-            ReadOutputs::Translations(v) => Out::T(mid(v.map(Vec3::from).collect(), cubic)),
-            ReadOutputs::Rotations(v) => Out::R(mid(v.into_f32().map(Quat::from_array).collect(), cubic)),
-            ReadOutputs::Scales(v) => Out::S(mid(v.map(Vec3::from).collect(), cubic)),
+            ReadOutputs::Translations(v) => Out::T(v.map(Vec3::from).collect()),
+            ReadOutputs::Rotations(v) => Out::R(v.into_f32().map(Quat::from_array).collect()),
+            ReadOutputs::Scales(v) => Out::S(v.map(Vec3::from).collect()),
             ReadOutputs::MorphTargetWeights(v) => Out::W(v.into_f32().collect()),
         };
         let times: Vec<f32> = i.collect();
@@ -868,19 +885,14 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
                 if v.is_empty() {
                     0
                 } else {
-                    times.len()
+                    times.len() * per_key(way)
                 }
             }
         };
-        if times.is_empty() || have < times.len() {
+        if times.is_empty() || have < times.len() * per_key(way) {
             continue;
         }
-        tracks.push(Track {
-            times,
-            node: ch.target().node().index(),
-            out,
-            step: mode == gltf::animation::Interpolation::Step,
-        });
+        tracks.push(Track { times, node: ch.target().node().index(), out, way });
     }
     let end = tracks.iter().filter_map(|t| t.times.last().copied()).fold(0.0f32, f32::max);
     let gap = tracks
@@ -901,22 +913,34 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
             for tr in &tracks {
                 let k = tr.times.partition_point(|x| *x <= t).clamp(1, tr.times.len().max(1)) - 1;
                 let k1 = (k + 1).min(tr.times.len() - 1);
-                let u = if tr.step || k1 == k {
+                let gap = tr.times[k1] - tr.times[k];
+                let u = if tr.way == Interpolation::Step || k1 == k {
                     0.0
                 } else {
-                    ((t - tr.times[k]) / (tr.times[k1] - tr.times[k])).clamp(0.0, 1.0)
+                    ((t - tr.times[k]) / gap).clamp(0.0, 1.0)
                 };
+                let cubic = tr.way == Interpolation::CubicSpline;
                 let l = &mut pose.local[tr.node];
                 match &tr.out {
+                    Out::T(v) if cubic => l.t = spline(|i| v[i], k, k1, u, gap),
+                    Out::R(v) if cubic => {
+                        let q = spline(|i| v[i], k, k1, u, gap);
+                        l.r = if q.length() > 1e-6 { q.normalize() } else { v[3 * k + 1] };
+                    }
+                    Out::S(v) if cubic => l.s = spline(|i| v[i], k, k1, u, gap),
                     Out::T(v) => l.t = v[k].lerp(v[k1], u),
                     Out::R(v) => l.r = v[k].slerp(v[k1], u),
                     Out::S(v) => l.s = v[k].lerp(v[k1], u),
                     Out::W(v) => {
                         for (i, mesh) in m.meshes.iter().enumerate().filter(|(_, x)| x.node == tr.node) {
                             let c = mesh.shapes.len();
-                            if v.len() == c * tr.times.len() {
+                            if v.len() == c * tr.times.len() * per_key(tr.way) {
                                 for s in 0..c {
-                                    pose.shapes[i][s] = v[k * c + s] * (1.0 - u) + v[k1 * c + s] * u;
+                                    pose.shapes[i][s] = if cubic {
+                                        spline(|i| v[i * c + s], k, k1, u, gap)
+                                    } else {
+                                        v[k * c + s] * (1.0 - u) + v[k1 * c + s] * u
+                                    };
                                 }
                             }
                         }
@@ -1007,5 +1031,88 @@ mod tests {
         let m = own_vertices(m);
         assert_eq!((m.pos.len(), m.uv.len()), (3, 3));
         assert_eq!(m.tris[0].map(|i| m.pos[i as usize]), [Vec3::Z, Vec3::X, Vec3::Y]);
+    }
+    /// Only the values were read, not the slopes beside them: straight lines from key to key. The feet of a walk with few keys slid, and a
+    /// smile had three times as many numbers as expected and was gone.
+    #[test]
+    fn a_clip_of_splines_is_read_as_splines() {
+        let man = Path::new("assets/man.vrm");
+        let (mut doc, mut bin) = gathered(man).unwrap();
+        let m = Model::open(man, false).unwrap();
+        let face = m.meshes.iter().position(|x| !x.shapes.is_empty()).unwrap();
+        let (hips, mouths) = (1, m.meshes[face].shapes.len());
+        assert_ne!(hips, m.meshes[face].node);
+        // One way for everything, with its slope: what lies between the keys is known. Half way it turns round, so that this key is reached with
+        // another slope than it is left with, and nobody can mix up the two.
+        let way = |t: f32, i: usize, left: bool| {
+            let back = t > 0.5 || (t == 0.5 && left);
+            let x = 2.0 * (if back { 1.0 - t } else { t }) + 0.4 * i as f32;
+            (0.5 + 0.4 * x.sin(), 0.8 * x.cos() * if back { -1.0 } else { 1.0 })
+        };
+        let turn = |t: f32, left: bool| {
+            let (a, d) = way(t, 0, left);
+            let (s, c) = a.sin_cos();
+            ([0.0, s, 0.0, c], [0.0, c * d, 0.0, -s * d])
+        };
+        let times = [0.0f32, 0.25, 0.5, 0.75, 1.0];
+        let mut add = |values: &[f32], kind: &str, wide: usize| {
+            while !bin.len().is_multiple_of(4) {
+                bin.push(0);
+            }
+            let at = bin.len();
+            bin.extend(values.iter().flat_map(|x| x.to_le_bytes()));
+            let views = doc["bufferViews"].as_array_mut().unwrap();
+            views.push(serde_json::json!({"buffer": 0, "byteOffset": at, "byteLength": values.len() * 4}));
+            let view = views.len() - 1;
+            let all = doc["accessors"].as_array_mut().unwrap();
+            all.push(serde_json::json!({"bufferView": view, "componentType": 5126, "count": values.len() / wide, "type": kind,
+                "min": [0.0], "max": [1.0]}));
+            all.len() - 1
+        };
+        // Every key: the slope it is reached with, the value, the slope it is left with. Where the last one leads nobody asks.
+        let place = |t: f32, left: bool| (0..3).map(|i| way(t, i, left)).collect::<Vec<_>>();
+        let faces = |t: f32, left: bool| (0..mouths).map(|i| way(t, i, left)).collect::<Vec<_>>();
+        let turns = |t: f32, left: bool| turn(t, left).0.into_iter().zip(turn(t, left).1).collect::<Vec<_>>();
+        let keys = |of: &dyn Fn(f32, bool) -> Vec<(f32, f32)>| -> Vec<f32> {
+            let key = |t: &f32| {
+                let (come, go) = (of(*t, false), of(*t, true));
+                let out = |x: &(f32, f32)| if *t == 1.0 { f32::NAN } else { x.1 };
+                [
+                    come.iter().map(|x| x.1).collect::<Vec<_>>(),
+                    come.iter().map(|x| x.0).collect(),
+                    go.iter().map(out).collect(),
+                ]
+                .concat()
+            };
+            times.iter().flat_map(key).collect()
+        };
+        let time = add(&times, "SCALAR", 1);
+        let tracks = [
+            (hips, "translation", add(&keys(&place), "VEC3", 3)),
+            (hips, "rotation", add(&keys(&turns), "VEC4", 4)),
+            (hips, "scale", add(&keys(&place), "VEC3", 3)),
+            (m.meshes[face].node, "weights", add(&keys(&faces), "SCALAR", 1)),
+        ];
+        let channel = |(i, (node, path, _)): (usize, &(usize, &str, usize))| serde_json::json!({"sampler": i, "target": {"node": node, "path": path}});
+        let sampler = |(_, _, out): &(usize, &str, usize)| serde_json::json!({"input": time, "output": out, "interpolation": "CUBICSPLINE"});
+        doc["animations"] = serde_json::json!([{"name": "smooth", "channels": tracks.iter().enumerate().map(channel).collect::<Vec<_>>(),
+            "samplers": tracks.iter().map(sampler).collect::<Vec<_>>()}]);
+        let to = std::env::temp_dir().join(format!("untpose-model-splines-{}.glb", std::process::id()));
+        write(&to, doc, bin).unwrap();
+        let read = Model::open(&to, false).unwrap();
+        let _ = std::fs::remove_file(&to);
+        let clip = &read.clips[0];
+        assert!(clip.frames.len() > 20, "{} frames", clip.frames.len());
+        for (f, p) in clip.frames.iter().enumerate() {
+            let t = (f as f32 / clip.fps).min(1.0);
+            let at = Vec3::new(way(t, 0, true).0, way(t, 1, true).0, way(t, 2, true).0);
+            let l = p.local[hips];
+            assert!(l.t.distance(at) < 1e-3 && l.s.distance(at) < 1e-3, "{t} s: {} and {} instead of {at}", l.t, l.s);
+            assert!(l.r.angle_between(Quat::from_array(turn(t, true).0)) < 2e-3, "{t} s: turned otherwise");
+            assert!(l.r.is_normalized(), "{t} s: the turn is no turn");
+            let mouth =
+                p.shapes[face].iter().enumerate().map(|(i, x)| (x - way(t, i, true).0).abs()).fold(0.0, f32::max);
+            assert!(mouth < 1e-3, "{t} s: the face is off by {mouth}");
+        }
     }
 }

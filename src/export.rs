@@ -22,6 +22,10 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
     for i in known..all {
         add_node(&mut doc, &mut bin, m, i);
     }
+    // Up to 0.1.8 a thing that was kept stood in no scene: such a file is mended on the way.
+    for b in m.room.iter().filter(|b| b.keep && b.node < known) {
+        stand(&mut doc, b.node);
+    }
     let rest = m.as_in_file(&m.rest());
     let mut anims = Vec::new();
     for clip in clips {
@@ -221,5 +225,72 @@ fn add_node(doc: &mut Value, bin: &mut Vec<u8>, m: &Model, i: usize) {
             nodes[p]["children"] = json!([]);
         }
         nodes[p]["children"].as_array_mut().expect("array").push(json!(me));
+    } else {
+        stand(doc, me);
+    }
+}
+
+/// What hangs on nothing has to stand in the scene itself: other programs show only what they reach from there.
+fn stand(doc: &mut Value, node: usize) {
+    let scene = doc["scene"].as_u64().unwrap_or(0) as usize;
+    if let Some(roots) = doc.get_mut("scenes").and_then(|s| s.get_mut(scene)).and_then(Value::as_object_mut) {
+        let list = roots.entry("nodes").or_insert_with(|| json!([]));
+        if let Some(list) = list.as_array_mut()
+            && !list.contains(&json!(node))
+        {
+            list.push(json!(node));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::room::{Block, furnish};
+
+    /// A box with `"keep": true` was in the file, but in no scene: Blender and every engine showed hands that carry nothing.
+    #[test]
+    fn a_thing_that_stays_in_the_file_stands_in_its_scene() {
+        let man = Path::new("assets/man.vrm");
+        let mut m = Model::open(man, false).unwrap();
+        m.clips = vec![Clip::new("lift", 30.0, vec![m.rest(); 2])];
+        let thing = |name: &str, keep: bool| Block {
+            name: name.into(),
+            half: glam::Vec3::splat(0.15),
+            middle: glam::Vec3::new(0.0, 0.15, 0.4),
+            turn: glam::Quat::IDENTITY,
+            node: 0,
+            keep,
+            path: Vec::new(),
+            held: Vec::new(),
+        };
+        furnish(&mut m, vec![thing("Table", false), thing("Box", true)]);
+        let to = std::env::temp_dir().join(format!("untpose-export-kept-{}.glb", std::process::id()));
+        let clips = std::mem::take(&mut m.clips);
+        let room = m.room.clone();
+        save(man, &to, &m, &clips).unwrap();
+        // A file of an older version, where the box stands in no scene, is mended when it is written again.
+        let (mut old, bin) = crate::model::gathered(&to).unwrap();
+        old["scenes"][0]["nodes"].as_array_mut().unwrap().pop();
+        crate::model::write(&to, old, bin).unwrap();
+        let mut again = Model::open(&to, false).unwrap();
+        crate::room::recall(&mut again, room);
+        save(&to, &to, &again, &again.clips).unwrap();
+        let (doc, _) = crate::model::gathered(&to).unwrap();
+        let _ = std::fs::remove_file(&to);
+        let nodes = doc["nodes"].as_array().unwrap();
+        let of = |v: &Value| -> Vec<usize> {
+            v.as_array().into_iter().flatten().filter_map(|x| Some(x.as_u64()? as usize)).collect()
+        };
+        let mut seen = of(&doc["scenes"][0]["nodes"]);
+        let mut at = 0;
+        while at < seen.len() {
+            seen.extend(of(&nodes[seen[at]]["children"]));
+            at += 1;
+        }
+        let named = |n: &str| nodes.iter().position(|x| x["name"] == n);
+        assert!(named("Table").is_none(), "what only stood in the room is in the file");
+        assert_eq!(seen.iter().filter(|i| Some(**i) == named("Box")).count(), 1, "the box is not in the scene once");
+        assert_eq!(seen.len(), nodes.len(), "some nodes hang on nothing, or on two things");
     }
 }

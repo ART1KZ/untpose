@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.9
+
+- A thing with `"keep": true`, such as a box that is picked up, can be seen in Blender and in every engine. It was in the file, but in no scene, so other programs showed hands that carry nothing. A file made before is mended by `fix`.
+- Clips with splines (CUBICSPLINE) are read as splines. Only the values were taken before, with straight lines between them: `check` named feet that slide 75 cm in a walk where nothing slides, `fix` started from the wrong motion, and a face lost its track without a word. Found, measured and tried out by [@denis-sj](https://github.com/denis-sj) (#23).
+- `say` tells when a line has letters that the lips cannot read, such as Japanese, instead of keeping the mouth shut in silence. Letters with marks count as the plain ones: é is said like e. By [@denis-sj](https://github.com/denis-sj) (#8, #27).
+- New pictures in the README.
+
 ## 0.1.8
 
 - The eyes of a VRM character follow the gaze. VRoid calls an eye "FaceEye", and untpose did not know that name; now it reads from the file which bones the eyes are and how far they may turn, for VRM 0.x and 1.0. On older VRoid characters the eyes were taken for a strand of hair and swung with it, up to 29 degrees; that is over too, so their other motions come out slightly different. By [@denis-sj](https://github.com/denis-sj) (#21, #28).
