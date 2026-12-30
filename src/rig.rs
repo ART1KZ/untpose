@@ -331,6 +331,10 @@ impl Extent {
 /// What the bones are by their names.
 fn named(m: &Model) -> BTreeMap<String, usize> {
     let mut roles: BTreeMap<String, usize> = BTreeMap::new();
+    // VRoid calls an eye "FaceEye", and a file may call it anything: a VRM says which bones they are.
+    if let Some(e) = m.eyes {
+        roles.extend(["eye.l", "eye.r"].map(str::to_owned).into_iter().zip(e.bones));
+    }
     // Bones that move skin come first: a mesh may be called "Head" too.
     let any_bone = m.is_bone.iter().any(|b| *b);
     let names = plain_names(m);

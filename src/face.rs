@@ -675,10 +675,14 @@ fn turn_eyes(m: &Model, r: &Rig, p: &mut Pose, eyes: &[usize], mut look: [f32; 2
                 look[1] += (v.y / v.length().max(1e-6)).clamp(-1.0, 1.0).asin().to_degrees() / wide;
             }
         }
-        let q = turn
-            * Quat::from_axis_angle(Vec3::Y, (look[0] * wide).clamp(-30.0, 30.0).to_radians())
-            * Quat::from_axis_angle(left, -(look[1] * wide).clamp(-18.0, 18.0).to_radians());
+        let most = m.eyes.and_then(|e| e.most).unwrap_or([30.0, 30.0, 18.0, 18.0]);
         for &e in eyes {
+            let [nose, away, down, up] = most;
+            // To the left is away from the nose for the left eye only.
+            let (to_left, to_right) = if r.get("eye.l") == Some(e) { (away, nose) } else { (nose, away) };
+            let q = turn
+                * Quat::from_axis_angle(Vec3::Y, (look[0] * wide).clamp(-to_right, to_left).to_radians())
+                * Quat::from_axis_angle(left, -(look[1] * wide).clamp(-down, up).to_radians());
             crate::limb::set_rot(m, p, &w, e, q * rest.rot(e));
         }
     }
@@ -751,6 +755,29 @@ mod tests {
         let s = Shapes::of(&m);
         assert_eq!((s.moods[4][0].0, s.vowels[0][0], s.left[0]), ((0, 1, 0.5), (0, 2, 1.0), (0, 0, 1.0)));
         assert!(!s.feel("serious").unwrap().parts.is_empty());
+    }
+
+    #[test]
+    fn the_eyes_of_a_vrm_follow_the_gaze_and_do_not_roll_away() {
+        let (m, r) = crate::demo::body("man");
+        let eyes = ["eye.l", "eye.r"].map(|e| r.get(e).expect(e));
+        let rest = World::of(&m, &m.rest());
+        // How far each eye turns to the left and up, in degrees.
+        let turned = |look: [f32; 2]| {
+            let mut p = m.rest();
+            turn_eyes(&m, &r, &mut p, &eyes, look, None, 0.0);
+            let w = World::of(&m, &p);
+            eyes.map(|e| {
+                let v = w.rot(e) * rest.rot(e).inverse() * r.forward;
+                let left = v.dot(Vec3::Y.cross(r.forward)).atan2(v.dot(r.forward));
+                [left, v.y.asin()].map(|x| x.to_degrees().round() as i32)
+            })
+        };
+        assert_eq!(turned([5.0, 0.0]), [[5, 0], [5, 0]]);
+        // The file allows 8 degrees to the nose, 12 away from it and 10 up.
+        assert_eq!(turned([25.0, 0.0]), [[12, 0], [8, 0]]);
+        assert_eq!(turned([-25.0, 0.0]), [[-8, 0], [-12, 0]]);
+        assert_eq!(turned([0.0, 20.0]), [[0, 10], [0, 10]]);
     }
 
     #[test]

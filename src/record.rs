@@ -515,6 +515,7 @@ pub fn from_bvh(text: &str) -> Res<Model> {
         looks: Vec::new(),
         room: Vec::new(),
         follows: Vec::new(),
+        eyes: None,
     };
     let mut frames = Vec::with_capacity(count);
     for f in 0..count {
