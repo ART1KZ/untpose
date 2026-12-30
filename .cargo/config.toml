@@ -1,0 +1,7 @@
+# The program for a browser page, see web/README.md. Nothing here touches the builds for Windows, Mac and Linux.
+[target.wasm32-wasip1]
+rustflags = ["-C", "target-feature=+simd128,+bulk-memory"]
+
+# On several cores: the page makes the memory, 2 GB of it at most, and every core gets the same.
+[target.wasm32-wasip1-threads]
+rustflags = ["-C", "target-feature=+simd128,+bulk-memory,+atomics", "-C", "link-arg=--import-memory", "-C", "link-arg=--shared-memory", "-C", "link-arg=--max-memory=2147483648"]

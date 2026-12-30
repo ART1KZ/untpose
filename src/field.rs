@@ -91,7 +91,7 @@ impl Fields {
                 bits(&mut h, &rest[*i].to_cols_array());
             }
         }
-        let file = std::env::temp_dir().join("untpose-fields").join(format!("{:016x}.bin", h.finish()));
+        let file = crate::files::notes().join("untpose-fields").join(format!("{:016x}.bin", h.finish()));
         if let Some(f) = std::fs::read(&file).ok().and_then(|d| Fields::unpack(&d, &rest, b.parts.len(), m.nodes.len()))
         {
             // Used today is kept longest.
@@ -115,7 +115,7 @@ impl Fields {
             for (_, p) in all.iter().take(all.len().saturating_sub(40)) {
                 let _ = std::fs::remove_file(p);
             }
-            let half = file.with_extension(std::process::id().to_string());
+            let half = file.with_extension(crate::files::run().to_string());
             if std::fs::write(&half, f.pack()).is_ok() {
                 let _ = std::fs::rename(&half, &file);
             }

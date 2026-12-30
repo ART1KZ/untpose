@@ -7,7 +7,8 @@ use std::{
 
 pub struct Capped;
 static USED: AtomicIsize = AtomicIsize::new(0);
-static MOST: AtomicIsize = AtomicIsize::new(3 << 30);
+/// Three gigabytes do not fit into the numbers of a browser page: there the page itself is the ceiling.
+static MOST: AtomicIsize = AtomicIsize::new(if usize::BITS > 32 { 3 << 30 } else { isize::MAX });
 
 /// `UNTPOSE_MEMORY_MB` raises or lowers the ceiling, 3072 by default.
 pub fn read_limit() {
