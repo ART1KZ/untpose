@@ -134,6 +134,16 @@ pub struct Model {
     pub room: Vec<crate::room::Block>,
     /// Helper bones that go with others.
     pub follows: Vec<crate::follow::Follow>,
+    /// The eyes a VRM file names.
+    pub eyes: Option<Eyes>,
+}
+
+/// Which bones the eyes are, the left one first, and how far they may turn before only white is left of them.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Eyes {
+    pub bones: [usize; 2],
+    /// In degrees: to the nose, away from it, down, up. None if the file does not say it.
+    pub most: Option<[f32; 4]>,
 }
 
 /// Does this material want to be seen in the colours it was painted in?
@@ -194,6 +204,27 @@ fn looks(
     }
     out.retain(|x: &(String, Vec<_>)| !x.1.is_empty());
     out
+}
+
+/// The eyes of a VRM file, the older kind and the newer one.
+fn eyes(json: &serde_json::Value) -> Option<Eyes> {
+    let (old, new) = (&json["extensions"]["VRM"], &json["extensions"]["VRMC_vrm"]);
+    let count = json["nodes"].as_array().map_or(0, Vec::len);
+    let bone = |name: &str| {
+        let old = old["humanoid"]["humanBones"].as_array().into_iter().flatten().find(|b| b["bone"] == name);
+        let node = old.unwrap_or(&new["humanoid"]["humanBones"][name])["node"].as_u64()? as usize;
+        (node < count).then_some(node)
+    };
+    let bones = [bone("leftEye")?, bone("rightEye")?];
+    // Where the eyes move by shapes the same numbers are the strength of a shape.
+    let by_bones = old["firstPerson"]["lookAtTypeName"] == "Bone" || new["lookAt"]["type"] == "bone";
+    let most = |way: &str| {
+        let old = old["firstPerson"][format!("lookAt{way}")]["yRange"].as_f64();
+        old.or(new["lookAt"][format!("rangeMap{way}")]["outputScale"].as_f64()).map(|x| x.abs() as f32)
+    };
+    let most =
+        || Some([most("HorizontalInner")?, most("HorizontalOuter")?, most("VerticalDown")?, most("VerticalUp")?]);
+    Some(Eyes { bones, most: most().filter(|_| by_bones) })
 }
 
 /// The JSON of a file and its buffers, whether they sit inside the GLB or beside it.
@@ -515,6 +546,7 @@ impl Model {
             looks,
             room: Vec::new(),
             follows: crate::follow::read(&json),
+            eyes: eyes(&json),
         };
         for a in doc.animations() {
             let c = read_clip(&m, &a, &buffers)?;
@@ -944,6 +976,29 @@ mod tests {
             let said = opened(file.into_bytes(), Path::new("model.gltf")).expect_err(x).to_string();
             assert!(said.contains(x) && said.contains("npx @gltf-transform/cli dequantize"), "{said}");
         }
+    }
+    #[test]
+    fn a_vrm_tells_its_eyes_and_how_far_they_turn() {
+        let nodes = vec![serde_json::json!({}); 9];
+        let bones = serde_json::json!([{"bone": "head", "node": 5}, {"bone": "leftEye", "node": 7}, {"bone": "rightEye", "node": 6}]);
+        let way = |by: f32| serde_json::json!({"xRange": 90, "yRange": by});
+        let mut old = serde_json::json!({"nodes": nodes, "extensions": {"VRM": {"humanoid": {"humanBones": bones}, "firstPerson": {
+            "lookAtTypeName": "Bone", "lookAtHorizontalInner": way(8.0), "lookAtHorizontalOuter": way(12.0),
+            "lookAtVerticalDown": way(10.0), "lookAtVerticalUp": way(9.0)}}}});
+        assert_eq!(eyes(&old), Some(Eyes { bones: [7, 6], most: Some([8.0, 12.0, 10.0, 9.0]) }));
+        old["extensions"]["VRM"]["firstPerson"]["lookAtTypeName"] = "BlendShape".into();
+        assert_eq!(eyes(&old), Some(Eyes { bones: [7, 6], most: None }));
+
+        let way = serde_json::json!({"inputMaxValue": 90, "outputScale": 10});
+        let mut new = serde_json::json!({"nodes": nodes, "extensions": {"VRMC_vrm": {
+            "humanoid": {"humanBones": {"leftEye": {"node": 3}, "rightEye": {"node": 4}}},
+            "lookAt": {"type": "bone", "rangeMapHorizontalInner": way, "rangeMapHorizontalOuter": way,
+                "rangeMapVerticalDown": way, "rangeMapVerticalUp": way}}}});
+        assert_eq!(eyes(&new), Some(Eyes { bones: [3, 4], most: Some([10.0; 4]) }));
+        // A bone that is not in the file, and a file that is no VRM.
+        new["extensions"]["VRMC_vrm"]["humanoid"]["humanBones"]["leftEye"]["node"] = 9.into();
+        assert_eq!(eyes(&new), None);
+        assert_eq!(eyes(&serde_json::json!({"nodes": nodes})), None);
     }
     #[test]
     fn a_piece_keeps_only_its_own_vertices() {
