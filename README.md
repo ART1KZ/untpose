@@ -13,14 +13,14 @@ A 3D character that you made or downloaded usually just stands there with its ar
 
 <table>
   <tr>
-    <td align="center"><img src="docs/media/kick.webp" width="250" alt="A character kicks"><br>"He kicks"</td>
-    <td align="center"><img src="docs/media/cheering.webp" width="250" alt="A character cheers"><br>"His team just won"</td>
-    <td align="center"><img src="docs/media/crying.webp" width="250" alt="A character cries"><br>"He breaks down in tears"</td>
+    <td align="center" width="33%"><img src="docs/media/kick.webp" width="250" alt="A character kicks"><br>"He kicks"</td>
+    <td align="center" width="33%"><img src="docs/media/cheering.webp" width="250" alt="A character cheers"><br>"His team just won"</td>
+    <td align="center" width="33%"><img src="docs/media/crying.webp" width="250" alt="A character cries"><br>"He breaks down in tears"</td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/media/greeting.webp" width="250" alt="A character greets somebody"><br>"He sees a friend"</td>
-    <td align="center"><img src="docs/media/box.webp" width="250" alt="A character picks up a box"><br>"He picks up a box"</td>
-    <td align="center"><img src="docs/media/cowering.webp" width="250" alt="A character cowers"><br>"Something scared him"</td>
+    <td align="center" width="33%"><img src="docs/media/greeting.webp" width="250" alt="A character greets somebody"><br>"He sees a friend"</td>
+    <td align="center" width="33%"><img src="docs/media/box.webp" width="250" alt="A character picks up a box"><br>"He picks up a box"</td>
+    <td align="center" width="33%"><img src="docs/media/cowering.webp" width="250" alt="A character cowers"><br>"Something scared him"</td>
   </tr>
 </table>
 
