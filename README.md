@@ -9,42 +9,47 @@
 
 A 3D character that you made or downloaded usually just stands there with its arms out. untpose lets an AI assistant that can run programs on your computer (Claude Code, Codex, Cursor and others) make it move. You say in plain words what happens. The assistant uses untpose to build the movement, looks at the result, fixes what looks wrong and gives you the finished file.
 
-**You do not need to know how to animate.**
+**You do not need to know how to animate.** Free, under 9 MB, no account, no graphics card.
 
 <table>
   <tr>
-    <td align="center" width="33%"><img src="docs/media/kick.webp" width="250" alt="A character kicks"><br>"He kicks"</td>
+    <td align="center" width="33%"><img src="docs/media/kick.webp" width="250" alt="A character kicks high"><br>"He kicks high"</td>
     <td align="center" width="33%"><img src="docs/media/cheering.webp" width="250" alt="A character cheers"><br>"His team just won"</td>
     <td align="center" width="33%"><img src="docs/media/crying.webp" width="250" alt="A character cries"><br>"He breaks down in tears"</td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="docs/media/greeting.webp" width="250" alt="A character greets somebody"><br>"He sees a friend"</td>
+    <td align="center" width="33%"><img src="docs/media/friend.webp" width="250" alt="A character waves to somebody"><br>"He sees a friend"</td>
     <td align="center" width="33%"><img src="docs/media/box.webp" width="250" alt="A character picks up a box"><br>"He picks up a box"</td>
-    <td align="center" width="33%"><img src="docs/media/cowering.webp" width="250" alt="A character cowers"><br>"Something scared him"</td>
+    <td align="center" width="33%"><img src="docs/media/scared.webp" width="250" alt="A character is startled"><br>"Something scared him"</td>
   </tr>
 </table>
 
-The movements are just as untpose made them; the coloured studio, its light and the tape on the box are from Blender. Four of the six come out of a fresh install, for the kick and the box the [motion brain](#make-it-better-add-the-motion-brain) helped.
+The movements are just as untpose made them; the coloured studio, its light and the tape on the box are from Blender. Four of the six are recordings of people and work right after installing. The kick and the box used the [motion brain](#make-it-better-add-the-motion-brain), a free add-on.
 
 ## Try it
 
-**1. Tell your assistant.** Copy this and put your own wish into the second line. It installs untpose by itself.
+**1. Tell your assistant.** Copy this as it is. It installs untpose by itself, and a character for the first try is inside.
 
 ```
 Read https://github.com/ART1KZ/untpose/blob/master/docs/agent-setup.md and set up untpose.
-Then animate my character <file.glb>: she waits for a bus in the cold and is tired of it.
-Look at the picture of every try before you call it done, and show me the result as a GIF too.
-If the motion brain is not here yet, show me its agreement and ask whether I want it.
+Then make the demo man kick, high, like he means it, and show me the GIF.
 ```
 
-**2. No character yet?** Say "use the demo man", he is inside the program.
+It will ask once whether you want the motion brain. "No" is fine, everything works without it; with it the kick comes out livelier.
+
+**2. Now your own character.** Say who, and what happens:
+
+```
+Animate my character <file.glb> with untpose: she waits for a bus in the cold and is tired of it.
+Look at the picture of every try before you call it done, and show me the result as a GIF too.
+```
 
 You get a GIF to look at and a normal GLB or VRM file. Unity, Unreal, Godot, Blender and three.js can work with GLB, some of them with a free add-on.
 
 <details><summary>Rather install it yourself?</summary>
 <br>
 
-One small program, up to 8 MB to download. No Blender, no Python, no account, no graphics card.
+One small program, under 9 MB to download. No Blender, no Python, no account, no graphics card.
 
 Windows, in PowerShell:
 
@@ -59,11 +64,19 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/ART1KZ/untpose/releases
 ```
 </details>
 
+## What is inside
+
+<p align="center"><img src="docs/media/people.webp" alt="31 of the recorded movements, each as a small figure with its name: laughing, cheering, thinking, crying, falling, crawling, walking and others" width="100%"></p>
+
+These are recordings of real people, ready to be put on your character. Anything else you say in your own words: a throw, a climb over a fence, your own scene.
+
 ## Make it better: add the motion brain
 
-**We recommend this step.** Out of the box untpose has 39 recordings of real people, and they need nothing more. For a movement that is not among them, a throw, a climb over a fence, your own scene, add the motion brain: a neural net by NVIDIA that learned from 630 hours of real people moving. With it the character usually shifts its weight, takes the small steps and swings the other arm by itself. Without it such motions work too, but they come out plainer.
+<p align="center"><img src="docs/media/brain.webp" alt="The same jump twice: without the motion brain he steps over stiffly, with it he swings his arms and jumps" width="100%"></p>
 
-It is one download: 770 MB, of which 330 MB stay. It runs on your own processor, no graphics card needed. Type this in a terminal:
+The same six poses were asked for on both sides. On the right a neural net by NVIDIA, which learned from 630 hours of real people moving, filled in what nobody had said: the arms, the push, the time in the air.
+
+**We recommend it** for everything that is not among the recordings. It is one download: 770 MB, of which 330 MB stay. It runs on your own processor, no graphics card needed. Type this in a terminal:
 
 ```
 untpose brain get
@@ -75,27 +88,14 @@ Your assistant can install it for you, but it cannot agree for you. Say: "Set up
 
 ## Why it looks alive
 
-- **Real people are inside.** Laughing, crying, falling, waving: 39 short recordings of people, ready to be put on your character.
 - **It checks itself.** Hands inside the chest, feet that slide, a body that would fall over: untpose finds these places and says what to change.
 - **The assistant can see.** Every try comes with a picture, so it judges with its eyes and not only by numbers.
 - **It repairs what you have.** Got a movement from somewhere else and the hands go through the body? Ask the assistant to clean it with untpose.
 
-## Newer versions
-
-`untpose update` gets the newest version and puts it in the place of yours. When there is one, untpose says so in a line under its answer, once a day at most. Your assistant sees that line too and can offer it to you. An assistant that is running has to be started again afterwards.
-
-| You want | Type |
-|---|---|
-| new versions that install themselves | `untpose update --auto on` |
-| no word about them, no looking, nothing by itself | `untpose update --tell off` |
-| only to look, now | `untpose update --check` |
-
-To know, untpose asks GitHub once a day which release is the latest, and tells nothing about you or your work. Yours is 0.1.5 or older? It has no such command yet: install once more, the same way as the first time.
-
 ## Good to know
 
 - Your character needs a skeleton inside (bones). Characters from Mixamo or VRoid have one, a scan or a statue usually does not. If the file is FBX, save it as GLB first, Blender does that for free.
-- A compressed GLB (Draco, meshopt, quantized) has to be unpacked first. With Node on your computer one command does it: `npx @gltf-transform/cli dequantize model.glb plain.glb`. It throws away what VRM adds to a file, so keep to the unpacked original of a `.vrm` if you have it.
+- A compressed GLB (Draco, meshopt, quantized) has to be unpacked first. With Node on your computer one command does it: `npx @gltf-transform/cli dequantize model.glb plain.glb`. It throws away what VRM adds to a file, so for a `.vrm`, use the original unpacked file if you have it.
 - It is an early version. Look at the result, the program cannot know whether a movement is *good*.
 - untpose itself uploads nothing of yours. Your assistant does see the pictures and the files it opens.
 
@@ -149,7 +149,7 @@ Works with GLB and VRM from Unity, Mixamo, Blender, VRoid, 3ds Max and others. B
 <details><summary>The recorded people</summary>
 <br>
 
-Thirty-nine recorded pieces are inside the program. Feelings: laughing, cheering, greeting, relieved, stretching, thinking, explaining, presenting, shrugging, refusing, embarrassed, surprised, worried, cowering, hurt, crying, grieving, angry, eight of them played by a woman and by a man. On the floor: falling, collapsing, landing, lying down, sitting on the floor, getting up, crawling. On the way: walking, hurrying, trudging, swaying, staggering, limping. Each is called what people saw in it who did not know its name. Your own recordings (BVH, GLB, VRM) work the same way.
+Thirty-nine recorded pieces are inside the program. Feelings: laughing, cheering, greeting, relieved, stretching, thinking, explaining, presenting, shrugging, refusing, embarrassed, surprised, worried, cowering, hurt, crying, grieving, angry, eight of them played by a woman and by a man. On the floor: falling, collapsing, landing, lying down, sitting on the floor, getting up, crawling. On the way: walking, hurrying, trudging, swaying, staggering, limping. The names come from people who watched the clips without being told what they show. Your own recordings (BVH, GLB, VRM) work the same way.
 </details>
 
 <details><summary>How it compares with Blender, Cascadeur and BoneDry</summary>
@@ -158,7 +158,7 @@ Thirty-nine recorded pieces are inside the program. Feelings: laughing, cheering
 | | untpose | an agent driving Blender | [Cascadeur](https://cascadeur.com) |
 |---|---|---|---|
 | Made for | agents | people | people |
-| Install | one program, 8 MB to download | Blender and an add-on | a desktop program and an account |
+| Install | one program, under 9 MB to download | Blender and an add-on | a desktop program and an account |
 | Motion between keys | recorded people or a motion brain, on any processor | curves | physics and its own nets |
 | Finds hands in the chest, sliding feet, lost balance | tells you, with seconds and centimetres | you look | you look |
 | Hand polishing, a timeline, a window | no | yes | yes, and very good |
@@ -171,7 +171,7 @@ A small trial of ours against another program for agents, [BoneDry](https://gith
 <details><summary>More about the motion brain</summary>
 <br>
 
-Recorded people need nothing more. For a motion that nobody recorded, untpose can think it up between your keys with [ARDY](https://github.com/nv-tlabs/ardy), NVIDIA's model taught with 630 hours of recorded people. untpose runs it by itself on the processor. Its weights belong to NVIDIA and have [their own agreement](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-agreement/): read it and accept it yourself, an agent should not do that for you.
+Recorded people need nothing more. For a motion that nobody recorded, untpose can think it up between your keys with [ARDY](https://github.com/nv-tlabs/ardy), NVIDIA's model trained on 630 hours of recorded people. untpose runs it by itself on the processor. Its weights belong to NVIDIA and have [their own agreement](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-agreement/): read it and accept it yourself, an agent should not do that for you.
 
 ```
 untpose brain                             # is it there, and what the agreement is
@@ -179,6 +179,20 @@ untpose brain get                         # asks for your yes, downloads 770 MB 
 ```
 
 Without it `move` draws smooth curves from key to key: that works, but every step and shift of weight has to be in the keys, and it is less alive than either the brain or a person. `--brain host:port` asks a net of your own instead, see [brain/server.py](brain/server.py).
+</details>
+
+<details><summary>Newer versions</summary>
+<br>
+
+`untpose update` gets the newest version and puts it in the place of yours. When there is one, untpose says so in a line under its answer, once a day at most. Your assistant sees that line too and can offer it to you. An assistant that is running has to be started again afterwards.
+
+| You want | Type |
+|---|---|
+| new versions that install themselves | `untpose update --auto on` |
+| no update checks at all | `untpose update --tell off` |
+| only to look, now | `untpose update --check` |
+
+To know, untpose asks GitHub once a day which release is the latest, and tells nothing about you or your work. Yours is 0.1.5 or older? It has no such command yet: install once more, the same way as the first time.
 </details>
 
 <details><summary>Limits</summary>
