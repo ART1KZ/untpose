@@ -323,9 +323,29 @@ enum Sound {
     Other,
 }
 
+/// A letter without its marks: the mouth for é, ö or ế is that of e, o and e. The vowels Russian has not got, like є, ї, ў or ә, go with their nearest.
+fn plain(c: char) -> char {
+    const MARKED: [(char, &str); 6] = [
+        ('a', "àáâãäåāăąǎảạấầẩẫậắằẳẵặæəә"),
+        ('e', "èéêëēĕėęěẻẽẹếềểễệє"),
+        ('i', "ìíîïĩīĭįıǐỉịіїӣ"),
+        ('o', "òóôõöøōŏőơǒỏọốồổỗộớờởỡợœөӧ"),
+        ('u', "ùúûüũūŭůűųưǔủụứừửữựǖǘǚǜўүұӯ"),
+        ('y', "ýÿŷỳỷỹỵ"),
+    ];
+    MARKED.iter().find(|m| m.1.contains(c)).map_or(c, |m| m.0)
+}
+
+/// Latin and Russian letters are known, with their marks. Nobody here can read another one.
+/// The apostrophe of пʼять and the ʻokina count as letters too, and the words around them are read well without them.
+fn unknown(c: char) -> bool {
+    c.is_alphabetic()
+        && !matches!(c, '\0'..='\u{24f}' | '\u{2b0}'..='\u{2ff}' | '\u{1e00}'..='\u{1eff}' | '\u{400}'..='\u{52f}')
+}
+
 fn sounds(text: &str) -> Vec<(Sound, f32)> {
     let mut out: Vec<(Sound, f32)> = Vec::new();
-    for c in text.to_lowercase().chars() {
+    for c in text.to_lowercase().chars().map(plain) {
         let s = match c {
             'а' | 'я' | 'a' => (Sound::Vowel(0), 0.115),
             'и' | 'ы' | 'i' | 'y' => (Sound::Vowel(1), 0.095),
@@ -606,6 +626,13 @@ fn speech(f: &Face, end: f32, notes: &mut Vec<String>) -> Vec<(f32, f32, Sound)>
     let mut speech: Vec<(f32, f32, Sound)> = Vec::new();
     for l in &f.say {
         let s = sounds(&l.text);
+        let begin = || l.text.chars().take(24).collect::<String>();
+        if l.text.chars().any(unknown) {
+            notes.push(format!(
+                "the lips read Latin and Russian letters only, and the line '{}' has others: the mouth stays shut there. Write it in Latin letters as it is spoken",
+                begin()
+            ));
+        }
         let sum: f32 = s.iter().map(|x| x.1).sum::<f32>().max(1e-3);
         let k = l.time.map_or(1.0, |t| t / sum);
         let mut at = l.t;
@@ -614,10 +641,7 @@ fn speech(f: &Face, end: f32, notes: &mut Vec<String>) -> Vec<(f32, f32, Sound)>
             at += d * k;
         }
         if at > end + 0.05 {
-            notes.push(format!(
-                "the line '{}' ends at {at:.1} s, after the clip",
-                l.text.chars().take(24).collect::<String>()
-            ));
+            notes.push(format!("the line '{}' ends at {at:.1} s, after the clip", begin()));
         }
     }
     speech
@@ -696,6 +720,37 @@ mod tests {
         let s: Vec<Sound> = sounds("мама").into_iter().map(|x| x.0).collect();
         assert_eq!(s, [Sound::Closed, Sound::Vowel(0), Sound::Closed, Sound::Vowel(0)]);
         assert!(sounds("Bob").iter().any(|x| x.0 == Sound::Vowel(4)));
+    }
+    #[test]
+    fn a_letter_with_a_mark_sounds_like_the_letter() {
+        let same = |a: &str, b: &str| assert!(sounds(a) == sounds(b), "{a} is not said like {b}");
+        same("été", "ete");
+        same("Où est le garçon", "Ou est le garcon");
+        same("schön, für Ärzte", "schon, fur Arzte");
+        same("¿Cómo está usted?", "Como esta usted?");
+        same("tiếng Việt", "tieng Viet");
+        same("nǚ lǜ", "nu lu");
+        same("Її поїзд, моє життя", "Ии поизд, мое життя");
+        same("Яна ўчора", "Яна учора");
+        same("Сәлем, өмір, күн, ұл", "Салем, омир, кун, ул");
+    }
+    #[test]
+    fn a_line_nobody_can_read_is_told_by_its_words() {
+        let told = |text: &str| {
+            let line = serde_json::json!({"say": [{"t": 0.0, "text": "Hello"}, {"t": 1.0, "text": text}]});
+            let mut notes = Vec::new();
+            speech(&serde_json::from_value(line).expect("a face"), 60.0, &mut notes);
+            notes
+        };
+        for text in ["こんにちは", "你好", "안녕하세요", "مرحبا", "γεια σου", "OK, नमस्ते"]
+        {
+            let notes = told(text);
+            assert!(notes.len() == 1 && notes[0].contains(&format!("'{text}'")), "{text}: {notes:?}");
+        }
+        for text in ["été", "tiếng Việt", "Привет, ёжик", "hmm", "2027!", "nǚ", "пʼять", "ʻokina"]
+        {
+            assert!(told(text).is_empty(), "{text}: {:?}", told(text));
+        }
     }
     /// A person whose first mesh has these shapes.
     fn faced(names: &[&str]) -> Model {

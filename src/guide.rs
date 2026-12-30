@@ -81,6 +81,7 @@ FACE   {"moods":[{"t":0,"mood":"calm|smile|laugh|smirk|serious|angry|tired|sad|s
         or a mixture: flinch scared brave shy relief pain effort shout disgust yawn
         "gaze":[{"t":1,"to":[left,up] degrees}], "say":[{"t":0.5,"text":"..."}], "anime":0..1}
         "time" in a line of "say" is how many seconds it takes, guessed from the text without it; "seed" lets somebody blink at other moments;
+        the lips read Latin and Russian letters: a line in another script is written as it is spoken, "konnichiwa";
         "still": true keeps the lids where the mood has them
 
 LOOP   "loop": 4.0     one round takes four seconds and ends as it began, with fingers, breath, hair and cloth: waiting, walking, breathing. The first
