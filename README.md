@@ -11,6 +11,8 @@ A 3D character that you made or downloaded usually just stands there with its ar
 
 **You do not need to know how to animate.** Free, under 9 MB, no account, no graphics card.
 
+https://github.com/user-attachments/assets/a3de4cfb-e75d-4b94-aceb-edbeedc5448e
+
 <table>
   <tr>
     <td align="center" width="33%"><img src="docs/media/kick.webp" width="250" alt="A character kicks high"><br>"He kicks high"</td>
