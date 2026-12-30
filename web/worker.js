@@ -39,9 +39,7 @@ async function helper({ module, memory, bell, number }) {
   postMessage({ ready: true });
   const me = number * 3;
   Atomics.wait(bell, me + HERE, 0);
-  try { program.exports.wasi_thread_start(bell[me + TID], bell[me + ARG]); } catch (e) {
-    if (!(e instanceof Left)) postMessage({ line: `error: ${e.message}`, fd: 2 });
-  }
+  program.exports.wasi_thread_start(bell[me + TID], bell[me + ARG]);
 }
 
-onmessage = e => (e.data.number ? helper : first)(e.data);
+onmessage = e => (e.data.number ? helper : first)(e.data).catch(e => { if (!(e instanceof Left)) postMessage({ broken: e.message }); });

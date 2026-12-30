@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { VRMLoaderPlugin } from '@pixiv/three-vrm';
+import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { bones, vrma } from './vrma.js';
 
 const TURN = 0.38;
@@ -32,6 +32,8 @@ export class Stage {
     this.scene.add(this.floor);
     const c = this.controls = new OrbitControls(this.camera, canvas);
     Object.assign(c, { enablePan: false, enableZoom: false, enableDamping: true, minPolarAngle: 0.9, maxPolarAngle: 1.62 });
+    // On a phone a finger that goes up or down moves the page.
+    canvas.style.touchAction = 'pan-y';
     this.clock = new THREE.Clock();
     this.goal = new THREE.Vector3(0, 1, 0);
     this.far = this.farGoal = 5;
@@ -50,7 +52,7 @@ export class Stage {
     this.renderer.setPixelRatio(Math.min(Math.max(devicePixelRatio, 1.5), 2));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    this.room = phone ? { x: 0.5, y: 0.3, w: 0.94, h: 0.44 } : { x: 0.7, y: 0.52, w: 0.52, h: 0.8 };
+    this.room = phone ? { x: 0.5, y: 0.285, w: 0.94, h: 0.42 } : { x: 0.7, y: 0.52, w: 0.52, h: 0.8 };
     this.camera.setViewOffset(w, h, (0.5 - this.room.x) * w, (0.5 - this.room.y) * h, w, h);
     this.camera.updateProjectionMatrix();
     if (this.box) this.farGoal = this.distance(this.box);
@@ -63,8 +65,11 @@ export class Stage {
 
   /** Reads a file and puts it on the stage. `front` is where the character looks. */
   async show(bytes, front, play) {
+    const turn = this.latest = {};
     const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     const gltf = await this.loader.parseAsync(buffer, '').catch(() => this.plain.parseAsync(buffer.slice(0), ''));
+    // Something else has been asked for while this one was read.
+    if (turn !== this.latest) return void dispose(gltf.scene);
     const model = gltf.scene, vrm = gltf.userData.vrm;
     model.traverse(o => {
       if (!o.isMesh) return;
@@ -209,12 +214,17 @@ export class Stage {
     this.mixer = this.actions = undefined;
     if (!this.model) return;
     this.scene.remove(this.model);
-    this.model.traverse(o => {
-      o.geometry?.dispose();
-      for (const m of [o.material].flat().filter(Boolean)) {
-        for (const v of Object.values(m)) if (v?.isTexture) v.dispose();
-        m.dispose();
-      }
-    });
+    dispose(this.model);
+    this.model = undefined;
   }
+}
+
+/** Every movement brings its character along: without this each of them would leave its pictures in the graphics card. */
+function dispose(model) {
+  const pictures = new Set();
+  model.traverse(o => {
+    for (const m of [o.material].flat()) for (const v of [...Object.values(m ?? {}), ...Object.values(m?.uniforms ?? {}).map(u => u?.value)]) if (v?.isTexture) pictures.add(v.image);
+  });
+  VRMUtils.deepDispose(model);
+  for (const p of pictures) p?.close?.();
 }

@@ -31,7 +31,9 @@ function room() {
 
 /** One run. Gives `{ code, files, lines }`; `signal` stops it. */
 export async function untpose(args, files, { onLine = () => {}, signal, threads = cores() } = {}) {
+  signal?.throwIfAborted();
   const module = await load(), team = [];
+  signal?.throwIfAborted();
   const shared = WebAssembly.Module.imports(module).some(i => i.kind === 'memory');
   const n = shared ? threads : 1;
   const memory = shared ? room() : undefined;
@@ -48,7 +50,11 @@ export async function untpose(args, files, { onLine = () => {}, signal, threads 
         w.postMessage(data);
         return w;
       };
-      const hear = d => { if (d.line !== undefined) { lines.push(d.line); onLine(d.line, d.fd); } };
+      const hear = d => {
+        if (d.line !== undefined) { lines.push(d.line); onLine(d.line, d.fd); }
+        // The program waits for a helper that is gone, and would do so forever.
+        if (d.broken !== undefined) fail(new Error(d.broken));
+      };
       let ready = 0;
       const go = () => {
         start({ module, memory, bell, args: ['untpose', ...args], env, files }).onmessage = e => {

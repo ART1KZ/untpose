@@ -14,9 +14,9 @@ const bytes = async url => {
 
 /** Several cores need two headers that the host of this page does not send; a service worker adds them, and the page starts anew once. */
 async function cores() {
-  if (globalThis.crossOriginIsolated || !navigator.serviceWorker || sessionStorage.cores) return;
-  sessionStorage.cores = 'asked';
   try {
+    if (globalThis.crossOriginIsolated || !navigator.serviceWorker || sessionStorage.cores) return;
+    sessionStorage.cores = 'asked';
     await navigator.serviceWorker.register('sw.js');
     await navigator.serviceWorker.ready;
     location.reload();
@@ -27,37 +27,59 @@ async function cores() {
 const SAMPLE = { name: 'sample', file: 'hero.vrm', sample: true };
 let hero, stage, job, buttons;
 
-/** What the program says is wrong, without the name of the file it got from this page. */
-const why = lines => (lines.findLast(l => l.startsWith('error:')) ?? 'error: it stopped without a word').replace(/^error: (hero\.\w+: )?/, '');
+/** What went wrong, for somebody who has never seen this program. */
+function why(lines) {
+  const said = lines.findLast(l => l.startsWith('error:'))?.replace(/^error: (hero\.\w+: )?/, '') ?? '', all = lines.join('\n');
+  if (/memory allocation|out of memory/i.test(all)) return 'this device has too little memory for this character.';
+  if (said.includes('no skeleton')) return 'there is no skeleton inside that I can read. Mixamo puts one into a character, for free.';
+  if (/neither GLB|could not completely|unexpected end/i.test(said)) return 'the file is empty, damaged or not a GLB.';
+  return said || `the program stopped. ${lines.find(l => l.includes('panicked')) ?? ''}`;
+}
+
+const broken = e => /memory|unreachable/i.test(e.message) ? 'this device has too little memory for this character.' : e.message;
+
+/** The character that is being read, with the word that was pressed meanwhile. */
+let coming;
 
 async function own(file) {
-  const kind = file.name.split('.').pop().toLowerCase();
-  if (!['glb', 'vrm', 'fbx'].includes(kind)) return tell(kind === 'gltf' ? 'A .gltf keeps its parts in other files. Save it as one .glb and drop that.' : `A .${kind} file does not work here. It takes GLB, VRM and FBX.`);
+  const kind = file.name.match(/\.(\w+)$/)?.[1].toLowerCase();
+  if (!['glb', 'vrm', 'fbx'].includes(kind)) return tell(kind === 'gltf' ? 'A .gltf keeps its parts in other files. Save it as one .glb and drop that.' : 'That is no GLB, VRM or FBX file.');
   stop();
+  const me = coming = {};
   tell(`Reading ${file.name}`);
-  let data = new Uint8Array(await file.arrayBuffer());
   try {
-    if (kind === 'fbx') data = await (await import('./fbx.js')).toGlb(data);
-    await take({ name: file.name.replace(/\.\w+$/, ''), file: kind === 'vrm' ? 'hero.vrm' : 'hero.glb', data });
+    let data = new Uint8Array(await file.arrayBuffer());
+    if (kind === 'fbx') data = await (await import('./fbx.js')).toGlb(data).catch(() => { throw new Error('this FBX could not be read. Save it as GLB, Blender does that for free.'); });
+    const next = { name: file.name.replace(/\.\w+$/, ''), file: kind === 'vrm' ? 'hero.vrm' : 'hero.glb', data };
+    if (!await take(next, me)) return;
     tell(`${file.name} is here. Pick what it should do.`);
     $('own').textContent = 'Use another character';
     $('back').hidden = false;
+    if (me.wish) make(me.wish);
   } catch (e) {
-    tell(`${file.name}: ${e.message}`);
+    if (coming !== me) return;
+    coming = undefined;
+    press();
+    tell(`${file.name}: ${broken(e)}`);
   }
 }
 
-/** A character comes onto the stage once the program has found its bones. */
-async function take(next) {
-  await load(part => { if (part < 1) tell(`Fetching the program, ${Math.round(part * 100)}%`); });
-  const { code, lines } = await untpose(['rig', next.file], { [next.file]: next.data }, { threads: 1 });
-  if (code) throw new Error(why(lines));
-  if (!lines[0].startsWith('biped')) throw new Error('it does not stand on two legs, and the movements on this page are recordings of people. untpose on your computer can make an animal walk.');
-  next.front = lines.join(' ').match(/faces \[([^\]]+)\]/)?.[1].split(',').map(Number) ?? [0, 0, 1];
-  await stage.show(next.data, next.front);
+/** A character comes onto the stage once the program has found its bones, unless another one was chosen meanwhile. */
+async function take(next, me) {
+  if (!next.front) {
+    await load(part => { if (part < 1 && coming === me) tell(`Fetching the program, ${Math.round(part * 100)}%`); });
+    const { code, lines } = await untpose(['rig', next.file], { [next.file]: next.data }, { threads: 1 });
+    if (code) throw new Error(why(lines));
+    if (!lines[0].startsWith('biped')) throw new Error('it does not stand on two legs, and the movements on this page are recordings of people. untpose on your computer can make an animal walk.');
+    next.front = lines.join(' ').match(/faces \[([^\]]+)\]/)?.[1].split(',').map(Number) ?? [0, 0, 1];
+  }
+  if (coming !== me || !await stage.show(next.data, next.front) || coming !== me) return false;
+  coming = undefined;
   hero = next;
+  $('note').hidden = !next.sample;
   press();
   $('take').hidden = $('take-vrma').hidden = true;
+  return true;
 }
 
 function press(move, busy = false) {
@@ -65,6 +87,12 @@ function press(move, busy = false) {
     buttons[i].setAttribute('aria-pressed', m === move);
     buttons[i].setAttribute('aria-busy', busy && m === move);
   });
+}
+
+/** The word stays where it can be read, away from the faded ends of the list. */
+function reveal(move) {
+  const list = $('moves').parentElement, b = buttons[MOVEMENTS.indexOf(move)], at = b.offsetTop - list.offsetTop - list.scrollTop;
+  if (at < 20 || at + b.offsetHeight > list.clientHeight - 80) list.scrollTo({ top: b.offsetTop - list.offsetTop - list.clientHeight * 0.3, behavior: 'smooth' });
 }
 
 function stop() {
@@ -83,34 +111,40 @@ async function ready(move) {
 
 async function here(move, signal) {
   const keys = await bytes(`movements/${move.file}.json`), name = `${move.file}.json`;
-  const { code, files, lines } = await untpose(['move', hero.file, name, 'out.glb', '--brain', 'none'], { [hero.file]: hero.data, [name]: keys }, { signal });
+  signal.throwIfAborted();
+  const { code, files, lines } = await untpose(['move', hero.file, name, 'out.glb', '--brain', 'none', '--name', move.file], { [hero.file]: hero.data, [name]: keys }, { signal });
   if (code) throw new Error(why(lines));
   return files['out.glb'];
 }
 
 async function make(move) {
+  if (coming) {
+    coming.wish = move;
+    return press(move, true);
+  }
   stop();
   const me = job = new AbortController(), begun = performance.now(), took = () => (performance.now() - begun) / 1000;
-  const ticking = hero.sample ? 0 : setInterval(() => tell(`Fitting it to this body, ${Math.round(took())} s`), 250);
+  const ticking = hero.sample ? 0 : setInterval(() => tell(`Fitting it to this body, ${Math.round(took())} s. It usually takes 5 to 30.`), 250);
   document.body.dataset.colour = move.colour;
   press(move, true);
-  buttons[MOVEMENTS.indexOf(move)].scrollIntoView({ block: 'nearest' });
+  reveal(move);
   try {
     const out = await (hero.sample ? ready(move) : here(move, me.signal));
     if (me.signal.aborted) return;
-    const { seconds } = await stage.show(out, hero.front, true);
-    if (me.signal.aborted) return;
+    const shown = await stage.show(out, hero.front, true);
+    if (me.signal.aborted || !shown) return;
     clearInterval(ticking);
-    tell(hero.sample ? 'Now try it with your own character.' : `${seconds.toFixed(1)} s of movement, worked out on your computer in ${took().toFixed(1)} s.`);
+    tell(hero.sample ? 'Now try it with your own character.' : `${shown.seconds.toFixed(1)} s of movement, worked out on this device in ${took().toFixed(1)} s.`);
     URL.revokeObjectURL($('take').href);
     $('take').href = URL.createObjectURL(new Blob([out], { type: 'model/gltf-binary' }));
     $('take').download = `${hero.name}-${move.word.replaceAll(' ', '-')}.glb`;
     $('take').hidden = false;
     $('take-vrma').hidden = !stage.named;
     press(move);
+    reveal(move);
   } catch (e) {
     if (e.name === 'AbortError') return;
-    tell(`That did not work: ${e.message}`);
+    tell(`That did not work: ${broken(e)}`);
     press();
   } finally {
     clearInterval(ticking);
@@ -131,7 +165,7 @@ function hands() {
   $('file').onchange = e => { if (e.target.files[0]) own(e.target.files[0]); e.target.value = ''; };
   $('back').onclick = async () => {
     stop();
-    await take(SAMPLE);
+    if (!await take(SAMPLE, coming = {})) return;
     $('back').hidden = true;
     $('own').textContent = 'Use your own character';
     tell('Pick what he should do.');
