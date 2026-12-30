@@ -323,22 +323,24 @@ enum Sound {
     Other,
 }
 
-/// A letter without its marks: the mouth for é, ö or ế is that of e, o and e.
+/// A letter without its marks: the mouth for é, ö or ế is that of e, o and e. The vowels Russian has not got, like є, ї, ў or ә, go with their nearest.
 fn plain(c: char) -> char {
     const MARKED: [(char, &str); 6] = [
-        ('a', "àáâãäåāăąǎảạấầẩẫậắằẳẵặæ"),
-        ('e', "èéêëēĕėęěẻẽẹếềểễệ"),
-        ('i', "ìíîïĩīĭįıǐỉị"),
-        ('o', "òóôõöøōŏőơǒỏọốồổỗộớờởỡợœ"),
-        ('u', "ùúûüũūŭůűųưǔủụứừửữự"),
+        ('a', "àáâãäåāăąǎảạấầẩẫậắằẳẵặæəә"),
+        ('e', "èéêëēĕėęěẻẽẹếềểễệє"),
+        ('i', "ìíîïĩīĭįıǐỉịіїӣ"),
+        ('o', "òóôõöøōŏőơǒỏọốồổỗộớờởỡợœөӧ"),
+        ('u', "ùúûüũūŭůűųưǔủụứừửữựǖǘǚǜўүұӯ"),
         ('y', "ýÿŷỳỷỹỵ"),
     ];
     MARKED.iter().find(|m| m.1.contains(c)).map_or(c, |m| m.0)
 }
 
 /// Latin and Russian letters are known, with their marks. Nobody here can read another one.
+/// The apostrophe of пʼять and the ʻokina count as letters too, and the words around them are read well without them.
 fn unknown(c: char) -> bool {
-    c.is_alphabetic() && !matches!(c, '\0'..='\u{24f}' | '\u{1e00}'..='\u{1eff}' | '\u{400}'..='\u{52f}')
+    c.is_alphabetic()
+        && !matches!(c, '\0'..='\u{24f}' | '\u{2b0}'..='\u{2ff}' | '\u{1e00}'..='\u{1eff}' | '\u{400}'..='\u{52f}')
 }
 
 fn sounds(text: &str) -> Vec<(Sound, f32)> {
@@ -723,6 +725,10 @@ mod tests {
         same("schön, für Ärzte", "schon, fur Arzte");
         same("¿Cómo está usted?", "Como esta usted?");
         same("tiếng Việt", "tieng Viet");
+        same("nǚ lǜ", "nu lu");
+        same("Її поїзд, моє життя", "Ии поизд, мое життя");
+        same("Яна ўчора", "Яна учора");
+        same("Сәлем, өмір, күн, ұл", "Салем, омир, кун, ул");
     }
     #[test]
     fn a_line_nobody_can_read_is_told_by_its_words() {
@@ -737,7 +743,8 @@ mod tests {
             let notes = told(text);
             assert!(notes.len() == 1 && notes[0].contains(&format!("'{text}'")), "{text}: {notes:?}");
         }
-        for text in ["été", "tiếng Việt", "Привет, ёжик", "hmm", "2027!"] {
+        for text in ["été", "tiếng Việt", "Привет, ёжик", "hmm", "2027!", "nǚ", "пʼять", "ʻokina"]
+        {
             assert!(told(text).is_empty(), "{text}: {:?}", told(text));
         }
     }
