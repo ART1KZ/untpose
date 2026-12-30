@@ -4,6 +4,8 @@
 
 - The eyes of a VRM character follow the gaze. VRoid calls an eye "FaceEye", and untpose did not know that name; now it reads from the file which bones the eyes are and how far they may turn, for VRM 0.x and 1.0. On older VRoid characters the eyes were taken for a strand of hair and swung with it, up to 29 degrees; that is over too, so their other motions come out slightly different. By [@denis-sj](https://github.com/denis-sj) (#21, #28).
 - A compressed file: the error names the command that unpacks it. By [@denis-sj](https://github.com/denis-sj) (#5, #26).
+- `fix` does what it was asked for even when cleaning makes a clip worse. You then get your own clip back with only the fists, the rhythm or the travel in it. Before, `--hands` and `--snap` kept the worse clip, with feet that slide, and `--travel` was lost although the report said that the clip travels (#25).
+- `fix --travel` works for clips that loop, which are nearly all that need it. The end of a loop is drawn back to its beginning, and the whole way went with it (#9). Both found and measured by [@denis-sj](https://github.com/denis-sj).
 
 ## 0.1.7
 

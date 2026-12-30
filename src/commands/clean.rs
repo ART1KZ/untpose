@@ -1,5 +1,5 @@
 //! A clip somebody already has: what is wrong with it, and the same clip clean.
-use super::{Job, pick, report};
+use super::{Call, Job, pick, report};
 use crate::{
     Res, arms, camera, check, cloth, export, feet, field, limb, make, model, motion, near, render, rig, soft, solve,
     style, touch, whole,
@@ -66,7 +66,7 @@ pub fn fix(Job { a, t, off, trace, m, r, .. }: Job) -> Res<()> {
     let body = touch::Body::of(&m, &r);
     let before = check::run(&m, &r, c, &body);
     let weight = |p: &[check::Problem]| p.iter().map(|p| p.weight()).sum::<f32>();
-    let (shaking, was, before) = (before.iter().any(|p| p.what == "shakes"), weight(&before), before.len());
+    let (shaking, mut was, before) = (before.iter().any(|p| p.what == "shakes"), weight(&before), before.len());
     let mut clip = c.clone();
     clip.origin.by = "fix".into();
     let looped = limb::is_loop(c);
@@ -79,20 +79,23 @@ pub fn fix(Job { a, t, off, trace, m, r, .. }: Job) -> Res<()> {
         motion::settle(&m, &r, &mut clip);
     }
     // Rhythm before contacts: feet and flight are cleaned for the time that will be seen.
-    if a.text("snap").is_some() {
-        let whole = [0, clip.frames.len() - 1];
-        if let Some((_, n)) =
-            style::act(&m, &r, &mut clip, &mut [], &whole, &[None, Some(1.0)], &style::Style::even(a.num("snap", 0.0)))
-        {
+    match wanted(&a, &m, &r, &mut clip)? {
+        Some(n) => {
             say!("  {n}");
             way = feet::treadmill(&m, &r, &clip);
-        } else {
-            say!("  a clip of {} frames is too short for a rhythm", clip.frames.len());
         }
+        None if a.text("snap").is_some() => say!("  a clip of {} frames is too short for a rhythm", clip.frames.len()),
+        None => (),
     }
-    if let Some(shape) = a.text("hands") {
-        let k = solve::Key { grip_l: Some(shape.clone()), grip_r: Some(shape.clone()), ..Default::default() };
-        make::hands(&m, &r, &mut clip, &[k.clone(), solve::Key { t: 1e6, ..k }], false)?;
+    // The clip as it came, with nothing but what was asked for. A cleaning that loses goes back to this one: back to the file, it would take the request along.
+    let mut plain = c.clone();
+    let asks = ["snap", "hands"].iter().any(|x| a.text(x).is_some()) || (a.on("travel") && way.is_some());
+    if asks {
+        wanted(&a, &m, &r, &mut plain)?;
+        if let Some(w) = way.as_ref().filter(|_| a.on("travel")) {
+            feet::walk_along(&m, &r, &mut plain, w, 1.0);
+        }
+        was = weight(&check::run(&m, &r, &plain, &body));
     }
     let fields = field::Fields::of(&m, &r, &body);
     trace.step("fields", &m, &r, None);
@@ -109,10 +112,13 @@ pub fn fix(Job { a, t, off, trace, m, r, .. }: Job) -> Res<()> {
     trace.step("whole", &m, &r, Some(&clip));
     if let Some(w) = &way {
         let far = w.iter().map(|v| v.length()).fold(0.0, f32::max) / r.metre;
+        // A loop is closed in place: where it travels, its end would be pulled back to its beginning.
+        if looped || !a.on("travel") {
+            feet::walk_along(&m, &r, &mut clip, w, -1.0);
+        }
         if a.on("travel") {
             say!("  this clip ran in place; now it travels {far:.2} m");
         } else {
-            feet::walk_along(&m, &r, &mut clip, w, -1.0);
             say!(
                 "  this clip runs in place, the ground under it moves {far:.2} m; --travel makes the body move instead"
             );
@@ -125,36 +131,61 @@ pub fn fix(Job { a, t, off, trace, m, r, .. }: Job) -> Res<()> {
     cloth::dress(&m, &r, &mut clip, looped, &body, &fields, off);
     if looped {
         limb::close_loop(&mut clip);
+        if let Some(w) = way.as_ref().filter(|_| a.on("travel")) {
+            feet::walk_along(&m, &r, &mut clip, w, 1.0);
+        }
     }
     trace.step("cloth", &m, &r, Some(&clip));
     let mut found = check::run(&m, &r, &clip, &body);
     // Cleaning is only worth it when it is cleaner.
-    if weight(&found) > was && a.text("hands").is_none() && a.text("snap").is_none() {
+    if weight(&found) > was {
         say!(
-            "  cleaning made this clip worse ({:.1} against {was:.1}, less is better), so it is left as it was",
-            weight(&found)
+            "  cleaning made this clip worse ({:.1} against {was:.1}, less is better), so {}",
+            weight(&found),
+            if asks { "nothing is changed but what you asked for" } else { "it is left as it was" }
         );
-        clip.frames.clone_from(&c.frames);
+        clip.frames.clone_from(&plain.frames);
         found = check::run(&m, &r, &clip, &body);
     }
     // Clean is not the same as better: where it is another motion now is said too.
     else if a.text("snap").is_none() {
-        let far = moved(&m, &r, c, &clip);
+        let far = moved(&m, &r, &plain, &clip);
         say!(
             "  it changed {}; look at both there",
             if far.is_empty() { "nothing by more than 3 cm".to_owned() } else { far.join(", ") }
         );
-        found.extend(near::astray(&m, &r, &clip, c, &|_, _| true).into_iter().filter(|p| p.what.starts_with("jerks")).map(|mut p| { p.what = "jerks where it did not before"; p.hint = "take the clip as the recording of a new motion and say where this hand should be: untpose guide, A CLIP YOU ALREADY HAVE".into(); p }));
+        found.extend(near::astray(&m, &r, &clip, &plain, &|_, _| true).into_iter().filter(|p| p.what.starts_with("jerks")).map(|mut p| { p.what = "jerks where it did not before"; p.hint = "take the clip as the recording of a new motion and say where this hand should be: untpose guide, A CLIP YOU ALREADY HAVE".into(); p }));
     }
     export::save(model, Path::new(out), &m, std::slice::from_ref(&clip))?;
     say!(
         "{out}: {before} problems before, {} after, {} ms{}",
         found.len(),
         t.elapsed().as_millis(),
-        if looped { "; kept as a loop" } else { "" }
+        if !looped {
+            ""
+        } else if a.on("travel") && way.is_some() {
+            "; every round goes on from where the last one ended"
+        } else {
+            "; kept as a loop"
+        }
     );
     report(&found, clip.fps);
     Ok(())
+}
+
+/// What was asked for beside the cleaning goes into the clip: a rhythm and the shape of the hands. Says what the rhythm did.
+fn wanted(a: &Call, m: &model::Model, r: &rig::Rig, clip: &mut model::Clip) -> Res<Option<String>> {
+    let mut told = None;
+    if a.text("snap").is_some() {
+        let whole = [0, clip.frames.len() - 1];
+        let even = style::Style::even(a.num("snap", 0.0));
+        told = style::act(m, r, clip, &mut [], &whole, &[None, Some(1.0)], &even).map(|x| x.1);
+    }
+    if let Some(shape) = a.text("hands") {
+        let k = solve::Key { grip_l: Some(shape.clone()), grip_r: Some(shape.clone()), ..Default::default() };
+        make::hands(m, r, clip, &[k.clone(), solve::Key { t: 1e6, ..k }], false)?;
+    }
+    Ok(told)
 }
 
 /// Where a cleaned clip is another motion than before, the largest difference first.
@@ -187,4 +218,62 @@ fn moved(m: &model::Model, r: &rig::Rig, was: &model::Clip, now: &model::Clip) -
     .collect();
     all.sort_by(|x, y| y.0.total_cmp(&x.0));
     all.iter().take(4).map(|(d, f, name)| format!("{name} by {d:.0} cm at {:.2} s", *f as f32 / now.fps)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{gait, model::Model, rig::Rig};
+
+    /// The first clip of a file before and after `fix` with these options.
+    fn fixed(from: &Path, what: &str, options: &[&str]) -> (Rig, [Model; 2]) {
+        let to = std::env::temp_dir().join(format!("untpose-fix-{what}-{}.glb", std::process::id()));
+        let mut line = vec!["fix".to_owned(), from.display().to_string(), to.display().to_string()];
+        line.extend(options.iter().map(|x| (*x).to_owned()));
+        crate::commands::run(crate::cli::read(&line).unwrap(), std::time::Instant::now()).unwrap();
+        let both = [from, &to].map(|f| Model::open(f, false).unwrap());
+        let _ = std::fs::remove_file(to);
+        (Rig::detect(&both[0]).unwrap(), both)
+    }
+
+    /// The end of a loop was pulled back to its beginning, and the way with it; the report said that it travels.
+    #[test]
+    fn a_loop_that_was_asked_to_travel_does() {
+        let man = Path::new("assets/man.vrm");
+        let m = Model::open(man, false).unwrap();
+        let r = Rig::detect(&m).unwrap();
+        let walk = gait::Walk { gait: "walk".into(), speed: 1.0, time: 2.0, seed: 1 };
+        let mut c = gait::walk(&m, &r, &walk).unwrap();
+        // How far the pelvis has gone by every frame.
+        let way = |m: &Model, c: &model::Clip| -> Vec<glam::Vec3> {
+            let at = |p: &model::Pose| limb::World::of(m, p).at(r.roles["hips"]).with_y(0.0);
+            c.frames.iter().map(|p| at(p) - at(&c.frames[0])).collect()
+        };
+        let went = way(&m, &c);
+        feet::walk_along(&m, &r, &mut c, &went, -1.0);
+        limb::close_loop(&mut c);
+        let from = std::env::temp_dir().join(format!("untpose-fix-in-place-{}.glb", std::process::id()));
+        export::save(man, &from, &m, &[c]).unwrap();
+        let (_, [was, now]) = fixed(&from, "travel", &["--travel"]);
+        let _ = std::fs::remove_file(from);
+        let far = went[went.len() - 1].length();
+        let gone: Vec<f32> = way(&now, &now.clips[0]).iter().map(|v| v.length() / far).collect();
+        assert!(way(&was, &was.clips[0]).iter().all(|v| v.length() < far * 0.1), "the clip travels by itself");
+        // Not all of it: `in place` the last steps were eased into the first ones.
+        assert!((0.6..1.2).contains(&gone[gone.len() - 1]), "it goes {:.2} of the way", gone[gone.len() - 1]);
+        assert!(gone.windows(2).all(|w| w[1] > w[0] - 0.05), "it is thrown back: {gone:.2?}");
+    }
+
+    /// A rhythm was asked for, and the feet slid afterwards: a cleaning that lost was kept, or the rhythm would have gone with it.
+    #[test]
+    fn what_was_asked_for_stays_when_cleaning_loses() {
+        let (r, [was, now]) = fixed(Path::new("recordings/swaying.glb"), "snap", &["--snap", "0.5"]);
+        let weight = |m: &Model| -> f32 {
+            let body = touch::Body::of(m, &r);
+            check::run(m, &r, &m.clips[0], &body).iter().map(check::Problem::weight).sum()
+        };
+        assert!(weight(&now) <= weight(&was) + 1.0, "{} before, {} after", weight(&was), weight(&now));
+        let far = moved(&was, &r, &was.clips[0], &now.clips[0]);
+        assert!(!far.is_empty(), "the rhythm is the same");
+    }
 }

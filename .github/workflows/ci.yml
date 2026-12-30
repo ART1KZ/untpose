@@ -14,8 +14,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
+  # No macos-latest: Macs with Apple chips are short at GitHub, a job waits 15 minutes for one, gets none and fails without a line of ours run
+  # (actions/runner-images#15291). A Mac with Intel comes within seconds, and Linux on ARM has a processor of the same kind.
   test:
-    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, windows-latest, macos-latest] } }
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-15-intel] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
