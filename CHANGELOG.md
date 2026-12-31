@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A character that was saved with a shape at some strength, a big belly or raised brows, is seen that way. untpose looked at the slim body under it and put the hands inside the belly, and a clip with a face took the brows back to nothing. Found and measured by [@denis-sj](https://github.com/denis-sj) (#24).
+- A face with nothing but `mouthOpen` or `jawOpen` speaks: the mouth opens wide for an a, a little for an i. By an idea and with the numbers of [@denis-sj](https://github.com/denis-sj) (#12).
+- `move` says it when the keys speak of a hand, a foot or a head that this body has not got, and does not send you round in a circle over the legs of a dog. Found by [@denis-sj](https://github.com/denis-sj) (#17).
+
 ## 0.2.0
 
 - **A page that needs no installing: [art1kz.github.io/untpose](https://art1kz.github.io/untpose/).** Drop a character, press a word, and it moves. The same program runs inside the page, so nothing is uploaded.
