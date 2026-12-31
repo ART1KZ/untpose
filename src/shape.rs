@@ -207,13 +207,14 @@ impl Body<'_> {
             if all.iter().any(|x| self.at[*x].y > self.at[top].y + h * 0.08) {
                 return None;
             }
-            // Foot and toes stand on the same ground. Which of them is lower by a hair says nothing: the farthest one is the tip.
+            // Foot and toes stand on the same ground, and a heel may too. Which of them is lower by a hair says nothing: the tip is
+            // the one farthest from the bone that holds them all.
             let low = all.iter().map(|x| self.low[*x]).fold(f32::MAX, f32::min);
-            let far = |x: &usize| self.at[*x].distance(self.at[top]);
-            let tip = all
-                .into_iter()
-                .filter(|x| self.low[*x] < f32::MAX && self.low[*x] <= low + h * 0.001)
-                .max_by(|a, b| far(a).total_cmp(&far(b)))?;
+            let down: Vec<usize> =
+                all.into_iter().filter(|x| self.low[*x] < f32::MAX && self.low[*x] <= low + h * 0.001).collect();
+            let ankle = down.iter().copied().reduce(|a, b| self.fork(a, b).unwrap_or(a))?;
+            let far = |x: &usize| self.at[*x].distance(self.at[ankle]);
+            let tip = down.into_iter().max_by(|a, b| far(a).total_cmp(&far(b)))?;
             Some((tip, low))
         };
         let joints = |top: usize, tip: usize, low: f32| -> Option<Vec<usize>> {
