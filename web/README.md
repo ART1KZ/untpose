@@ -10,6 +10,7 @@ https://art1kz.github.io/untpose/ is the same program as the one you install, bu
 | `page.js`, `movements.js` | the words on the page and what stands behind them |
 | `part.js` | the sample's movements, made while building, as small additions to its file |
 | `vrma.js`, `pack.mjs` | the movement as a .vrma for every VRM character, and all of them in one zip |
+| `vrma/` | [the wall](https://art1kz.github.io/untpose/vrma/): every movement as a .vrma of its own, and one character that does all of them at once |
 | `waiting/` | nine recorded people who stand and wait, which the program does not have inside |
 | `fbx.js` | turns an FBX into the GLB the program reads |
 | `sw.js` | adds the two headers without which a browser gives a page one core |

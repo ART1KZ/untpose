@@ -50,7 +50,7 @@ Animate my character <file.glb> with untpose: she waits for a bus in the cold an
 Look at the picture of every try before you call it done, and show me the result as a GIF too.
 ```
 
-You get a GIF to look at and a normal GLB or VRM file, or a `.vrma` that plays on every VRM character. Unity, Unreal, Godot, Blender and three.js can work with GLB, some of them with a free add-on.
+You get a GIF to look at and a normal GLB or VRM file, or a `.vrma` that plays on every VRM character ([43 of them](https://art1kz.github.io/untpose/vrma/) are ready to take). Unity, Unreal, Godot, Blender and three.js can work with GLB, some of them with a free add-on.
 
 <details><summary>Rather install it yourself?</summary>
 <br>
