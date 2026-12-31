@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A step lands on its heel: `"heel": -25` under a foot that stands lifts the toes and the heel stays down. The guide promised that, but only a foot in the air did it. Found by [@denis-sj](https://github.com/denis-sj), who also found the way to mend it (#22).
+- A body without arms, or with a gun for one, still has legs. A robot of the Khronos samples glided over the floor like a statue, now it walks. Found by [@denis-sj](https://github.com/denis-sj) (#18).
+- A foot has its toes when the sole and the toes are equally low. CesiumMan had them on one foot only and stood on tiptoe with half of himself. Found by [@denis-sj](https://github.com/denis-sj) (#19).
+
 ## 0.2.1
 
 - A character that was saved with a shape at some strength, a big belly or raised brows, is seen that way. untpose looked at the slim body under it and put the hands inside the belly, and a clip with a face took the brows back to nothing. Found and measured by [@denis-sj](https://github.com/denis-sj) (#24).

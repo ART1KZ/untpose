@@ -72,7 +72,8 @@ pub type Seen = (Option<usize>, Vec3);
 pub struct Plan {
     pub points: Vec<Point>,
     pub axes: Vec<Axis>,
-    /// How high a standing heel is raised by the keys that speak of the foot: frame and height, left and right.
+    /// How high a standing heel is raised by the keys that speak of the foot: frame and height, left and right. Below zero it is
+    /// the toes that are up, by so much, and the heel stands.
     pub heels: [Vec<(usize, f32)>; 2],
     /// An arm that hangs swings: the hand, and in every frame how far it is from where it would come to rest.
     pub sway: Vec<(usize, Vec<Vec3>)>,
@@ -144,7 +145,7 @@ impl Plan {
                 .filter(|n| stands(n))
                 .filter_map(|n| {
                     let ((p, h), (q, g)) = (foot(a, n)?, foot(b, n)?);
-                    (p.to.distance(q.to) > 0.06 * k).then_some((p, h, q.to, g.to))
+                    (self.lying(p, h).distance(self.lying(q, g)) > 0.06 * k).then_some((p, h, q.to, g.to))
                 })
                 .collect();
             let pelvis = |f: usize| self.points.iter().find(|p| p.frame == f && p.name == "hips").map(|p| p.to);
@@ -179,7 +180,9 @@ impl Plan {
                         0.5 * (std::f32::consts::PI * (u * 1.6).min(1.0)).sin()
                             - 0.15 * (std::f32::consts::PI * ((u - 0.6) / 0.4).clamp(0.0, 1.0)).sin()
                     };
-                    let back = (heel.to - ball.to).lerp(heel_to - ball_to, s);
+                    // Toes that are up when the heel comes down were up already on the way.
+                    let early = if heel_to.y < ball_to.y - 0.02 * k { smooth((u * 1.5).min(1.0)) } else { s };
+                    let back = (heel.to - ball.to).lerp(heel_to - ball_to, early);
                     let stands = u <= 0.0 || u >= 1.0;
                     more.push(Point {
                         frame: f,
@@ -203,6 +206,17 @@ impl Plan {
             }
         }
         self.points.extend(more);
+    }
+
+    /// Where the ball of a foot would be if it lay flat on its heel: a foot that lets go its toes stays where it is.
+    fn lying(&self, ball: &Point, heel: &Point) -> Vec3 {
+        let side = usize::from(ball.name == "foot.r");
+        let up = self.heels[side].iter().find(|x| x.0 == ball.frame).map_or(0.0, |x| -x.1.min(0.0));
+        if up == 0.0 {
+            return ball.to;
+        }
+        let way = ball.to - heel.to;
+        heel.to.with_y(ball.to.y - up) + way.with_y(0.0).normalize_or_zero() * way.length()
     }
 
     /// Takes the pelvis of a recorded person where the keys want it and bends the legs under it, with the feet where they were. Who is set down on a bench
@@ -411,9 +425,9 @@ impl Plan {
             let name = if foot == 0 { "foot.l" } else { "foot.r" };
             let mut told: Vec<(usize, Vec3)> = self
                 .points
-                .iter()
-                .filter(|p| p.name == name && p.frame >= from && p.frame <= to)
-                .map(|p| (p.frame, p.to))
+                .windows(2)
+                .filter(|p| p[0].name == name && p[0].frame >= from && p[0].frame <= to)
+                .map(|p| (p[0].frame, self.lying(&p[0], &p[1])))
                 .collect();
             told.sort_by_key(|x| x.0);
             if told.is_empty() {
@@ -711,8 +725,11 @@ impl Reader<'_> {
             }
             let raise = f.heel.to_radians();
             if f.stands() {
-                p.heels[i].push((frame, long * raise.sin().max(0.0)));
+                p.heels[i].push((frame, long * raise.sin()));
             }
+            // The heel comes up over the ball, the toes come up over the heel.
+            let toes = if f.stands() { (-raise).max(0.0) } else { 0.0 };
+            let at = at - way * long * (1.0 - toes.cos()) + Vec3::Y * long * toes.sin();
             let bone = s.limb[2];
             let name = if i == 0 { "foot.l" } else { "foot.r" };
             p.points.push(Point {

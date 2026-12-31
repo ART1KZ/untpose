@@ -210,8 +210,15 @@ impl Frame<'_> {
             let high = |x: Vec3| b.ground.at(x) - b.ground.floor;
             let (ball, heel) =
                 (ball + high(Vec3::new(stand.spot.x, sole.ball_at(w).y, stand.spot.z)), heel + high(sole.heel_at(w)));
-            self.pin(sum, foot, sole.ball, Vec3::new(stand.spot.x, ball, stand.spot.z), 40.0);
-            if let Some((toe, up)) = toes[k] {
+            // Down, unless the keys have raised it: between two of them it goes from one height to the other.
+            let asked = raised(&plan.heels[sole.side], f, (0.2 * s.fps) as usize);
+            let x = sole.heel_at(w);
+            // A foot whose toes are up stands on its heel, and the ball goes in an arc over it.
+            let (long, up) = (sole.ball_at(w) - x, (-asked).max(0.0));
+            let short = long.length() - (long.length_squared() - up * up).max(0.0).sqrt();
+            let spot = stand.spot - long.with_y(0.0).normalize_or_zero() * short;
+            self.pin(sum, foot, sole.ball, Vec3::new(spot.x, ball + up, spot.z), 40.0);
+            if let (Some((toe, up)), true) = (toes[k], up == 0.0) {
                 let v = w.rot(toe) * up;
                 for a in AXES {
                     let mut row = st.row();
@@ -219,13 +226,10 @@ impl Frame<'_> {
                     sum.add(&row, (Vec3::Y - v).clamp_length_max(1.0).dot(a), 2.5, 0.0);
                 }
             }
-            let x = sole.heel_at(w);
-            // Down, unless the keys have raised it: between two of them it goes from one height to the other.
-            let asked = raised(&plan.heels[sole.side], f, (0.2 * s.fps) as usize);
-            if asked > 0.0 || x.y - heel < 0.05 * unit {
+            if asked != 0.0 || x.y - heel < 0.05 * unit {
                 let mut row = st.row();
                 st.point(&mut row, foot, x, Vec3::Y);
-                sum.add(&row, heel + asked - x.y, 12.0 / unit, 0.0);
+                sum.add(&row, heel + asked.max(0.0) - x.y, 12.0 / unit, 0.0);
             }
         }
     }
