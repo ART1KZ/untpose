@@ -11,7 +11,7 @@ A 3D character that you made or downloaded usually just stands there with its ar
 
 **You do not need to know how to animate.** Free, under 9 MB, no account, no graphics card.
 
-**[Try it in your browser](https://art1kz.github.io/untpose/)**: drop your own character on the page, pick one of 34 movements, take the file with you. Nothing to install, nothing is uploaded.
+**[Try it in your browser](https://art1kz.github.io/untpose/)**: drop your own character on the page, pick one of 43 movements, take the file with you. Nothing to install, nothing is uploaded.
 
 https://github.com/user-attachments/assets/a3de4cfb-e75d-4b94-aceb-edbeedc5448e
 

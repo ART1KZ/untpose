@@ -1,0 +1,22 @@
+{
+ "recording": {
+  "file": "pleased.vrma"
+ },
+ "face": {
+  "moods": [
+   {
+    "t": 0,
+    "mood": "smile",
+    "strength": 1
+   }
+  ]
+ },
+ "breath": [
+  {
+   "t": 0,
+   "breath": "calm",
+   "strength": 0.8
+  }
+ ],
+ "keys": []
+}

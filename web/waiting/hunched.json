@@ -1,0 +1,22 @@
+{
+ "recording": {
+  "file": "hunched.vrma"
+ },
+ "face": {
+  "moods": [
+   {
+    "t": 0,
+    "mood": "tired",
+    "strength": 0.4
+   }
+  ]
+ },
+ "breath": [
+  {
+   "t": 0,
+   "breath": "calm",
+   "strength": 0.8
+  }
+ ],
+ "keys": []
+}

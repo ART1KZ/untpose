@@ -97,8 +97,13 @@ function write({ bones, times, turns, hips, way, place, name, feelings }) {
     return { name: b.name, translation: place(at), ...(children.length && { children }) };
   });
   const samplers = [], channels = [];
-  const track = (node, path, output) => { channels.push({ sampler: samplers.length, target: { node, path } }); samplers.push({ input: time, output, interpolation: 'LINEAR' }); };
-  bones.forEach((_, i) => track(i, 'rotation', store(turns[i], 'VEC4')));
+  const track = (node, path, output, input = time) => { channels.push({ sampler: samplers.length, target: { node, path } }); samplers.push({ input, output, interpolation: 'LINEAR' }); };
+  // A finger that keeps its bend for the whole clip needs to say so only once.
+  let first;
+  bones.forEach((_, i) => {
+    const t = turns[i], still = t.every((x, k) => Math.abs(x - t[k % 4]) < 5e-4);
+    track(i, 'rotation', store(still ? t.slice(0, 4) : t, 'VEC4'), still ? first ??= store(new Float32Array(1), 'SCALAR', { min: [0], max: [0] }) : time);
+  });
   track(hips, 'translation', store(way, 'VEC3'));
   const expressions = {};
   for (const e of feelings) {
