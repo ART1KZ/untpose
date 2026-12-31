@@ -7,7 +7,7 @@ export const SHELVES = [
     files: ['cheering', 'crying', 'laughing', 'cowering', 'surprised', 'relieved', 'angry', 'hurt', 'embarrassed', 'grieving', 'worried', 'swaying'] },
   { name: 'Talking', about: 'Hands for whoever is saying something.',
     files: ['greeting-man', 'refusing', 'explaining', 'thinking', 'presenting', 'bow', 'shrugging'] },
-  { name: 'Moving', about: 'To somewhere, or down to the floor and up again.',
+  { name: 'Moving', about: 'Walks, falls and getting up again, a punch and a kick.',
     files: ['punch', 'walking', 'trudging', 'kick', 'hurrying', 'stretching', 'falling', 'landing', 'staggering', 'limping', 'collapsing', 'getting-up', 'crawling', 'lying-down', 'sitting-on-the-floor'] },
 ];
 

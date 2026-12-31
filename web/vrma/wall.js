@@ -100,8 +100,8 @@ class Wall {
     // As many tiles in one picture as this device can bear.
     const gap = now - (this.before ?? now);
     this.before = now;
-    if (gap < 250) this.slow += (gap - this.slow) * 0.12;
-    this.many = Math.min(SIDE * SIDE, Math.max(1, this.many * (this.slow > LONG ? 0.94 : 1.03)));
+    this.slow += (Math.min(gap, 250) - this.slow) * 0.12;
+    this.many = Math.min(SIDE * SIDE, Math.max(1, this.many * (this.slow > LONG ? Math.max(0.5, Math.min(0.94, LONG / this.slow)) : 1.03)));
     const many = Math.round(this.many), shown = [];
     for (let i = 0; i < this.tiles.length && shown.length < many; i++) {
       const t = this.tiles[(this.next + i) % this.tiles.length];
@@ -184,7 +184,7 @@ const sample = async () => {
 };
 
 async function own(file) {
-  if (!/\.vrm$/i.test(file.name)) return tell(`${file.name} is no .vrm. The front page takes GLB and FBX too.`);
+  if (!/\.vrm$/i.test(file.name)) return tell(`${file.name} is not a .vrm file. The front page takes GLB and FBX too.`);
   tell(`Reading ${file.name}`);
   try {
     if (!await wall.wear(await file.arrayBuffer())) return;
@@ -211,7 +211,7 @@ try {
       $('back').hidden = true;
       $('own').textContent = 'Use your own character';
       tell('');
-    } catch (e) { tell(`${e.message}. Try it once more.`); }
+    } catch { tell('The sample could not be loaded. Try again.'); }
   });
   const files = e => [...e.dataTransfer?.types ?? []].includes('Files');
   let deep = 0;
