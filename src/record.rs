@@ -72,15 +72,22 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
         ))
     })?;
     let long = (c.frames.len().max(1) - 1) as f32 / c.fps;
+    // Some programs read the rest pose from the first frame of a file, so there it is, arms out, and one frame later the dance goes on.
+    let from = if w.from * c.fps < 1.0 && begins_at_rest(&m, c) {
+        say!("  the recording begins with one frame of its pose at rest; it is left out");
+        1.0 / c.fps
+    } else {
+        w.from
+    };
     let to = w.to.unwrap_or(long).min(long);
-    if !(w.from >= 0.0 && to - w.from >= 0.1) {
+    if !(from >= 0.0 && to - from >= 0.1) {
         return Err(
-            wrong(&format!("this clip is {long:.2} s long, there is nothing from {:.2} to {to:.2} s", w.from)).into()
+            wrong(&format!("this clip is {long:.2} s long, there is nothing from {:.2} to {to:.2} s", from)).into()
         );
     }
-    crate::memory::frames(to - w.from, fps, m.nodes.len())?;
-    let mut mo = of(&m, &r, c, w.from, to, fps);
-    let moments: Vec<Pose> = (0..mo.root.len()).map(|f| at(c, w.from + f as f32 / fps)).collect();
+    crate::memory::frames(to - from, fps, m.nodes.len())?;
+    let mut mo = of(&m, &r, c, from, to, fps);
+    let moments: Vec<Pose> = (0..mo.root.len()).map(|f| at(c, from + f as f32 / fps)).collect();
     mo.feelings =
         m.feelings.iter().map(|(n, k)| (n.clone(), moments.iter().map(|p| p.local[*k].t.x).collect())).collect();
     steady(&mut mo);
@@ -92,6 +99,14 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
         own_head(&mut mo);
     }
     Ok(mo)
+}
+
+/// Whether the first frame is the pose the skeleton was built in and the second one is somewhere else.
+fn begins_at_rest(m: &Model, c: &Clip) -> bool {
+    let [first, second, ..] = &c.frames[..] else { return false };
+    let far =
+        |a: &[Trs], b: &[Trs]| a.iter().zip(b).map(|(a, b)| a.r.angle_between(b.r)).fold(0.0, f32::max).to_degrees();
+    far(&first.local, &m.rest().local) < 12.0 && far(&first.local, &second.local) > 45.0
 }
 
 /// Some recordings tremble all the time: set by hand in too few keys, or filmed and never cleaned. On a body with hair every bit of it shows. A calm person
@@ -709,5 +724,23 @@ mod tests {
         ] {
             assert!(from_bvh(bad).is_err(), "{bad}");
         }
+    }
+
+    /// A file that begins with its T-pose began the clip with it, for one frame (#11).
+    #[test]
+    fn a_rest_pose_before_the_recording_is_left_out() {
+        let (m, r) = crate::demo::body("person");
+        let mut moved = m.rest();
+        for side in ["l", "r"] {
+            moved.local[r.roles[&format!("arm.{side}")]].r *=
+                Quat::from_rotation_z(if side == "l" { -1.2 } else { 1.2 });
+        }
+        let mut c = Clip::new("dance", 30.0, vec![moved; 30]);
+        assert!(!begins_at_rest(&m, &c));
+        c.frames[0] = m.rest();
+        assert!(begins_at_rest(&m, &c));
+        // Somebody who begins in a T-pose and goes on from there is no such file.
+        c.frames[1] = m.rest();
+        assert!(!begins_at_rest(&m, &c));
     }
 }
