@@ -155,7 +155,7 @@ impl Exam<'_> {
                 }
                 if (f - a) as f32 >= c.fps * 0.1 {
                     // A foot that turns on its ball or rolls over its toes has a spot that stays; one that slides has none.
-                    let way: f32 = (a..f)
+                    let steps: Vec<f32> = (a..f)
                         .map(|k| {
                             let still = points
                                 .iter()
@@ -171,10 +171,22 @@ impl Exam<'_> {
                                 if carried[k] { 0.0 } else { still * self.load(&name, k) }
                             }
                         })
-                        .filter(|d| d * c.fps > r.hip_height * 0.12)
-                        .sum();
+                        .collect();
+                    let way: f32 = steps.iter().filter(|d| **d * c.fps > r.hip_height * 0.12).sum();
+                    // Step by step a slow slide is lost in the noise, and a foot without weight counts for less. From the first frame of the
+                    // stand to its last neither hides it. A little of that is allowed: whoever stands for long shifts about.
+                    let far = points
+                        .iter()
+                        .map(|(bone, p)| [a, f].map(|k| w[k].m[*bone].transform_point3(*p)))
+                        .filter(|x| x.iter().all(|x| high(*x) <= near))
+                        .map(|[x, y]| Vec3::new(y.x - x.x, 0.0, y.z - x.z).length())
+                        .fold(f32::MAX, f32::min);
+                    let slow = far < f32::MAX && far > r.hip_height * 0.1 && !carried[a..=f].contains(&true);
+                    let way = if slow { way.max(far) } else { way };
                     if way > worst.0 {
-                        worst = (way, f);
+                        // The moment to look at is the one where it slides most, not the end of a stand that may last.
+                        let most = steps.iter().enumerate().max_by(|x, y| x.1.total_cmp(y.1)).map_or(0, |x| x.0);
+                        worst = (way, a + most);
                     }
                 }
                 f += 1;
@@ -247,6 +259,24 @@ impl Exam<'_> {
                         w[f].at(all[0].bone),
                     )
                     .lasting(over.iter().filter(|o| **o > 6.0).count()),
+                );
+            }
+        }
+        for h in joint::knees(r) {
+            let past: Vec<f32> = w.iter().map(|w| h.past(w)).collect();
+            let (f, d) = past.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
+            if d > 20.0 {
+                out.push(
+                    Problem::new(
+                        "bends the wrong way",
+                        h.name.to_owned(),
+                        f,
+                        d,
+                        "deg past straight",
+                        "run fix, or give this knee a place in the nearest key",
+                        w[f].at(h.limb[1]),
+                    )
+                    .lasting(past.iter().filter(|x| **x > 10.0).count()),
                 );
             }
         }
@@ -443,6 +473,16 @@ impl Exam<'_> {
                     ));
                     break;
                 }
+            }
+        }
+        // Away and back makes two equal turns side by side, and each of them excuses the other above.
+        for (role, b) in joint::steady(self.m, r) {
+            if out.iter().any(|p| p.part == role) {
+                continue;
+            }
+            if let Some((f, d)) = joint::astray(c, b).max_by(|x, y| x.1.total_cmp(&y.1)) {
+                let hint = "one frame of the clip is wrong: run fix";
+                out.push(Problem::new("jumps", role.clone(), f, d, "deg away for one frame", hint, w[f].at(b)));
             }
         }
         out
@@ -749,6 +789,111 @@ mod tests {
             "{:?}",
             found.iter().map(|x| format!("{} {}", x.part, x.what)).collect::<Vec<_>>()
         );
+    }
+
+    /// #16: somebody glides a metre over the floor in ten seconds, or leans and glides, and neither foot is let off.
+    #[test]
+    fn a_slow_slide_is_told_in_full() {
+        let (m, r) = crate::demo::body("person");
+        let body = Body::of(&m, &r);
+        for (seconds, lean) in [(2.0f32, 0.0f32), (10.0, 0.0), (2.0, 0.09)] {
+            let n = (seconds * 30.0) as usize;
+            let mut c = Clip::new("glide", 30.0, vec![m.rest(); n]);
+            for (f, p) in c.frames.iter_mut().enumerate() {
+                let hips = r.roles["hips"];
+                p.local[hips].t.x += f as f32 / (n - 1) as f32 * r.metre;
+                p.local[r.roles["spine"]].r *= glam::Quat::from_rotation_z(lean * 5.0);
+            }
+            let told: Vec<_> =
+                run(&m, &r, &c, &body).into_iter().filter(|p| p.what == "slides").map(|p| p.amount).collect();
+            assert!(
+                told.len() == 2 && told.iter().all(|x| (95.0..105.0).contains(x)),
+                "{seconds} s, {lean}: {told:.0?}"
+            );
+        }
+    }
+
+    /// #10: a foot lands, slides and then stands for a second. The moment that is told is the slide.
+    #[test]
+    fn a_slide_is_told_where_it_happens() {
+        let (m, r) = crate::demo::body("person");
+        let mut c = Clip::new("late", 30.0, vec![m.rest(); 60]);
+        for (f, p) in c.frames.iter_mut().enumerate() {
+            p.local[r.roles["hips"]].t.x += (f as f32 - 10.0).clamp(0.0, 5.0) * 0.04 * r.metre;
+        }
+        let told: Vec<_> = run(&m, &r, &c, &Body::of(&m, &r)).into_iter().filter(|p| p.what == "slides").collect();
+        assert!(
+            !told.is_empty() && told.iter().all(|p| (10..16).contains(&p.frame)),
+            "{:?}",
+            told.iter().map(|p| p.frame).collect::<Vec<_>>()
+        );
+    }
+
+    /// #15: one wrong frame in a quiet clip. #14: a shin that points forward like the leg of a bird.
+    #[test]
+    fn a_wrong_frame_and_a_knee_of_a_bird_are_told() {
+        let (m, r) = crate::demo::body("person");
+        let body = Body::of(&m, &r);
+        let told = |c: &Clip| {
+            run(&m, &r, c, &body).into_iter().map(|p| format!("{} {}", p.part, p.what)).collect::<Vec<_>>().join(", ")
+        };
+        let still = Clip::new("still", 30.0, vec![m.rest(); 40]);
+        assert!(!told(&still).contains("jumps") && !told(&still).contains("wrong way"), "{}", told(&still));
+        for deg in [40.0f32, 90.0] {
+            let mut pop = still.clone();
+            let arm = &mut pop.frames[20].local[r.roles["arm.l"]].r;
+            *arm *= glam::Quat::from_rotation_x(deg.to_radians());
+            assert!(told(&pop).contains("arm.l jumps"), "{deg}: {}", told(&pop));
+            crate::arms::mend(&m, &r, &mut pop);
+            assert!(!told(&pop).contains("jumps"), "{deg}: fix leaves it");
+        }
+        // An arm that turns by so much in each frame, and whether it is told and mended.
+        let arm = |turns: &[(usize, f32)]| {
+            let mut c = still.clone();
+            for (f, deg) in turns {
+                c.frames[*f].local[r.roles["arm.l"]].r *= glam::Quat::from_rotation_x(deg.to_radians());
+            }
+            let mut mended = c.clone();
+            crate::arms::mend(&m, &r, &mut mended);
+            let far =
+                |f: usize| mended.frames[f].local[r.roles["arm.l"]].r.angle_between(m.rest().local[r.roles["arm.l"]].r);
+            let off = (0..40).map(|f| far(f).to_degrees()).collect::<Vec<_>>();
+            (joint::astray(&c, r.roles["arm.l"]).next().is_some(), off)
+        };
+        // A jab is as far off where it turns back, and stays what it is.
+        let jab = arm(&[(18, 20.0), (19, 60.0), (20, 100.0), (21, 60.0), (22, 20.0)]);
+        assert!(!jab.0 && jab.1[20] > 99.0, "{:?}", jab);
+        // Two wrong frames, or the first one, are not one frame between good ones: the good ones beside them are left alone.
+        for (turns, good) in
+            [(&[(20, 90.0), (21, 90.0)][..], [19, 22]), (&[(0, 90.0)], [1, 2]), (&[(39, 90.0)], [38, 37])]
+        {
+            let (one, off) = arm(turns);
+            assert!(!one && good.iter().all(|f| off[*f] < 1.0), "{turns:?}: {off:?}");
+        }
+        // Heels under the thighs: a knee may go that far, the right way.
+        let shins = |deg: f32| {
+            let mut c = still.clone();
+            for p in &mut c.frames {
+                let w = World::of(&m, p);
+                let shin = r.roles["shin.l"];
+                let turned =
+                    glam::Quat::from_axis_angle(Vec3::Y.cross(r.forward).normalize(), deg.to_radians()) * w.rot(shin);
+                p.local[shin].r = (w.rot(r.roles["thigh.l"]).inverse() * turned).normalize();
+            }
+            told(&c)
+        };
+        for deg in [60.0f32, 120.0, 165.0] {
+            assert!(!shins(deg).contains("wrong way"), "{deg}: {}", shins(deg));
+        }
+        let mut bird = still.clone();
+        for p in &mut bird.frames {
+            let w = World::of(&m, p);
+            let (thigh, shin) = (r.roles["thigh.l"], r.roles["shin.l"]);
+            let forward = Vec3::Y.cross(r.forward).normalize();
+            let turned = glam::Quat::from_axis_angle(forward, -40f32.to_radians()) * w.rot(shin);
+            p.local[shin].r = (w.rot(thigh).inverse() * turned).normalize();
+        }
+        assert!(told(&bird).contains("the left knee bends the wrong way"), "{}", told(&bird));
     }
 
     #[test]

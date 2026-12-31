@@ -4,6 +4,9 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box<dyn std::error::Error>> {
+    if let ([clip], true) = (clips, crate::vrma::is(dst)) {
+        return crate::vrma::save(dst, m, clip);
+    }
     let (mut doc, mut bin) = crate::model::gathered(src)?;
     let written: Vec<String> = clips.iter().map(|c| format!("untpose:{}", c.name)).collect();
     drop_old(&mut doc, &mut bin, &written);
@@ -150,7 +153,7 @@ fn drop_old(doc: &mut Value, bin: &mut Vec<u8>, names: &[String]) {
     bin.truncate(end);
 }
 
-fn push(doc: &mut Value, bin: &mut Vec<u8>, data: &[f32], kind: &str, range: Option<(f32, f32)>) -> usize {
+pub fn push(doc: &mut Value, bin: &mut Vec<u8>, data: &[f32], kind: &str, range: Option<(f32, f32)>) -> usize {
     while !bin.len().is_multiple_of(4) {
         bin.push(0);
     }

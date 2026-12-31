@@ -50,7 +50,7 @@ Animate my character <file.glb> with untpose: she waits for a bus in the cold an
 Look at the picture of every try before you call it done, and show me the result as a GIF too.
 ```
 
-You get a GIF to look at and a normal GLB or VRM file. Unity, Unreal, Godot, Blender and three.js can work with GLB, some of them with a free add-on.
+You get a GIF to look at and a normal GLB or VRM file, or a `.vrma` that plays on every VRM character. Unity, Unreal, Godot, Blender and three.js can work with GLB, some of them with a free add-on.
 
 <details><summary>Rather install it yourself?</summary>
 <br>
@@ -209,6 +209,7 @@ To know, untpose asks GitHub once a day which release is the latest, and tells n
 - The brain knows people, not animals, and at most 10 seconds at a time.
 - No simulation of hits, falls or ropes.
 - FBX has to be saved as GLB first.
+- A `.vrma` holds the body, the fingers and the feelings of the face. The gaze is not in it yet, neither written nor read.
 - Early version: the format of the keys may still change.
 </details>
 

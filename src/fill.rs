@@ -448,6 +448,7 @@ fn empty() -> Motion {
         contacts: Vec::new(),
         near: Vec::new(),
         down: Vec::new(),
+        feelings: Vec::new(),
     }
 }
 

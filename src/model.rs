@@ -136,6 +136,8 @@ pub struct Model {
     pub follows: Vec<crate::follow::Follow>,
     /// The eyes a VRM file names.
     pub eyes: Option<Eyes>,
+    /// The feelings that a VRM animation tells, and the nodes that tell them.
+    pub feelings: Vec<(String, usize)>,
 }
 
 /// Which bones the eyes are, the left one first, and how far they may turn before only white is left of them.
@@ -475,6 +477,7 @@ impl Model {
 
     fn of((mut json, buffers): (serde_json::Value, Vec<Vec<u8>>), path: &Path, pictures: bool) -> Res<Self> {
         mend(&mut json);
+        let feelings = crate::vrma::told(&mut json);
         let doc =
             gltf::Document::from_json_without_validation(gltf::json::Root::from_slice(&serde_json::to_vec(&json)?)?);
         let mut nodes: Vec<Node> = doc
@@ -547,6 +550,7 @@ impl Model {
             room: Vec::new(),
             follows: crate::follow::read(&json),
             eyes: eyes(&json),
+            feelings,
         };
         for a in doc.animations() {
             let c = read_clip(&m, &a, &buffers)?;

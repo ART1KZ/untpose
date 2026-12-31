@@ -318,7 +318,9 @@ impl Extent {
             }
         }
         if lo > hi {
-            for i in 0..m.nodes.len() {
+            // Not every node of a file without a skin is a part of the body: a VRM animation keeps the smile in one, and that one lies on the floor.
+            let body = |i: &usize| m.feelings.iter().all(|x| x.1 != *i);
+            for i in (0..m.nodes.len()).filter(body) {
                 lo = lo.min(at(i).y);
                 hi = hi.max(at(i).y);
             }

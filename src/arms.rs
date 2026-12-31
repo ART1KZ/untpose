@@ -1,5 +1,9 @@
 //! Corrections spread over time: easing in and out, the calmest path through many choices, snaps softened.
-use crate::{model::Clip, rig::Rig};
+use crate::{
+    joint,
+    model::{Clip, Model},
+    rig::Rig,
+};
 
 /// Largest neighbour first, then an average: the arm starts to give way before it would touch.
 pub fn ease<T: Copy + std::ops::Add<Output = T> + std::ops::Mul<f32, Output = T>>(
@@ -51,6 +55,18 @@ pub fn path_by<const K: usize>(cost: &[[f32; K]], step: &dyn Fn(usize, usize, us
         i = from[f][i];
     }
     out
+}
+
+/// A joint that is simply wrong in one frame is made anew from the frames beside it. Tells which frames those were.
+pub fn mend(m: &Model, r: &Rig, c: &mut Clip) -> std::collections::BTreeSet<usize> {
+    let mut wrong = std::collections::BTreeSet::new();
+    for (_, b) in joint::steady(m, r) {
+        for f in joint::astray(c, b).map(|x| x.0).collect::<Vec<_>>() {
+            c.frames[f].local[b].r = joint::between(c.frames[f - 1].local[b].r, c.frames[f + 1].local[b].r);
+            wrong.insert(f);
+        }
+    }
+    wrong
 }
 
 /// Softens single-frame snaps of hands and feet: the turn is spread over the frames around it.

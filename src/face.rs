@@ -377,6 +377,42 @@ struct Feeling {
 }
 
 /// What a face can do, in words.
+/// The shapes that close the eyes, both or one.
+pub fn lids(m: &Model) -> Vec<(usize, usize, f32)> {
+    let s = Shapes::of(m);
+    [s.blink, s.left, s.right].concat()
+}
+
+/// The shapes of a face by the words that a VRM has for them, for a face that is no VRM.
+pub fn in_words(m: &Model) -> Vec<(&'static str, Vec<(usize, usize, f32)>)> {
+    let s = Shapes::of(m);
+    let mood = |word: &str| -> Vec<Bind> {
+        let k = MOODS.iter().position(|q| q.0 == word).expect("a mood of the list");
+        s.moods[k].iter().map(|x| x.0).collect()
+    };
+    let mut open = s.vowels[0].clone();
+    if open.is_empty() {
+        for (k, mesh) in m.meshes.iter().enumerate() {
+            let wide =
+                |n: &str| matches!(n.to_lowercase().as_str(), "mouthopen" | "mouth_open" | "jawopen" | "jaw_open");
+            open.extend(mesh.shapes.iter().position(|x| wide(&x.name)).map(|i| (k, i, 1.0)));
+        }
+    }
+    let mut all = vec![
+        ("happy", mood("smile")),
+        ("angry", mood("angry")),
+        ("sad", mood("sad")),
+        ("surprised", mood("surprised")),
+        ("aa", open),
+        ("blink", s.blink.clone()),
+        ("blinkLeft", s.left.clone()),
+        ("blinkRight", s.right.clone()),
+    ];
+    all.extend(["ih", "ou", "ee", "oh"].into_iter().zip(s.vowels[1..].iter().cloned()));
+    all.retain(|x| !x.1.is_empty());
+    all
+}
+
 pub fn shows(m: &Model) -> String {
     let s = Shapes::of(m);
     if s.none() {
