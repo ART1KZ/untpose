@@ -371,6 +371,7 @@ fn spoken(text: &str) -> String {
         ("", "ぁぃぅぇぉ"),
         ("y", "ゃぃゅぇょ"),
     ];
+    const GIVES_WAY: &str = "きぎしじちぢにひびぴみりすずつふぶてでとど";
     let down = |c: char, by: u32| char::from_u32(c as u32 - by).unwrap_or(c);
     let (mut out, mut before) = (String::new(), ' ');
     for c in text.chars() {
@@ -393,8 +394,9 @@ fn spoken(text: &str) -> String {
         let kana = ROWS.iter().find_map(|r| Some((r.0, VOWELS[r.1.chars().position(|x| x == c)?])));
         match (c, kana) {
             (_, Some((first, vowel))) => {
-                // A small one puts its vowel in the place of the one before: きゃ is kya, ファ is fa. ウィ is wi, and a w is a short u here.
-                if "ぁぃぅぇぉゃゅょ".contains(c) && before != 'う' && last.is_some_and(|l| l != vowel) {
+                // A small one puts its vowel in the place of the one before: きゃ is kya, ファ is fa. After the others both are heard: おぅ is ou, and
+                // ウィ is wi, for a w is a short u here.
+                if "ぁぃぅぇぉゃゅょ".contains(c) && GIVES_WAY.contains(before) && last != Some(vowel) {
                     out.pop();
                 }
                 out.push_str(if before == 'っ' { first } else { "" });
@@ -854,6 +856,8 @@ mod tests {
         same("きょう、おちゃ", "kyou,otya");
         same("ファン ウィーク パーティー チェック", "fan wiiku paatii tekku");
         same("ねぇ、わぁ", "nee,waa");
+        same("おぅ、いぇい", "ou,iei");
+        same("はぃ、もぅ、クォーター", "hai,mou,kuootaa");
         same("ＯＫ、あっ", "OK,a");
     }
     #[test]
