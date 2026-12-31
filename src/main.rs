@@ -41,6 +41,8 @@ mod near;
 mod net;
 mod people;
 mod places;
+#[cfg(any(target_family = "wasm", test))]
+mod pool;
 mod prop;
 mod record;
 mod render;

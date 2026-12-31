@@ -1,5 +1,5 @@
 // Runs untpose on this page: `await untpose(['move', 'hero.glb', 'keys.json', 'out.glb'], { 'hero.glb': bytes, 'keys.json': bytes })`.
-const cores = () => Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+const cores = () => Math.max(1, Math.min(12, (navigator.hardwareConcurrency || 4) - 1));
 const many = () => globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined';
 let modules = {};
 const ears = new Set();

@@ -1,9 +1,14 @@
 //! A ceiling for memory. A typo in a script must stop this program, not the computer it runs on.
 use std::{
-    alloc::{GlobalAlloc, Layout, System},
+    alloc::{GlobalAlloc, Layout},
     cell::Cell,
     sync::atomic::{AtomicIsize, Ordering::Relaxed},
 };
+
+#[cfg(target_family = "wasm")]
+use crate::pool::Pool as System;
+#[cfg(not(target_family = "wasm"))]
+use std::alloc::System;
 
 pub struct Capped;
 static USED: AtomicIsize = AtomicIsize::new(0);

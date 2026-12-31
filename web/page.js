@@ -112,8 +112,11 @@ async function ready(move) {
 async function here(move, signal) {
   const keys = await bytes(`movements/${move.file}.json`), name = `${move.file}.json`;
   signal.throwIfAborted();
-  const { code, files, lines } = await untpose(['move', hero.file, name, 'out.glb', '--brain', 'none', '--name', move.file], { [hero.file]: hero.data, [name]: keys }, { signal });
+  const { file, data, notes } = hero, me = hero;
+  const { code, files, lines } = await untpose(['move', file, name, 'out.glb', '--brain', 'none', '--name', move.file], { [file]: data, [name]: keys, ...notes }, { signal });
   if (code) throw new Error(why(lines));
+  // What it has measured on this body need not be measured for the next movement.
+  me.notes = Object.fromEntries(Object.entries(files).filter(([k]) => k.startsWith('tmp/')));
   return files['out.glb'];
 }
 
