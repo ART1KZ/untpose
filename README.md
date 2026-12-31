@@ -13,6 +13,8 @@ A 3D character that you made or downloaded usually just stands there with its ar
 
 **[Try it in your browser](https://art1kz.github.io/untpose/)**: drop your own character on the page, pick one of 43 movements, take the file with you. Nothing to install, nothing is uploaded.
 
+<p align="center"><a href="https://art1kz.github.io/untpose/"><img src="docs/media/page.webp" alt="The page: a character is dropped on it, a word is pressed, the character waves" width="100%"></a></p>
+
 https://github.com/user-attachments/assets/a3de4cfb-e75d-4b94-aceb-edbeedc5448e
 
 <table>
