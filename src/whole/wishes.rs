@@ -218,8 +218,8 @@ impl Frame<'_> {
             let short = long.length() - (long.length_squared() - up * up).max(0.0).sqrt();
             let spot = stand.spot - long.with_y(0.0).normalize_or_zero() * short;
             self.pin(sum, foot, sole.ball, Vec3::new(spot.x, ball + up, spot.z), 40.0);
-            if let (Some((toe, up)), true) = (toes[k], up == 0.0) {
-                let v = w.rot(toe) * up;
+            if let (Some((toe, top)), true) = (toes[k], up == 0.0) {
+                let v = w.rot(toe) * top;
                 for a in AXES {
                     let mut row = st.row();
                     st.turn(&mut row, toe, v, a, 1);

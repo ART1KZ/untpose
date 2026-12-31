@@ -207,9 +207,13 @@ impl Body<'_> {
             if all.iter().any(|x| self.at[*x].y > self.at[top].y + h * 0.08) {
                 return None;
             }
-            // Foot and toes stand on the same ground. Which of them is lower by a hair says nothing: the farther one is the tip.
+            // Foot and toes stand on the same ground. Which of them is lower by a hair says nothing: the farthest one is the tip.
             let low = all.iter().map(|x| self.low[*x]).fold(f32::MAX, f32::min);
-            let tip = all.into_iter().rfind(|x| self.low[*x] < f32::MAX && self.low[*x] <= low + h * 0.001)?;
+            let far = |x: &usize| self.at[*x].distance(self.at[top]);
+            let tip = all
+                .into_iter()
+                .filter(|x| self.low[*x] < f32::MAX && self.low[*x] <= low + h * 0.001)
+                .max_by(|a, b| far(a).total_cmp(&far(b)))?;
             Some((tip, low))
         };
         let joints = |top: usize, tip: usize, low: f32| -> Option<Vec<usize>> {
