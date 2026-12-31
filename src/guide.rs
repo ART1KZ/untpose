@@ -127,7 +127,7 @@ LOOK CLOSER
   untpose sheet out.glb burst.jpg --from 0.5 --to 1.0 --count 15      almost every frame of a burst: what happens between two pictures
   untpose film out.glb out.gif --yaw 60
 A CLIP YOU ALREADY HAVE
-  untpose fix clip.glb clean.glb                       feet, hair, cloth, nothing through anything; loops stay loops. It tells what it changed most: look at both there, clean is not always better
+  untpose fix clip.glb clean.glb                       feet, hair, cloth, nothing through anything; loops stay loops. A body with nothing wrong is left alone. It tells what it changed most: look at both there, clean is not always better
   Is one arm wrong and the rest good? Take the clip as the recording and say only that arm: {"recording":{"file":"clip.glb"},"keys":[{"t":0,"touch.l":"rest"},{"t":2,"touch.l":"rest"}]}"#;
 
 pub const EXAMPLES: [(&str, &str); 14] = [

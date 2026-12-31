@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **A page that needs no installing: [art1kz.github.io/untpose](https://art1kz.github.io/untpose/).** Drop a character, press a word, and it moves. The same program runs inside the page, so nothing is uploaded.
+- The page also gives the movement as a `.vrma`, the animation format that every VRM character can play: the body, the fingers and the expressions. 43 ready ones are [in one zip](https://art1kz.github.io/untpose/untpose-vrma.zip), nine of them for characters that stand and wait.
+- `fix` leaves a body alone when there is nothing wrong with it, and only gives new swing to loose hair and cloth. It used to put every recording into a balance of its own: people who stood quite well came back leaning 8 to 13 cm further forward. With `--hands`, `--snap` and `--travel` you get your clip with just that in it. Found and measured by [@denis-sj](https://github.com/denis-sj) (#25).
+
 ## 0.1.9
 
 - A thing with `"keep": true`, such as a box that is picked up, can be seen in Blender and in every engine. It was in the file, but in no scene, so other programs showed hands that carry nothing. A file made before is mended by `fix`.
