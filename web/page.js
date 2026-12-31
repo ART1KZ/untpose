@@ -96,6 +96,7 @@ function reveal(move) {
 }
 
 function stop() {
+  stage.busy = false;
   job?.abort();
   job = undefined;
   press();
@@ -151,7 +152,10 @@ async function make(move) {
     press();
   } finally {
     clearInterval(ticking);
-    if (job === me) job = undefined;
+    if (job === me) {
+      job = undefined;
+      stage.busy = false;
+    }
   }
 }
 
