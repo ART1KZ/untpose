@@ -178,9 +178,9 @@ export class Stage {
 
   /** Somebody who stands still needs no new picture, and while the program works every core is its own: then six pictures a second will do. */
   idle() {
-    const now = performance.now(), c = this.camera.position, v = this.view ??= new THREE.Vector4();
-    const still = !this.mixer && v.w === this.farGoal && Math.abs(this.far - this.farGoal) < 1e-3 * this.far && v.distanceToSquared(new THREE.Vector4(c.x, c.y, c.z, v.w)) < 1e-10;
-    v.set(c.x, c.y, c.z, this.farGoal);
+    const now = performance.now(), eye = this.camera.position;
+    const still = !this.mixer && this.seen?.equals(eye) && Math.abs(this.far - this.farGoal) < 1e-3 * this.far;
+    this.seen = eye.clone();
     const wait = this.held ? 0 : still ? 400 : this.busy ? 160 : 0;
     if (now - (this.last ?? 0) < wait) return true;
     this.last = now;
