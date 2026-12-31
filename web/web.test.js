@@ -9,6 +9,8 @@ import { MOVEMENTS } from './movements.js';
 import { movement, skeleton } from './pack.mjs';
 import { halves, part, whole } from './part.js';
 import { system, Files, Left } from './system.js';
+import { SHELVES, from } from './vrma/shelves.js';
+import { Role } from './vrma/role.js';
 
 const root = new URL('../', import.meta.url), read = f => new Uint8Array(fs.readFileSync(new URL(f, root)));
 const profile = process.env.PROFILE ?? 'fast';
@@ -82,4 +84,32 @@ test('files in memory behave like files', () => {
   const disk = new Files({ '/a/../b.txt': new Uint8Array([1, 2, 3]) });
   assert.deepEqual(disk.take('./b.txt'), new Uint8Array([1, 2, 3]));
   assert.equal(disk.take('c'), undefined);
+});
+
+test('every movement stands on one shelf of the wall, with a word and somebody who made it', () => {
+  const files = SHELVES.flatMap(s => s.files);
+  assert.deepEqual(files.toSorted(), MOVEMENTS.map(m => m.file).toSorted());
+  for (const f of files) assert.ok(from(f), f);
+});
+
+test('on the wall nobody feels who else has been in the same body', async () => {
+  const man = read('assets/man.vrm'), loader = new GLTFLoader();
+  loader.register(parser => new VRMAnimationLoaderPlugin(parser));
+  const move = async name => {
+    const { disk, lines, code } = await run(['move', 'hero.vrm', `${name}.json`, 'out.vrma', '--brain', 'none'], { 'hero.vrm': man, [`${name}.json`]: read(`examples/${name}.json`) });
+    assert.equal(code, 0, lines.join('\n'));
+    return (await loader.parseAsync(disk.take('out.vrma').slice().buffer, '')).userData.vrmAnimations[0];
+  };
+  const punch = await move('punch'), bow = await move('bow');
+  const alone = (await skeleton(man)).userData.vrm, shared = (await skeleton(man)).userData.vrm;
+  assert.ok(alone.springBoneManager.joints.size > 5);
+  const one = new Role(alone, 1.7, punch), two = new Role(shared, 1.7, punch), other = new Role(shared, 1.7, bow, true);
+  for (let t = 0; t < 2.4; t += 0.04) {
+    one.play(t, 0.04);
+    other.play(t + 0.9, 0.04);
+    two.play(t, 0.04);
+    for (const vrm of [alone, shared]) vrm.scene.updateMatrixWorld(true);
+    const [a, b] = [alone, shared].map(vrm => [...vrm.springBoneManager.joints].map(j => j.bone.getWorldPosition(new THREE.Vector3())));
+    a.forEach((p, i) => assert.ok(p.distanceTo(b[i]) < 0.004, `at ${t.toFixed(2)} s strand ${i} is ${(p.distanceTo(b[i]) * 100).toFixed(1)} cm off`));
+  }
 });

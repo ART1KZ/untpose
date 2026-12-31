@@ -6,7 +6,53 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { bones, vrma } from './vrma.js';
 
-const TURN = 0.38;
+export const TURN = 0.38;
+
+/** The light of the studio and the floor that only its shadow shows. */
+export class Lights {
+  constructor(renderer, scene, sharp = 2048) {
+    const room = new THREE.PMREMGenerator(renderer);
+    scene.environment = room.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.55;
+    const sun = this.sun = new THREE.DirectionalLight(0xfff4ea, 2.5);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(sharp, sharp);
+    sun.shadow.radius = 7 * sharp / 2048;
+    sun.shadow.normalBias = 0.02;
+    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.26, color: 0x2a0b03 }));
+    this.floor.rotation.x = -Math.PI / 2;
+    this.floor.receiveShadow = true;
+    scene.add(sun, sun.target, new THREE.HemisphereLight(0xffffff, 0xffd9c4, 1.1), this.floor);
+  }
+
+  /** They go where the character of this size is. */
+  over(at, [x, , z] = [0, 0, 1], size = 1.7) {
+    this.sun.target.position.set(at.x, 0, at.z);
+    this.sun.position.set(at.x + (x - z * 0.75) * size * 1.6, size * 3.1, at.z + (z + x * 0.75) * size * 1.6);
+    const c = this.sun.shadow.camera, far = size * 1.5;
+    if (c.top !== far) {
+      Object.assign(c, { left: -far, right: far, top: far, bottom: -far, near: size * 0.1, far: size * 8 });
+      c.updateProjectionMatrix();
+      this.floor.scale.setScalar(size * 60);
+    }
+    this.floor.position.set(at.x, 0, at.z);
+  }
+}
+
+/** How far the camera stands for a box of this size to fill its part of the picture. */
+export function distance({ wide, high }, { fov, aspect }, room) {
+  const half = Math.tan(THREE.MathUtils.degToRad(fov / 2)), d = wide / 2;
+  return d + Math.max(high / 2 / half / room.h, d / half / aspect / room.w);
+}
+
+/** What every character needs before it is shown. */
+export function dress(model, vrm) {
+  model.traverse(o => {
+    if (o.isMesh) Object.assign(o, { castShadow: true, receiveShadow: !vrm, frustumCulled: false });
+  });
+  // An outline thinner than a pixel falls into dots: it gets one width on the screen, near or far.
+  for (const m of vrm?.materials ?? []) if (m.isOutline) Object.assign(m, { outlineWidthMode: 'screenCoordinates', outlineWidthFactor: 0.0036 });
+}
 
 export class Stage {
   constructor(canvas) {
@@ -16,20 +62,8 @@ export class Stage {
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     this.scene = new THREE.Scene();
-    const room = new THREE.PMREMGenerator(r);
-    this.scene.environment = room.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.55;
+    this.lights = new Lights(r, this.scene);
     this.camera = new THREE.PerspectiveCamera(24, 1, 0.05, 200);
-    this.sun = new THREE.DirectionalLight(0xfff4ea, 2.5);
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.radius = 7;
-    this.sun.shadow.normalBias = 0.02;
-    this.scene.add(this.sun, this.sun.target, new THREE.HemisphereLight(0xffffff, 0xffd9c4, 1.1));
-    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.26, color: 0x2a0b03 }));
-    this.floor.rotation.x = -Math.PI / 2;
-    this.floor.receiveShadow = true;
-    this.scene.add(this.floor);
     const c = this.controls = new OrbitControls(this.camera, canvas);
     Object.assign(c, { enablePan: false, enableZoom: false, enableDamping: true, minPolarAngle: 0.9, maxPolarAngle: 1.62 });
     // On a phone a finger that goes up or down moves the page.
@@ -61,8 +95,7 @@ export class Stage {
   }
 
   distance(box) {
-    const half = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)), d = box.wide / 2;
-    return d + Math.max(box.high / 2 / half / this.room.h, d / half / this.camera.aspect / this.room.w);
+    return distance(box, this.camera, this.room);
   }
 
   /** Reads a file and puts it on the stage. `front` is where the character looks. */
@@ -73,19 +106,12 @@ export class Stage {
     // Something else has been asked for while this one was read.
     if (turn !== this.latest) return void dispose(gltf.scene);
     const model = gltf.scene, vrm = gltf.userData.vrm;
-    model.traverse(o => {
-      if (!o.isMesh) return;
-      o.castShadow = true;
-      o.receiveShadow = !vrm;
-      o.frustumCulled = false;
-    });
     this.clear();
     this.model = model;
     this.gltf = gltf;
     this.named = vrm && bones(vrm);
     this.paint = vrm?.materials ?? [];
-    // An outline thinner than a pixel falls into dots: it gets one width on the screen, near or far.
-    for (const m of this.paint) if (m.isOutline) Object.assign(m, { outlineWidthMode: 'screenCoordinates', outlineWidthFactor: 0.0036 });
+    dress(model, vrm);
     this.scene.add(model);
     model.updateMatrixWorld(true);
     this.bones = [];
@@ -208,16 +234,7 @@ export class Stage {
       this.camera.near = this.far / 50;
       this.camera.far = this.far * 20;
       this.camera.updateProjectionMatrix();
-      const [x, , z] = this.front ?? [0, 0, 1], s = this.size;
-      this.sun.target.position.set(t.x, 0, t.z);
-      this.sun.position.set(t.x + (x - z * 0.75) * s * 1.6, s * 3.1, t.z + (z + x * 0.75) * s * 1.6);
-      const c = this.sun.shadow.camera;
-      if (c.top !== s * 1.5) {
-        Object.assign(c, { left: -s * 1.5, right: s * 1.5, top: s * 1.5, bottom: -s * 1.5, near: s * 0.1, far: s * 8 });
-        c.updateProjectionMatrix();
-        this.floor.scale.setScalar(s * 60);
-      }
-      this.floor.position.set(t.x, 0, t.z);
+      this.lights.over(t, this.front, this.size);
     }
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
@@ -234,7 +251,7 @@ export class Stage {
 }
 
 /** Every movement brings its character along: without this each of them would leave its pictures in the graphics card. */
-function dispose(model) {
+export function dispose(model) {
   const pictures = new Set();
   model.traverse(o => {
     for (const m of [o.material].flat()) for (const v of [...Object.values(m ?? {}), ...Object.values(m?.uniforms ?? {}).map(u => u?.value)]) if (v?.isTexture) pictures.add(v.image);

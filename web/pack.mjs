@@ -33,9 +33,5 @@ export async function movement(glb, name) {
   return vrma({ gltf, clip: gltf.animations.at(-1), bones: bones(gltf.userData.vrm), name });
 }
 
-/** `made` tells for every movement its word, its name and its GLB; `notes` go into the archive as they are. */
-export async function pack(made, notes) {
-  const files = Object.fromEntries(Object.entries(notes).map(([k, v]) => [k, strToU8(v)]));
-  for (const { file, glb } of made) files[`${file}.vrma`] = await movement(glb, file);
-  return zipSync(files, { level: 9 });
-}
+/** The files by their names; `notes` go into the archive as they are. */
+export const pack = (files, notes) => zipSync({ ...Object.fromEntries(Object.entries(notes).map(([k, v]) => [k, strToU8(v)])), ...files }, { level: 9 });

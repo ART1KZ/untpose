@@ -6,12 +6,12 @@
 @property --deep { syntax: "<color>"; inherits: true; initial-value: #e8481c; }
 
 /* The colours of the studio, one for every kind of feeling. `on` is the word that plays, `off` are the others. */
-body { --on: #fff8f2; --off: #6b1a05; --text: #2a0b03; --wall: #ff6233; --glow: #ff9a68; --deep: #ef4f20; }
-body[data-colour="yellow"] { --on: #2b1700; --off: #8a5200; --text: #2b1700; --wall: #ffb02e; --glow: #ffd16b; --deep: #f59a12; }
-body[data-colour="green"] { --on: #fbfff9; --off: #06402a; --text: #03281a; --wall: #2aa676; --glow: #5fcf9f; --deep: #1c8e62; }
-body[data-colour="blue"] { --on: #f9fcff; --off: #06264f; --text: #041a38; --wall: #4a88de; --glow: #82b4f8; --deep: #3271c8; }
-body[data-colour="purple"] { --on: #fdfaff; --off: #2c0f5c; --text: #1f0943; --wall: #9466de; --glow: #ba95f8; --deep: #7d4dc9; }
-body[data-colour="pink"] { --on: #fffafb; --off: #6d0a24; --text: #3a0413; --wall: #f7607f; --glow: #ff9db0; --deep: #e4486a; }
+body, [data-colour="orange"] { --on: #fff8f2; --off: #6b1a05; --text: #2a0b03; --wall: #ff6233; --glow: #ff9a68; --deep: #ef4f20; }
+[data-colour="yellow"] { --on: #2b1700; --off: #8a5200; --text: #2b1700; --wall: #ffb02e; --glow: #ffd16b; --deep: #f59a12; }
+[data-colour="green"] { --on: #fbfff9; --off: #06402a; --text: #03281a; --wall: #2aa676; --glow: #5fcf9f; --deep: #1c8e62; }
+[data-colour="blue"] { --on: #f9fcff; --off: #06264f; --text: #041a38; --wall: #4a88de; --glow: #82b4f8; --deep: #3271c8; }
+[data-colour="purple"] { --on: #fdfaff; --off: #2c0f5c; --text: #1f0943; --wall: #9466de; --glow: #ba95f8; --deep: #7d4dc9; }
+[data-colour="pink"] { --on: #fffafb; --off: #6d0a24; --text: #3a0413; --wall: #f7607f; --glow: #ff9db0; --deep: #e4486a; }
 
 * { box-sizing: border-box; margin: 0; }
 html { background: #16100d; scrollbar-color: #7d4a35 #16100d; -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
