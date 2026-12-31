@@ -9,7 +9,7 @@ use crate::{
     model::{self, Model},
     motion, people, places, prop, render,
     rig::Rig,
-    script, soft, solve, style, touch, whole,
+    script, soft, solve, style, touch, vrma, whole,
 };
 use rayon::prelude::*;
 use std::{path::Path, time::Instant};
@@ -34,6 +34,11 @@ pub fn motion(Job { a, t, trace, mut m, r, .. }: Job) -> Res<()> {
             files::target(Path::new(out), files::MODELS, &[model, Path::new(&w.file)])?;
         }
     }
+    let felt = match &recorded {
+        Some(fill::Brain::Given(mo)) if !mo.feelings.is_empty() => Some(mo.clone()),
+        _ => None,
+    };
+    script.off.blink |= felt.as_ref().is_some_and(|mo| vrma::blinks(mo));
     script.furnish(&mut m, &r)?;
     let wish = wish(&a, &m, &r, &script, recorded)?;
     trace.step("load", &m, &r, None);
@@ -58,6 +63,10 @@ pub fn motion(Job { a, t, trace, mut m, r, .. }: Job) -> Res<()> {
             script.keys.iter().map(|k| format!("{:.2}", k.t)).collect::<Vec<_>>().join(", ")
         );
         made = make::make(&m, &r, &script, held, &wish, &body, &fields, &trace)?;
+    }
+    if let Some(mo) = felt {
+        let own = script.mood.as_ref().is_some_and(|f| !f.moods.is_empty() || !f.say.is_empty());
+        made.notes.extend(vrma::wear(&m, &mut made.clip, &mo, own));
     }
     for n in &made.notes {
         say!("  {n}");
@@ -182,6 +191,7 @@ pub fn pose(Job { a, t, off, mut m, r, .. }: Job) -> Res<()> {
         contacts: Vec::new(),
         near: Vec::new(),
         down: Vec::new(),
+        feelings: Vec::new(),
     };
     let start = (!m.room.is_empty()).then(|| keys[0].hips.map_or([0.0; 2], |h| [h[0], h[2]]));
     let mut clip = motion::apply_from(&m, &r, &mo, "keys", start)?;

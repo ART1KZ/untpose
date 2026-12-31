@@ -1,5 +1,9 @@
 //! Corrections spread over time: easing in and out, the calmest path through many choices, snaps softened.
-use crate::{joint, model::Clip, rig::Rig};
+use crate::{
+    joint,
+    model::{Clip, Model},
+    rig::Rig,
+};
 
 /// Largest neighbour first, then an average: the arm starts to give way before it would touch.
 pub fn ease<T: Copy + std::ops::Add<Output = T> + std::ops::Mul<f32, Output = T>>(
@@ -53,15 +57,20 @@ pub fn path_by<const K: usize>(cost: &[[f32; K]], step: &dyn Fn(usize, usize, us
     out
 }
 
-/// Softens single-frame snaps of hands and feet: the turn is spread over the frames around it. A frame that is simply wrong is made anew before.
-pub fn unsnap(r: &Rig, c: &mut Clip) {
-    for (_, b) in joint::steady(r) {
-        // The frames beside a wrong one look wrong as well until it is mended: the worst goes first.
-        for _ in 0..c.frames.len() / 4 {
-            let Some((f, _)) = joint::astray(c, b).max_by(|x, y| x.1.total_cmp(&y.1)) else { break };
+/// A joint that is simply wrong in one frame is made anew from the frames beside it. Tells which frames those were.
+pub fn mend(m: &Model, r: &Rig, c: &mut Clip) -> std::collections::BTreeSet<usize> {
+    let mut wrong = std::collections::BTreeSet::new();
+    for (_, b) in joint::steady(m, r) {
+        for f in joint::astray(c, b).map(|x| x.0).collect::<Vec<_>>() {
             c.frames[f].local[b].r = joint::between(c.frames[f - 1].local[b].r, c.frames[f + 1].local[b].r);
+            wrong.insert(f);
         }
     }
+    wrong
+}
+
+/// Softens single-frame snaps of hands and feet: the turn is spread over the frames around it.
+pub fn unsnap(r: &Rig, c: &mut Clip) {
     let half = ((c.fps * 0.1) as usize).max(2);
     let n = c.frames.len();
     for role in ["hand.l", "hand.r", "foot.l", "foot.r", "toe.l", "toe.r", "head"] {

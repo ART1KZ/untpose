@@ -28,6 +28,9 @@ pub struct Motion {
     /// And what of them lies on the ground.
     #[serde(skip)]
     pub down: Vec<Vec<crate::rest::Down>>,
+    /// What the face of a VRM animation shows, from 0 to 1 by frame.
+    #[serde(skip)]
+    pub feelings: Vec<(String, Vec<f32>)>,
 }
 
 /// People hardly move their pelvis faster than this, in turns per second; what an invented motion has above it is noise.

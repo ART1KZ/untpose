@@ -513,6 +513,7 @@ impl Mind {
             contacts: Vec::new(),
             near: Vec::new(),
             down: Vec::new(),
+            feelings: Vec::new(),
         };
         for f in 0..frames {
             let v =

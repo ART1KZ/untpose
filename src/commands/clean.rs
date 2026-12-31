@@ -66,9 +66,15 @@ pub fn fix(Job { a, t, off, trace, m, r, .. }: Job) -> Res<()> {
     let body = touch::Body::of(&m, &r);
     let before = check::run(&m, &r, c, &body);
     let weight = |p: &[check::Problem]| p.iter().map(|p| p.weight()).sum::<f32>();
-    let (shaking, mut was) = (before.iter().any(|p| p.what == "shakes"), weight(&before));
+    // A frame that is simply wrong is made anew before anything is weighed: that is right however the rest of the cleaning ends.
     let mut clip = c.clone();
     clip.origin.by = "fix".into();
+    let wrong = arms::mend(&m, &r, &mut clip);
+    if !wrong.is_empty() {
+        let at: Vec<String> = wrong.iter().take(6).map(|f| format!("{:.2} s", *f as f32 / c.fps)).collect();
+        say!("  a joint was elsewhere for one frame at {}; it is made anew from the frames beside it", at.join(", "));
+    }
+    let c = &clip.clone();
     let looped = limb::is_loop(c);
     trace.step("load, check", &m, &r, Some(&clip));
     // A clip that runs in place is cleaned on the ground that moves under it, then put back. The ground is told by the feet as they were:
@@ -77,15 +83,15 @@ pub fn fix(Job { a, t, off, trace, m, r, .. }: Job) -> Res<()> {
     // The clip as it came, with nothing but what was asked for. A cleaning that loses goes back to this one: back to the file, it would take the request along.
     let mut plain = c.clone();
     let asks = ["snap", "hands"].iter().any(|x| a.text(x).is_some()) || (a.on("travel") && way.is_some());
-    let mut sound = before.is_empty();
     if asks {
         wanted(&a, &m, &r, &mut plain)?;
         if let Some(w) = way.as_ref().filter(|_| a.on("travel")) {
             feet::walk_along(&m, &r, &mut plain, w, 1.0);
         }
-        let now = check::run(&m, &r, &plain, &body);
-        (was, sound) = (weight(&now), now.is_empty());
     }
+    let now = (asks || !wrong.is_empty()).then(|| check::run(&m, &r, &plain, &body));
+    let now = now.as_ref().unwrap_or(&before);
+    let (shaking, was, sound) = (now.iter().any(|p| p.what == "shakes"), weight(now), now.is_empty());
     // Where nothing is wrong there is nothing to clean: whoever was recorded did keep the balance, however it looks from here.
     if !sound {
         arms::unsnap(&r, &mut clip);
@@ -149,14 +155,19 @@ pub fn fix(Job { a, t, off, trace, m, r, .. }: Job) -> Res<()> {
         say!(
             "  cleaning made this clip worse ({:.1} against {was:.1}, less is better), so {}",
             weight(&found),
-            if asks { "nothing is changed but what you asked for" } else { "it is left as it was" }
+            match (asks, wrong.is_empty()) {
+                (true, _) => "nothing is changed but what you asked for",
+                (_, false) => "nothing else is changed",
+                _ => "it is left as it was",
+            }
         );
         clip.frames.clone_from(&plain.frames);
         found = check::run(&m, &r, &clip, &body);
     }
     // Clean is not the same as better: where it is another motion now is said too.
     else if sound {
-        say!("  nothing is wrong with this clip, so the body moves as it did");
+        let rest = if asks { "only what you asked for is changed" } else { "the body moves as it did" };
+        say!("  nothing {}is wrong with this clip, so {rest}", if wrong.is_empty() { "" } else { "else " });
     } else if a.text("snap").is_none() {
         let far = moved(&m, &r, &plain, &clip);
         say!(
@@ -285,6 +296,34 @@ mod tests {
         assert!(weight(&now) <= weight(&was) + 1.0, "{} before, {} after", weight(&was), weight(&now));
         let far = moved(&was, &r, &was.clips[0], &now.clips[0]);
         assert!(!far.is_empty(), "the rhythm is the same");
+    }
+
+    /// One wrong frame is mended whatever becomes of the rest: a cleaning that lost took the mended frame along, and one that won bent the whole body.
+    #[test]
+    fn a_wrong_frame_is_mended_and_nothing_else() {
+        for (name, bone) in [("shrugging", "forearm.l"), ("collapsing", "head"), ("greeting-man", "spine.1")] {
+            let from = format!("recordings/{name}.glb");
+            let mut m = Model::open(Path::new(&from), false).unwrap();
+            let r = Rig::detect(&m).unwrap();
+            let (b, mut c) = (r.roles[bone], m.clips.remove(0));
+            // Where the joint is quiet, a wrong frame is a wrong frame.
+            let turn = |f: usize| c.frames[f].local[b].r.angle_between(c.frames[f + 1].local[b].r);
+            let at = (3..c.frames.len() - 4)
+                .min_by(|x, y| {
+                    (turn(x - 2) + turn(x - 1) + turn(*x)).total_cmp(&(turn(y - 2) + turn(y - 1) + turn(*y)))
+                })
+                .unwrap();
+            let good = c.clone();
+            c.frames[at].local[b].r *= glam::Quat::from_rotation_x(1.0);
+            let file = std::env::temp_dir().join(format!("untpose-fix-wrong-{name}-{}.glb", std::process::id()));
+            export::save(Path::new(&from), &file, &m, &[c]).unwrap();
+            let (_, [_, now]) = fixed(&file, name, &[]);
+            let _ = std::fs::remove_file(&file);
+            let off = now.clips[0].frames[at].local[b].r.angle_between(good.frames[at].local[b].r).to_degrees();
+            assert!(off < 3.0, "{name}: the {bone} is still {off:.0} degrees off");
+            let far = moved(&m, &r, &good, &now.clips[0]);
+            assert!(name == "collapsing" || far.is_empty(), "{name}: {}", far.join(", "));
+        }
     }
 
     /// A recording with nothing wrong in it came back with the whole body eight centimetres further forward.

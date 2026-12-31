@@ -67,8 +67,8 @@ ROOM   "room": [{"name":"Bench", "size":[1.2,0.45,0.4], "at":[0,-0.25], "yaw":0,
        Sit: hips over the bench, at about the height of a pelvis on it: it lands on the seat by itself. Nobody can sit on nothing.
        Step on it: "foot.l": {"at":[..],"up":0.2} with the height of the top. Touch: "touch.r": "Wall:0.5:front" is the side the body is on,
        "over" its top, "back" the far side; grip.r "grip:3" closes around an edge or a rail. look can be "Bench" too.
-RECORDING "recording": {"file":"guitar.bvh", "from":2.0, "to":6.0, "clip":"name", "mirror":false}   a person who was recorded moves the body: BVH, GLB or
-       VRM in the folder of the keys, or "people:laughing" from inside the program. "head":false leaves the head to the keys (a violinist holds the violin with the chin). The keys then say only what is different, above all what the hands touch; even no keys at all are fine.
+RECORDING "recording": {"file":"guitar.bvh", "from":2.0, "to":6.0, "clip":"name", "mirror":false}   a person who was recorded moves the body: BVH, GLB,
+       VRM or VRMA (it brings its face along, unless the keys have one) in the folder of the keys, or "people:laughing" from inside the program. "head":false leaves the head to the keys (a violinist holds the violin with the chin). The keys then say only what is different, above all what the hands touch; even no keys at all are fine.
        A difference comes and goes within a third of a second around its key and stays between two keys in a row that both speak of that part: a person who shall
        sit through a scene that was recorded standing needs "hips" and both feet in every key from there on.
        It is as long as it is: no key lies behind its end, and one clip has one recording. A touch holds between two keys next to each other that both say it, so
@@ -126,6 +126,8 @@ LOOK CLOSER
   untpose sheet out.glb s.jpg --at hand.r --span 0.15 --from 0.5 --to 0.9
   untpose sheet out.glb burst.jpg --from 0.5 --to 1.0 --count 15      almost every frame of a burst: what happens between two pictures
   untpose film out.glb out.gif --yaw 60
+EVERY VRM CHARACTER
+  untpose move hero.vrm keys.json wave.vrma            the motion alone, for any other VRM character too: body, fingers, feelings. No hair, no cloth, no things in it
 A CLIP YOU ALREADY HAVE
   untpose fix clip.glb clean.glb                       feet, hair, cloth, nothing through anything; loops stay loops. A body with nothing wrong is left alone. It tells what it changed most: look at both there, clean is not always better
   Is one arm wrong and the rest good? Take the clip as the recording and say only that arm: {"recording":{"file":"clip.glb"},"keys":[{"t":0,"touch.l":"rest"},{"t":2,"touch.l":"rest"}]}"#;

@@ -80,6 +80,9 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
     }
     crate::memory::frames(to - w.from, fps, m.nodes.len())?;
     let mut mo = of(&m, &r, c, w.from, to, fps);
+    let moments: Vec<Pose> = (0..mo.root.len()).map(|f| at(c, w.from + f as f32 / fps)).collect();
+    mo.feelings =
+        m.feelings.iter().map(|(n, k)| (n.clone(), moments.iter().map(|p| p.local[*k].t.x).collect())).collect();
     steady(&mut mo);
     palms(&mut mo);
     if w.mirror {
@@ -317,6 +320,7 @@ pub fn of(m: &Model, r: &Rig, c: &Clip, from: f32, to: f32, fps: f32) -> Motion 
         contacts: standing(r, &worlds, &ground, fps),
         near: crate::near::seen(m, r, &worlds, fps),
         down: crate::rest::seen(r, &people, &ground, fps),
+        feelings: Vec::new(),
         roles: roles.into_iter().map(|x| x.0).collect(),
     }
 }
@@ -392,6 +396,13 @@ fn mirror(mo: &mut Motion) {
     }
     for c in &mut mo.contacts {
         c.swap(0, 1);
+    }
+    for x in &mut mo.feelings {
+        x.0 = match x.0.as_str() {
+            "blinkLeft" => "blinkRight".to_owned(),
+            "blinkRight" => "blinkLeft".to_owned(),
+            _ => std::mem::take(&mut x.0),
+        };
     }
     crate::near::mirror(&mut mo.near);
     crate::rest::mirror(&mut mo.down);
@@ -516,6 +527,7 @@ pub fn from_bvh(text: &str) -> Res<Model> {
         room: Vec::new(),
         follows: Vec::new(),
         eyes: None,
+        feelings: Vec::new(),
     };
     let mut frames = Vec::with_capacity(count);
     for f in 0..count {

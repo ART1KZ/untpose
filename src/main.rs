@@ -57,6 +57,7 @@ mod sound;
 mod style;
 mod touch;
 mod update;
+mod vrma;
 mod whole;
 use std::{path::Path, time::Instant};
 
@@ -81,7 +82,10 @@ fn targets(a: &cli::Call) -> Res<()> {
     let inputs: Vec<&Path> =
         a.cmd.files.iter().zip(&a.files).filter(|x| !writes(x.0)).map(|x| Path::new(x.1.as_str())).collect();
     for (f, to) in a.cmd.files.iter().zip(&a.files).filter(|x| writes(x.0)) {
-        let kinds = if f.contains(".glb") {
+        let kinds = if f.contains(".glb") && a.cmd.name == "demo" {
+            // A body, and the other format has none.
+            &files::MODELS[..2]
+        } else if f.contains(".glb") {
             files::MODELS
         } else if f.contains(".gif") {
             &["gif"]

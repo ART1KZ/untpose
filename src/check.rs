@@ -476,8 +476,8 @@ impl Exam<'_> {
             }
         }
         // Away and back makes two equal turns side by side, and each of them excuses the other above.
-        for (role, b) in joint::steady(r) {
-            if out.iter().any(|p| &p.part == role) {
+        for (role, b) in joint::steady(self.m, r) {
+            if out.iter().any(|p| p.part == role) {
                 continue;
             }
             if let Some((f, d)) = joint::astray(c, b).max_by(|x, y| x.1.total_cmp(&y.1)) {
@@ -844,7 +844,7 @@ mod tests {
             let arm = &mut pop.frames[20].local[r.roles["arm.l"]].r;
             *arm *= glam::Quat::from_rotation_x(deg.to_radians());
             assert!(told(&pop).contains("arm.l jumps"), "{deg}: {}", told(&pop));
-            crate::arms::unsnap(&r, &mut pop);
+            crate::arms::mend(&m, &r, &mut pop);
             assert!(!told(&pop).contains("jumps"), "{deg}: fix leaves it");
         }
         // An arm that turns by so much in each frame, and whether it is told and mended.
@@ -854,7 +854,7 @@ mod tests {
                 c.frames[*f].local[r.roles["arm.l"]].r *= glam::Quat::from_rotation_x(deg.to_radians());
             }
             let mut mended = c.clone();
-            crate::arms::unsnap(&r, &mut mended);
+            crate::arms::mend(&m, &r, &mut mended);
             let far =
                 |f: usize| mended.frames[f].local[r.roles["arm.l"]].r.angle_between(m.rest().local[r.roles["arm.l"]].r);
             let off = (0..40).map(|f| far(f).to_degrees()).collect::<Vec<_>>();

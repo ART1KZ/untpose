@@ -59,10 +59,19 @@ pub fn between(a: Quat, b: Quat) -> Quat {
 }
 
 /// The joints that can be astray: toes snap up as they leave the ground, fingers and eyes may.
-pub fn steady(r: &Rig) -> impl Iterator<Item = (&String, usize)> {
+pub fn steady(m: &Model, r: &Rig) -> Vec<(String, usize)> {
     let quick =
         |role: &str| role.contains(|c: char| c.is_ascii_digit()) || role.starts_with("eye") || role.starts_with("toe");
-    r.roles.iter().filter(move |x| !quick(x.0)).map(|x| (x.0, *x.1))
+    let mut all: Vec<_> = r.roles.iter().filter(|x| !quick(x.0)).map(|x| (x.0.clone(), *x.1)).collect();
+    // A back has joints between the ones with a name of their own, and it folds in any of them.
+    let hips = r.get("hips");
+    let line = r.get("head").into_iter().flat_map(|h| m.up(h)).take_while(|b| Some(*b) != hips);
+    for b in line.collect::<Vec<_>>() {
+        if all.iter().all(|x| x.1 != b) {
+            all.push((m.nodes[b].name.clone(), b));
+        }
+    }
+    all
 }
 
 /// A knee: the two bones, the end, where the joint sticks out as seen from the upper one, and what to call it. An elbow is not looked at: an upper

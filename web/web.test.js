@@ -49,14 +49,18 @@ test('it makes a movement, and the movement is a small addition to the character
   const piece = part(man, out);
   assert.ok(piece.length < man.length / 8, `${piece.length} bytes`);
   assert.deepEqual(whole(man, piece), out);
-  await everybody(out);
+  await everybody(out, (await movement(out, 'punch')).buffer);
+  // And the one that the program writes itself.
+  const own = await run(['move', 'hero.vrm', 'punch.json', 'out.vrma', '--brain', 'none'], { 'hero.vrm': man, 'punch.json': read('examples/punch.json') });
+  assert.equal(own.code, 0, own.lines.join('\n'));
+  await everybody(out, own.disk.take('out.vrma').slice().buffer);
 });
 
 /** The same movement as a .vrma, read by the library of those who made the format, turns every bone as the file it came from does. */
-async function everybody(glb) {
+async function everybody(glb, buffer) {
   const loader = new GLTFLoader();
   loader.register(parser => new VRMAnimationLoaderPlugin(parser));
-  const { buffer } = await movement(glb, 'punch'), there = (await loader.parseAsync(buffer, '')).userData.vrmAnimations[0];
+  const there = (await loader.parseAsync(buffer, '')).userData.vrmAnimations[0];
   const [a, b] = [await skeleton(glb), await skeleton(glb)], [one, two] = [a, b].map(g => g.userData.vrm);
   const play = (vrm, clip) => { const m = new THREE.AnimationMixer(vrm.scene); m.clipAction(clip).play(); return m; };
   const mixers = [play(one, a.animations.at(-1)), play(two, createVRMAnimationClip(there, two))];

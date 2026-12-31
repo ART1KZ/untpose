@@ -136,6 +136,7 @@ impl Set<'_> {
             both_hands: s.thing.as_ref().is_some_and(|p| p.second.is_some()),
             room: m.room.clone(),
         };
+        arms::mend(m, r, &mut clip);
         arms::unsnap(r, &mut clip);
         // Fingers that were recorded stay, as long as no key says anything about that hand.
         let recorded = mo.roles.iter().any(|x| x.starts_with("index"));
