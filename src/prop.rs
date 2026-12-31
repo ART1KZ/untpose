@@ -234,6 +234,7 @@ pub fn tube(
         cut: 0.0,
         texture: None,
         shapes: Vec::new(),
+        worn: Vec::new(),
         same: Default::default(),
         flat: false,
     }

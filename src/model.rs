@@ -55,6 +55,8 @@ pub struct Mesh {
     pub cut: f32,
     pub texture: Option<usize>,
     pub shapes: Vec<Shape>,
+    /// How much of every shape the body wears when nobody moves it: a character that was built with a belly keeps it.
+    pub worn: Vec<f32>,
     /// For every vertex the first one at the same place: a seam of the texture splits a surface that is one to the eye.
     pub same: std::sync::OnceLock<Vec<u32>>,
     /// Drawn in flat colours, as anime is: light makes two tones of it and no more.
@@ -635,7 +637,7 @@ impl Model {
     pub fn rest(&self) -> Pose {
         Pose {
             local: self.nodes.iter().map(|n| n.rest).collect(),
-            shapes: self.meshes.iter().map(|m| vec![0.0; m.shapes.len()]).collect(),
+            shapes: self.meshes.iter().map(|m| m.worn.clone()).collect(),
         }
     }
 
@@ -763,7 +765,7 @@ fn piece(
         .or_else(|| called(mesh.extras()))
         .or_else(|| mesh.primitives().find_map(|p| called(p.extras())))
         .unwrap_or_default();
-    let shapes = rd
+    let shapes: Vec<Shape> = rd
         .read_morph_targets()
         .enumerate()
         .map(|(i, (d, _, _))| Shape {
@@ -792,6 +794,8 @@ fn piece(
         && pbr.base_color_texture().is_none()
         && c[..3].iter().all(|x| *x < 0.05)
         && inside();
+    let mut worn = n.weights().or(mesh.weights()).map(<[f32]>::to_vec).unwrap_or_default();
+    worn.resize(shapes.len(), 0.0);
     Some(Mesh {
         name: n.name().or(mesh.name()).unwrap_or("mesh").to_owned(),
         node: n.index(),
@@ -807,6 +811,7 @@ fn piece(
         cut: if outline || cut > 0.0 && c[3] < 0.05 { 2.0 } else { cut },
         texture: pbr.base_color_texture().map(|t| t.texture().source().index()),
         shapes,
+        worn,
         same: Default::default(),
         flat: prim.material().index().is_some_and(|i| flat(json, i)),
     })
@@ -985,6 +990,7 @@ mod tests {
             cut,
             texture: Some(0),
             shapes: Vec::new(),
+            worn: Vec::new(),
             same: Default::default(),
             flat: false,
         }

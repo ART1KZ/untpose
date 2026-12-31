@@ -164,6 +164,7 @@ impl Set<'_> {
         crate::fingers::give_way(m, r, &mut clip, body, fields, &plan.lays);
         trace.step("whole", m, r, Some(&clip));
         notes.extend(self.walks(keys));
+        notes.extend(lacks(r, keys));
         notes.extend(whole::unturned(m, r, &clip, &plan));
         if w.style.plain() && keys.iter().any(|k| k.accent.is_some()) {
             notes.push("an accent does nothing without a style: say \"style\": \"anime\" or your own".into());
@@ -472,8 +473,47 @@ pub fn hands(m: &Model, r: &Rig, c: &mut Clip, keys: &[Key], recorded: bool) -> 
     Ok(())
 }
 
+/// Keys may speak of a hand that this body has not got: nothing in them can move it, and whoever wrote them has to hear that.
+fn lacks(r: &Rig, keys: &[Key]) -> Option<String> {
+    let said = |f: &dyn Fn(&Key) -> bool| keys.iter().any(f);
+    let hand = |at: bool, touch: bool, elbow: bool, fingers: bool, palm: bool| at || touch || elbow || fingers || palm;
+    let left = |k: &Key| {
+        hand(k.hand_l.is_some(), k.touch_l.is_some(), k.elbow_l.is_some(), k.fingers_l.is_some(), k.palm_l.is_some())
+    };
+    let right = |k: &Key| {
+        hand(k.hand_r.is_some(), k.touch_r.is_some(), k.elbow_r.is_some(), k.fingers_r.is_some(), k.palm_r.is_some())
+    };
+    let wanted = [
+        ("head", said(&|k| k.head.is_some() || k.look.is_some())),
+        ("chest", said(&|k| k.chest_yaw.is_some() || k.chest_lean.is_some() || k.chest_side.is_some())),
+        ("hand.l", said(&left)),
+        ("hand.r", said(&right)),
+        ("foot.l", said(&|k| k.foot_l.is_some() || k.knee_l.is_some())),
+        ("foot.r", said(&|k| k.foot_r.is_some() || k.knee_r.is_some())),
+    ];
+    let gone: Vec<&str> = wanted.iter().filter(|x| x.1 && r.get(x.0).is_none()).map(|x| x.0).collect();
+    (!gone.is_empty()).then(|| {
+        format!(
+            "this body has no {}: what the keys say about that is not to be seen; `untpose rig` tells what it has{}",
+            gone.join(", no "),
+            if r.legs.len() > 2 { ", and `untpose walk` moves its legs" } else { "" }
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    /// A dog was given the keys of a person, and nobody said that it has no hands (#17).
+    #[test]
+    fn keys_for_a_hand_that_is_not_there_are_told() {
+        let keys: Vec<super::Key> =
+            serde_json::from_str(r#"[{"t":0,"hand.r":[-0.3,1.0,0.3],"foot.l":{"at":[0.1,0]}},{"t":1,"look":[0,1,2]}]"#)
+                .unwrap();
+        let note = super::lacks(&crate::demo::body("dog").1, &keys).expect("nobody says it");
+        assert!(note.contains("no hand.r, no foot.l:") && note.contains("untpose walk"), "{note}");
+        assert!(super::lacks(&crate::demo::body("person").1, &keys).is_none());
+    }
+
     use super::*;
     use crate::limb::World;
 

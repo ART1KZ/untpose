@@ -204,7 +204,9 @@ impl Exam<'_> {
                     f,
                     worst.0 * cm,
                     "cm",
-                    if both {
+                    if soles.is_empty() {
+                        "keys do not move these legs: `untpose walk` does"
+                    } else if both {
                         "run fix; if it stays, both feet move at once here: keep one of them on its spot in both keys"
                     } else {
                         "run fix, or add a key where the foot lands"
