@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>43 free .vrma animations for VRM characters</title>
+<meta name="description" content="Free VRM Animation (.vrma) files: idle loops, emotions, gestures, walks and falls, recorded from real people, with fingers that move and faces to match. Watch all of them on your own VRM at once.">
+<meta property="og:title" content="43 free movements for any VRM character">
+<meta property="og:description" content="Drop your .vrm and it does all of them at once. Every one is a free .vrma file.">
+<meta property="og:image" content="https://art1kz.github.io/untpose/vrma/wall.png">
+<meta property="og:url" content="https://art1kz.github.io/untpose/vrma/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#16100d">
+<link rel="canonical" href="https://art1kz.github.io/untpose/vrma/">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="preload" href="../fonts/archivo-black.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../man.vrm" as="fetch" crossorigin>
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="wall.css">
+<script type="module" src="wall.js"></script>
+</head>
+<body>
+
+<header class="top">
+  <a class="name" href="../">untpose</a>
+  <nav><a href="#play">How to play them</a><a href="https://github.com/ART1KZ/untpose">GitHub</a></nav>
+</header>
+
+<main>
+<section class="first">
+  <h1>43 free movements for any VRM character</h1>
+  <div>
+    <p>Recorded from real people, with fingers that move and faces to match. Drop your own .vrm here and it does all of them at once. It is not uploaded.</p>
+    <div class="row">
+      <span id="controls" hidden><label class="button strong" for="file"><span id="own">Use your own character</span></label><input id="file" type="file" accept=".vrm"></span>
+      <a class="button" href="../untpose-vrma.zip" download>Download all, 5 MB</a>
+      <button class="quiet" id="pause" type="button">Hold still</button>
+    </div>
+    <p class="small"><span id="tell" role="status" aria-live="polite"></span> <button class="quiet" id="back" type="button" hidden>Back to the sample</button></p>
+  </div>
+</section>
+
+<div class="wall">
+<!-- tiles -->
+<div class="tile head"><h2>Another one?</h2><p><a href="https://github.com/ART1KZ/untpose">untpose</a> makes it from a sentence that you give to your AI assistant. Free, open source, on your own computer.</p></div>
+</div>
+</main>
+
+<section class="more" id="play">
+  <h2>How to play one</h2>
+  <div class="two">
+    <div>
+      <p>Anything that supports VRM Animation takes these files as they are. In three.js, with <a href="https://github.com/pixiv/three-vrm">three-vrm</a>:</p>
+      <pre tabindex="0"><code>import { VRMAnimationLoaderPlugin, createVRMAnimationClip }
+  from '@pixiv/three-vrm-animation';
+
+loader.register(parser => new VRMAnimationLoaderPlugin(parser));
+const { userData } = await loader.loadAsync('laughing.vrma');
+const [laugh] = userData.vrmAnimations;
+const clip = createVRMAnimationClip(laugh, vrm);
+
+const mixer = new THREE.AnimationMixer(vrm.scene);
+mixer.clipAction(clip).play();
+// and in every frame
+mixer.update(delta);
+vrm.update(delta);</code></pre>
+    </div>
+    <div>
+      <p>A .vrma only knows how the bones turn. On a character with a wide skirt or short arms a hand can end up inside the clothes. <a href="../">The front page</a> fits a movement to one character, hair and skirt too, and gives you a GLB or a .vrma.</p>
+    </div>
+  </div>
+  <footer>
+    <p>40 are recordings of people, three are set by hand, and the faces were added by untpose. You may use all of them in games, films and programs, commercial use included. The recordings come from Microsoft Rocketbox, the CMU motion capture database (not to be sold on its own), Haley Tuffles and the <a href="https://www.ianxmason.com/100style/">100STYLE dataset</a> by Ian Mason, Sebastian Starke and Taku Komura. Name these three when you use one of their eight, they are under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> and were cut and put on another body. Full terms: <a href="https://github.com/ART1KZ/untpose/blob/master/recordings/NOTICE.md">recordings</a>, <a href="https://github.com/ART1KZ/untpose/blob/master/web/waiting/NOTICE.md">idles</a>.</p>
+    <p>The sample character is a CC0 model made with VRoid Studio. Something looks wrong on yours? <a href="https://github.com/ART1KZ/untpose/issues/new">Tell me</a>.</p>
+  </footer>
+</section>
+
+<div class="drop" aria-hidden="true"><p>Let go here</p></div>
+</body>
+</html>

@@ -7,16 +7,18 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import { MOVEMENTS } from './movements.js';
-import { pack } from './pack.mjs';
-import { part, whole } from './part.js';
+import { movement, pack } from './pack.mjs';
+import { halves, part, whole } from './part.js';
+import { credit } from './vrma/shelves.js';
+import { tiles } from './vrma/tiles.mjs';
 
 const here = import.meta.dirname, root = path.dirname(here), out = path.join(here, 'out');
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(path.join(out, 'movements'), { recursive: true });
 
 await build({
-  entryPoints: ['page.js', 'worker.js'].map(f => path.join(here, f)),
-  outdir: out, bundle: true, splitting: true, format: 'esm', target: 'es2022', minify: true, legalComments: 'linked',
+  entryPoints: ['page.js', 'worker.js', 'vrma/wall.js'].map(f => path.join(here, f)),
+  outdir: out, outbase: here, bundle: true, splitting: true, format: 'esm', target: 'es2022', minify: true, legalComments: 'linked',
 });
 for (const f of ['index.html', 'style.css', 'icon.svg', 'sw.js']) fs.copyFileSync(path.join(here, f), path.join(out, f));
 fs.cpSync(path.join(here, 'fonts'), path.join(out, 'fonts'), { recursive: true });
@@ -51,9 +53,17 @@ const glbs = words.map(({ word, file, from, glb }) => {
   return { word, file, glb: new Uint8Array(result) };
 });
 
-// The same movements for every other VRM character.
-const text = f => fs.readFileSync(path.join(root, f), 'utf8');
-fs.writeFileSync(path.join(out, 'untpose-vrma.zip'), await pack(glbs, {
+// The same movements for every other VRM character: one by one on a page of their own, and all of them in one archive.
+const text = f => fs.readFileSync(path.join(root, f), 'utf8'), vrma = {}, seconds = {};
+for (const { file, glb } of glbs) {
+  const data = vrma[`${file}.vrma`] = await movement(glb, file, credit(file));
+  fs.writeFileSync(path.join(out, 'vrma', `${file}.vrma`), data);
+  const { accessors } = JSON.parse(new TextDecoder().decode(halves(data).words));
+  seconds[file] = Math.max(...accessors.map(a => a.max?.[0] ?? 0));
+}
+fs.writeFileSync(path.join(out, 'vrma/index.html'), text('web/vrma/index.html').replace('<!-- tiles -->', () => tiles(seconds)));
+for (const f of ['wall.css', 'wall.png']) fs.copyFileSync(path.join(here, 'vrma', f), path.join(out, 'vrma', f));
+fs.writeFileSync(path.join(out, 'untpose-vrma.zip'), pack(vrma, {
   'README.txt': `${MOVEMENTS.length} movements as .vrma files, for any VRM character: three-vrm, UniVRM, AIRI and everything else that plays VRM Animation.
 Bodies, fingers and faces move. They are made for a grown body in its T-pose and count 30 frames a second.
 

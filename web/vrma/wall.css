@@ -1,0 +1,51 @@
+/* The page that gives the movements away one by one: a wall of small studios without gaps between them. */
+body { --page: #16100d; background: var(--page); color: #f3e6dc; --on: #ff8a5c; }
+.top { position: static; }
+.top .name { color: #fff8f2; }
+
+.first { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 28px clamp(32px, 4vw, 80px); align-items: end; padding: clamp(16px, 2vw, 30px) 40px clamp(32px, 3.4vw, 48px); }
+.first h1 { font: 400 clamp(38px, 4.7vw, 84px)/1 "Archivo Black X", sans-serif; letter-spacing: -.038em; max-width: 20ch; text-wrap: balance; color: #fff8f2; }
+.first p { font-size: 19px; max-width: 46ch; }
+.first .small { font-size: 16px; min-height: 1.45em; color: #ffb594; }
+.first .row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin: 22px 0 12px; }
+.first .button { border-color: #f3e6dc; color: #f3e6dc; }
+.first .button.strong { background: #ff6233; border-color: #ff6233; color: #2a0b03; }
+.first .button:hover, .first .button.strong:hover { background: #fff8f2; border-color: #fff8f2; color: #16100d; }
+.first .small .quiet { padding: 0 4px; }
+#controls { position: relative; }
+#file:focus-visible { outline: none; }
+#controls:has(#file:focus-visible) label { outline: 3px solid #fff8f2; outline-offset: 4px; }
+
+.wall { overflow: hidden; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(max(250px, 17vw), 50%), 1fr)); }
+.shelf { display: contents; }
+/* They lap over by a pixel: their sizes are not whole numbers, and the page would shine through. */
+.tile { position: relative; container-type: inline-size; margin: 0 -1px -1px 0; aspect-ratio: 4 / 5; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 20px 18px; color: var(--text);
+  background: radial-gradient(95% 42% at 50% 74%, var(--glow) 0%, transparent 68%), linear-gradient(var(--deep) 0%, var(--wall) 46%, var(--wall) 100%); }
+.tile canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tile > :not(canvas) { position: relative; }
+.tile h3 { font: 400 clamp(18px, 10.4cqi, 42px)/1.05 "Archivo Black X", sans-serif; letter-spacing: -.035em; color: var(--on); pointer-events: none; }
+.tile[data-file] a { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; font-size: 16px; overflow-wrap: anywhere; }
+.tile[data-file] a:hover { color: var(--on); }
+.tile svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tile small { display: block; font-size: 13.5px; line-height: 1.35; pointer-events: none; font-variant-numeric: tabular-nums; }
+.head { background: var(--page); color: #f3e6dc; justify-content: flex-start; padding-top: 24px; }
+.head h2 { font: 400 clamp(30px, 3.2vw, 50px)/1 "Archivo Black X", sans-serif; letter-spacing: -.035em; color: #ff8a5c; }
+.head p { margin-top: 14px; max-width: 26ch; font-size: 17px; }
+
+.two > * { min-width: 0; }
+pre { margin: 0 0 20px; padding: 22px 24px; background: #241a15; border-radius: 22px; overflow-x: auto; font: 15px/1.6 ui-monospace, "Cascadia Code", Menlo, Consolas, monospace; color: #f3e6dc; scrollbar-color: #7d4a35 transparent; }
+pre:focus-visible { outline: 3px solid #ff8a5c; }
+.drop { position: fixed; background: #16100dcc; z-index: 2; --on: #ff8a5c; }
+
+@media (max-width: 820px) {
+  .top nav a:last-child { display: none; }
+  .first { grid-template-columns: 1fr; padding-inline: 20px; }
+  .first p { font-size: 17px; }
+  .tile { padding: 0 12px 12px; aspect-ratio: 2 / 3; }
+  .tile[data-file] a { font-size: 14px; min-height: 40px; gap: 5px; }
+  .tile small { font-size: 12px; }
+  .head { padding-top: 16px; }
+  .head h2 { font-size: clamp(26px, 8vw, 38px); }
+  .head p { font-size: 15px; }
+  pre { font-size: 13px; padding: 16px; border-radius: 16px; }
+}
