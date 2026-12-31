@@ -82,7 +82,9 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
         }
         for (k, mesh) in m.meshes.iter().enumerate() {
             let first = m.meshes[..k].iter().all(|x| x.node != mesh.node);
-            if first && clip.frames.iter().any(|p| p.shapes[k].iter().any(|w| w.abs() > 1e-5)) {
+            if first
+                && clip.frames.iter().any(|p| p.shapes[k].iter().zip(&mesh.worn).any(|(w, was)| (w - was).abs() > 1e-5))
+            {
                 track(
                     &mut doc,
                     &mut bin,

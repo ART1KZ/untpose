@@ -137,6 +137,10 @@ fn feelings(m: &Model, c: &Clip) -> Vec<(String, Vec<f32>)> {
     for (f, p) in c.frames.iter().enumerate() {
         // What one feeling explains is not told again by the next.
         let mut left = p.shapes.clone();
+        // Nor is it a feeling what this character looks like all the time.
+        for (l, mesh) in left.iter_mut().zip(&m.meshes) {
+            l.iter_mut().zip(&mesh.worn).for_each(|(l, was)| *l = (*l - was).max(0.0));
+        }
         for (x, out) in looks.iter().zip(&mut out) {
             let shares = x.binds.iter().map(|(k, i, by)| left[*k][*i] / by);
             let w = if x.any { shares.fold(0.0, f32::max) } else { shares.fold(f32::MAX, f32::min) };

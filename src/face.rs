@@ -234,6 +234,17 @@ impl Shapes {
                 *l = look(&words);
             }
         }
+        // A mouth that only opens says less than vowels do, and from a few steps away that is most of what one sees of speech.
+        if s.vowels.iter().all(Vec::is_empty) {
+            let opens =
+                |n: &str| matches!(n.to_lowercase().as_str(), "mouthopen" | "mouth_open" | "jawopen" | "jaw_open");
+            for (k, mesh) in m.meshes.iter().enumerate() {
+                let Some(i) = mesh.shapes.iter().position(|x| opens(&x.name)) else { continue };
+                for (l, much) in s.vowels.iter_mut().zip([0.9, 0.25, 0.2, 0.45, 0.55]) {
+                    l.push((k, i, much));
+                }
+            }
+        }
         if s.blink.is_empty() && s.left.is_empty() {
             (s.blink, s.left, s.right) =
                 (look(&["blink"]), look(&["blink_l", "blinkleft"]), look(&["blink_r", "blinkright"]));
@@ -390,25 +401,19 @@ pub fn in_words(m: &Model) -> Vec<(&'static str, Vec<(usize, usize, f32)>)> {
         let k = MOODS.iter().position(|q| q.0 == word).expect("a mood of the list");
         s.moods[k].iter().map(|x| x.0).collect()
     };
-    let mut open = s.vowels[0].clone();
-    if open.is_empty() {
-        for (k, mesh) in m.meshes.iter().enumerate() {
-            let wide =
-                |n: &str| matches!(n.to_lowercase().as_str(), "mouthopen" | "mouth_open" | "jawopen" | "jaw_open");
-            open.extend(mesh.shapes.iter().position(|x| wide(&x.name)).map(|i| (k, i, 1.0)));
-        }
-    }
     let mut all = vec![
         ("happy", mood("smile")),
         ("angry", mood("angry")),
         ("sad", mood("sad")),
         ("surprised", mood("surprised")),
-        ("aa", open),
+        ("aa", s.vowels[0].clone()),
         ("blink", s.blink.clone()),
         ("blinkLeft", s.left.clone()),
         ("blinkRight", s.right.clone()),
     ];
-    all.extend(["ih", "ou", "ee", "oh"].into_iter().zip(s.vowels[1..].iter().cloned()));
+    // Where one shape opens the mouth for all of them, it is told once.
+    let own = |l: &Vec<Bind>| l.iter().all(|b| s.vowels[0].iter().all(|a| (a.0, a.1) != (b.0, b.1)));
+    all.extend(["ih", "ou", "ee", "oh"].into_iter().zip(s.vowels[1..].iter().filter(|l| own(l)).cloned()));
     all.retain(|x| !x.1.is_empty());
     all
 }
@@ -504,8 +509,9 @@ pub fn act(
         // Lips and moods of drawn animation change on every second frame of 24.
         let step = |t: f32| if f.anime > 0.5 { (t * 12.0).floor() / 12.0 } else { t };
         let tm = step(t);
-        for w in &mut p.shapes {
-            w.fill(0.0);
+        // From what the character wears when nobody moves it: a big belly is no feeling, and it stays.
+        for (w, mesh) in p.shapes.iter_mut().zip(&m.meshes) {
+            w.copy_from_slice(&mesh.worn);
         }
         let mut set = |(k, i, by): Bind, v: f32| {
             let w = &mut p.shapes[k][i];
@@ -877,5 +883,57 @@ mod tests {
         assert!(life(0.2, 0.2, 0.0, 0.0, 0.2) > life(0.08, 0.2, 0.0, 0.0, 0.2));
         assert!(life(2.5, 0.2, 0.0, 0.0, 0.2) < 0.95);
         assert!((0..60).all(|k| life(0.5 + k as f32 * 0.1, 0.2, 0.0, 0.0, 0.0) > 0.88));
+    }
+
+    /// Two shapes in the whole face, and one of them opens the mouth (#12).
+    #[test]
+    fn a_mouth_that_only_opens_speaks() {
+        let (mut m, r) = crate::demo::body("man");
+        m.looks.clear();
+        for mesh in &mut m.meshes {
+            for (i, s) in mesh.shapes.iter_mut().enumerate() {
+                s.name = if i == 0 { "mouthOpen".into() } else { format!("shape{i}") };
+            }
+        }
+        assert!(shows(&m).contains("; speaks;"), "{}", shows(&m));
+        let mut c = Clip::new("talk", 30.0, vec![m.rest(); 100]);
+        let f: Face = serde_json::from_str(r#"{"say":[{"t":0.2,"text":"Hello, how are you today?"}]}"#).unwrap();
+        let notes = act(&m, &r, &mut c, &f, &[], &[]).unwrap();
+        assert!(notes.is_empty(), "{notes:?}");
+        let k = m.meshes.iter().position(|x| !x.shapes.is_empty()).unwrap();
+        let open: Vec<f32> = c.frames.iter().map(|p| p.shapes[k][0]).collect();
+        let most = open.iter().copied().fold(0.0, f32::max);
+        assert!((0.3..=1.0).contains(&most) && open.windows(2).any(|w| w[1] < w[0]), "{open:.2?}");
+    }
+
+    /// A character that was saved with a shape at 1 keeps it: in the measurements, and in a clip whose face does something else (#24).
+    #[test]
+    fn a_body_keeps_the_shape_it_was_built_with() {
+        let man = std::path::Path::new("assets/man.vrm");
+        let (mut doc, bin) = crate::model::gathered(man).unwrap();
+        let n = Model::open(man, false).unwrap().meshes.iter().map(|x| x.shapes.len()).max().unwrap();
+        let mut worn = vec![0.0; n];
+        worn[n - 1] = 1.0;
+        for mesh in doc["meshes"].as_array_mut().unwrap() {
+            if mesh["primitives"][0]["targets"].as_array().is_some_and(|t| t.len() == n) {
+                mesh["weights"] = serde_json::json!(worn);
+            }
+        }
+        let file = |x: &str| std::env::temp_dir().join(format!("untpose-worn-{x}-{}.vrm", std::process::id()));
+        crate::model::write(&file("a"), doc, bin).unwrap();
+        let m = Model::open(&file("a"), false).unwrap();
+        let k = m.meshes.iter().position(|x| x.shapes.len() == n).unwrap();
+        assert_eq!(m.rest().shapes[k][n - 1], 1.0);
+        let mut c = Clip::new("smile", 30.0, vec![m.rest(); 20]);
+        // The way of every command: the face is made on top of it, with a feeling or without one.
+        for keys in [r#"{}"#, r#"{"moods":[{"t":0,"mood":"smile"}]}"#] {
+            let r = Rig::detect(&m).unwrap();
+            act(&m, &r, &mut c, &serde_json::from_str(keys).unwrap(), &[], &[]).unwrap();
+            assert!(c.frames.iter().all(|p| p.shapes[k][n - 1] == 1.0), "{keys}: the face took it away");
+        }
+        crate::export::save(&file("a"), &file("b"), &m, &[c]).unwrap();
+        let back = Model::open(&file("b"), false).unwrap();
+        ["a", "b"].iter().for_each(|x| std::fs::remove_file(file(x)).unwrap());
+        assert_eq!(back.clips[0].frames[10].shapes[k][n - 1], 1.0);
     }
 }

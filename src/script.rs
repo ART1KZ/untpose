@@ -99,7 +99,8 @@ impl Script {
             )
         };
         near_a_body(&keys)?;
-        let mut keys: Vec<Key> = serde_json::from_value(keys)?;
+        let mut keys: Vec<Key> =
+            serde_json::from_value(keys.clone()).map_err(|e| slip(&keys).unwrap_or_else(|| e.to_string()))?;
         if let Some((i, a)) =
             keys.iter().enumerate().find_map(|(i, k)| Some((i, k.accent.filter(|a| !(0.0..=1.0).contains(a))?)))
         {
@@ -242,6 +243,59 @@ fn wild(v: &serde_json::Value) -> Option<f64> {
     }
 }
 
+/// Which word of which key is wrong, and what belongs there. The reader of all keys at once only knows that one of them is.
+fn slip(keys: &serde_json::Value) -> Option<String> {
+    let Some(list) = keys.as_array() else {
+        return Some(format!("keys cannot be {keys}, it is a list like [{{\"t\": 0, ...}}, {{\"t\": 0.5, ...}}]"));
+    };
+    let wrong = |word: &str, value: &serde_json::Value| {
+        let mut one = serde_json::json!({"t": 0.0});
+        one[word] = value.clone();
+        serde_json::from_value::<Key>(one).err().map(|e| e.to_string())
+    };
+    for (i, k) in list.iter().enumerate() {
+        let Some(words) = k.as_object() else {
+            return Some(format!("key {i} is {k}, it has to be like {{\"t\": 0.5, ...}}"));
+        };
+        // A word nobody knows comes first: its value may be a good one for the word that was meant.
+        let slips: Vec<_> = words.iter().filter_map(|(w, v)| Some((w, v, wrong(w, v)?))).collect();
+        if let Some((word, _, e)) = slips.iter().find(|x| x.2.starts_with("unknown field")) {
+            let mut names = e.split('`').skip(1).step_by(2);
+            let (odd, all) = (names.next().unwrap_or(word), names.collect::<Vec<_>>());
+            if odd == *word && all.contains(&format!("{word}.l").as_str()) {
+                return Some(format!("key {i}: {word} needs a side, {word}.l or {word}.r"));
+            }
+            return Some(format!(
+                "key {i}{}: nobody knows '{odd}' here{}; there are: {}",
+                if odd == *word { String::new() } else { format!(", {word}") },
+                crate::cli::near(odd, all.iter().copied()).map_or(String::new(), |n| format!(", did you mean '{n}'?")),
+                all.join(", ")
+            ));
+        }
+        if !words.contains_key("t") {
+            return Some(format!("key {i} has no \"t\", the second it is for"));
+        }
+        let Some((word, value, _)) = slips.first() else { continue };
+        let want = match word.split('.').next().unwrap_or(word) {
+            "look" => "a point [x,y,z], or a word like \"ahead\", \"down\", \"hand.l\"",
+            "hips" | "hand" | "elbow" | "knee" | "head" => "three numbers [x,y,z]: to the left, up, forward",
+            "fingers" | "palm" | "blade" => "a direction [x,y,z]: to the left, up, forward",
+            "shoulders" => "two numbers [up,forward] from -1 to 1",
+            "foot" => {
+                "a place on the floor like {\"at\": [0.12, 0.3]}, to the left and forward; \"up\", \"yaw\", \"heel\" and \"side\" are numbers in it"
+            }
+            "touch" => "a word like \"cheek\" or \"rest\"",
+            "grip" => "a word like \"fist\", \"flat\" or \"relaxed\"",
+            "t" | "accent" | "hips_yaw" | "hips_lean" | "chest_yaw" | "chest_lean" | "chest_side" => {
+                "one number, without quotes"
+            }
+            _ => return Some(format!("key {i}: {word} cannot be {value}")),
+        };
+        return Some(format!("key {i}: {word} cannot be {value}, it is {want}"));
+    }
+    None
+}
+
 fn near_a_body(keys: &serde_json::Value) -> Result<(), String> {
     if let Some((i, x)) = keys.as_array().into_iter().flatten().enumerate().find_map(|(i, k)| Some((i, wild(k)?))) {
         return Err(format!("key {i} holds {x}, which is nowhere near a body; places are in metres, turns in degrees"));
@@ -379,4 +433,38 @@ fn round(told: Option<serde_json::Value>, keys: &mut Vec<Key>) -> Result<bool, S
         keys[n - 1] = Key { t, ..keys[0].clone() };
     }
     Ok(round)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Script;
+
+    /// One wrong value among many keys: the error names the key and the word, and says what belongs there (#13).
+    #[test]
+    fn a_wrong_value_is_named_with_its_key() {
+        for (key, said) in [
+            (r#"{"t":1,"hand.l":0.5}"#, "key 1: hand.l cannot be 0.5, it is three numbers"),
+            (r#"{"t":1,"look":[0,1]}"#, "key 1: look cannot be [0,1], it is a point"),
+            (r#"{"t":1,"foot.l":{"at":[0,0,0]}}"#, "key 1: foot.l cannot be"),
+            (r#"{"t":1,"shoulders":0.5}"#, "key 1: shoulders cannot be 0.5, it is two numbers"),
+            (r#"{"t":1,"hips_yaw":"90"}"#, "key 1: hips_yaw cannot be \"90\", it is one number, without quotes"),
+            (r#"{"hips":[0,1,0]}"#, "key 1 has no \"t\""),
+            (
+                r#"{"t":1,"hand_l":[0,1,0.3]}"#,
+                "key 1: nobody knows 'hand_l' here, did you mean 'hand.l'?; there are: t, accent",
+            ),
+            (r#"{"t":1,"comment":"jump"}"#, "key 1: nobody knows 'comment' here; there are: t, accent"),
+            (r#"{"t":1,"touch":"belly"}"#, "key 1: touch needs a side, touch.l or touch.r"),
+            (
+                r#"{"t":1,"foot.l":{"at":[0.1,0.2],"height":0.1}}"#,
+                "key 1, foot.l: nobody knows 'height' here; there are: at, yaw",
+            ),
+            (r#"{"time":1,"hips":[0,1,0]}"#, "key 1: nobody knows 'time' here"),
+        ] {
+            let e = Script::parse(format!(r#"{{"keys":[{{"t":0}},{key}]}}"#).as_bytes()).err().expect(key).to_string();
+            assert!(e.starts_with(said), "{key}: {e}");
+        }
+        let e = Script::parse(br#"{"keys":"wave"}"#).err().unwrap().to_string();
+        assert!(e.starts_with("keys cannot be \"wave\", it is a list"), "{e}");
+    }
 }

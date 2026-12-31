@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1
+
+- A character that was saved with a shape at some strength, a big belly or raised brows, is seen that way. untpose looked at the slim body under it and put the hands inside the belly, and a clip with a face took the brows back to nothing. Found and measured by [@denis-sj](https://github.com/denis-sj) (#24).
+- A face with nothing but `mouthOpen` or `jawOpen` speaks: the mouth opens wide for an a, a little for an i. By an idea and with the numbers of [@denis-sj](https://github.com/denis-sj) (#12).
+- `move` says it when the keys speak of a hand, a foot or a head that this body has not got, and does not send you round in a circle over the legs of a dog. Found by [@denis-sj](https://github.com/denis-sj) (#17).
+- A recording that begins with one frame of its rest pose, arms out, as some BVH files do, begins with the motion now, and a line says so. Found by [@denis-sj](https://github.com/denis-sj) (#11).
+- A wrong word or a value of the wrong shape in the keys is named with its key, and the error says what belongs there: "key 2: hand.l cannot be 0.5, it is three numbers [x,y,z]: to the left, up, forward". By an idea of [@denis-sj](https://github.com/denis-sj) (#13).
+
 ## 0.2.0
 
 - **A page that needs no installing: [art1kz.github.io/untpose](https://art1kz.github.io/untpose/).** Drop a character, press a word, and it moves. The same program runs inside the page, so nothing is uploaded.
