@@ -347,7 +347,72 @@ fn plain(c: char) -> char {
     MARKED.iter().find(|m| m.1.contains(c)).map_or(c, |m| m.0)
 }
 
-/// Latin and Russian letters are known, with their marks. Nobody here can read another one.
+/// A line with its kana in Latin letters. Each of them has one of five vowels, the very five that a VRM has shapes for.
+/// One consonant is enough for し or つ: the lips do the same for shi as for si.
+fn spoken(text: &str) -> String {
+    const VOWELS: [char; 5] = ['a', 'i', 'u', 'e', 'o'];
+    // What two rows share is taken from the upper one.
+    const ROWS: [(&str, &str); 17] = [
+        ("", "あいうえお"),
+        ("k", "かきくけこ"),
+        ("g", "がぎぐげご"),
+        ("s", "さしすせそ"),
+        ("z", "ざじずぜぞ"),
+        ("t", "たちつてと"),
+        ("d", "だぢづでど"),
+        ("n", "なにぬねの"),
+        ("h", "はひふへほ"),
+        ("b", "ばびぶべぼ"),
+        ("p", "ぱぴぷぺぽ"),
+        ("m", "まみむめも"),
+        ("y", "やいゆえよ"),
+        ("r", "らりるれろ"),
+        ("w", "わ"),
+        ("", "ぁぃぅぇぉ"),
+        ("y", "ゃぃゅぇょ"),
+    ];
+    let down = |c: char, by: u32| char::from_u32(c as u32 - by).unwrap_or(c);
+    let (mut out, mut before) = (String::new(), ' ');
+    for c in text.chars() {
+        let c = match c {
+            // ヴ is written for a foreign v and said b.
+            'ヴ' | 'ゔ' => 'ぶ',
+            // These three were wi, we and wo once.
+            'ゐ' | 'ヰ' => 'い',
+            'ゑ' | 'ヱ' => 'え',
+            'を' | 'ヲ' => 'お',
+            // Katakana stand in the order of hiragana, the wide letters and marks in that of the usual ones.
+            'ァ'..='ン' => down(c, 0x60),
+            '！'..='～' => down(c, 0xfee0),
+            '、' => ',',
+            '。' => '.',
+            '\u{3000}' => ' ',
+            c => c,
+        };
+        let last = out.chars().last().filter(|l| VOWELS.contains(l));
+        let kana = ROWS.iter().find_map(|r| Some((r.0, VOWELS[r.1.chars().position(|x| x == c)?])));
+        match (c, kana) {
+            (_, Some((first, vowel))) => {
+                // A small one puts its vowel in the place of the one before: きゃ is kya, ファ is fa. ウィ is wi, and a w is a short u here.
+                if "ぁぃぅぇぉゃゅょ".contains(c) && before != 'う' && last.is_some_and(|l| l != vowel) {
+                    out.pop();
+                }
+                out.push_str(if before == 'っ' { first } else { "" });
+                out.push_str(first);
+                out.push(vowel);
+            }
+            ('ん', _) => out.push('n'),
+            ('ー', _) => out.extend(last),
+            // It doubles the consonant after it.
+            ('っ', _) => {}
+            _ => out.push(c),
+        }
+        before = c;
+    }
+    out
+}
+
+/// Latin and Russian letters are known, with their marks, and kana are Latin by then. Nobody here can read another one.
 /// The apostrophe of пʼять and the ʻokina count as letters too, and the words around them are read well without them.
 fn unknown(c: char) -> bool {
     c.is_alphabetic()
@@ -356,7 +421,7 @@ fn unknown(c: char) -> bool {
 
 fn sounds(text: &str) -> Vec<(Sound, f32)> {
     let mut out: Vec<(Sound, f32)> = Vec::new();
-    for c in text.to_lowercase().chars().map(plain) {
+    for c in spoken(text).to_lowercase().chars().map(plain) {
         let s = match c {
             'а' | 'я' | 'a' => (Sound::Vowel(0), 0.115),
             'и' | 'ы' | 'i' | 'y' => (Sound::Vowel(1), 0.095),
@@ -669,9 +734,9 @@ fn speech(f: &Face, end: f32, notes: &mut Vec<String>) -> Vec<(f32, f32, Sound)>
     for l in &f.say {
         let s = sounds(&l.text);
         let begin = || l.text.chars().take(24).collect::<String>();
-        if l.text.chars().any(unknown) {
+        if spoken(&l.text).chars().any(unknown) {
             notes.push(format!(
-                "the lips read Latin and Russian letters only, and the line '{}' has others: the mouth stays shut there. Write it in Latin letters as it is spoken",
+                "the lips read Latin and Russian letters and kana only, and the line '{}' has others: the mouth stays shut there. Write it in Latin letters as it is spoken",
                 begin()
             ));
         }
@@ -777,6 +842,21 @@ mod tests {
         same("Сәлем, өмір, күн, ұл", "Салем, омир, кун, ул");
     }
     #[test]
+    fn kana_is_said_as_it_is_spoken() {
+        let same = |a: &str, b: &str| assert!(sounds(a) == sounds(b), "{a} is not said like {b}");
+        same("さくら", "sakura");
+        same("サクラ", "sakura");
+        // は is read ha: that a particle is said wa is not in the letters.
+        same("こんにちは。", "konnitiha.");
+        same("わたしをみて", "watasiomite");
+        same("らーめん、コーヒー！", "raamen,koohii!");
+        same("がんばって、いっぱい？", "ganbatte,ippai?");
+        same("きょう、おちゃ", "kyou,otya");
+        same("ファン ウィーク パーティー チェック", "fan wiiku paatii tekku");
+        same("ねぇ、わぁ", "nee,waa");
+        same("ＯＫ、あっ", "OK,a");
+    }
+    #[test]
     fn a_line_nobody_can_read_is_told_by_its_words() {
         let told = |text: &str| {
             let line = serde_json::json!({"say": [{"t": 0.0, "text": "Hello"}, {"t": 1.0, "text": text}]});
@@ -784,13 +864,23 @@ mod tests {
             speech(&serde_json::from_value(line).expect("a face"), 60.0, &mut notes);
             notes
         };
-        for text in ["こんにちは", "你好", "안녕하세요", "مرحبا", "γεια σου", "OK, नमस्ते"]
+        for text in ["今日は", "你好", "안녕하세요", "مرحبا", "γεια σου", "OK, नमस्ते"]
         {
             let notes = told(text);
             assert!(notes.len() == 1 && notes[0].contains(&format!("'{text}'")), "{text}: {notes:?}");
         }
-        for text in ["été", "tiếng Việt", "Привет, ёжик", "hmm", "2027!", "nǚ", "пʼять", "ʻokina"]
-        {
+        for text in [
+            "été",
+            "tiếng Việt",
+            "Привет, ёжик",
+            "hmm",
+            "2027!",
+            "nǚ",
+            "пʼять",
+            "ʻokina",
+            "こんにちは",
+            "ラーメン、ください！",
+        ] {
             assert!(told(text).is_empty(), "{text}: {:?}", told(text));
         }
     }
