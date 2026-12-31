@@ -1,6 +1,10 @@
 //! How far a human joint goes.
-use crate::{limb::World, model::Model, rig::Rig};
-use glam::Vec3;
+use crate::{
+    limb::World,
+    model::{Clip, Model},
+    rig::Rig,
+};
+use glam::{Quat, Vec3};
 
 /// How far a bone may turn away from where its neighbour carries it: `from` is that direction seen from the neighbour.
 pub struct Range {
@@ -30,6 +34,66 @@ impl Range {
 }
 
 pub const HARD: f32 = 6.0;
+
+/// A joint that is somewhere else for one frame and back in the next: every such frame, and how far it is from half way between its two neighbours,
+/// in degrees and seen from the bone that carries it. How far alone says nothing: a jab is 70 degrees off where it turns back. But a jab comes
+/// and goes, and a wrong frame stands between quiet ones: the frames around it, and the gap it left, turn by far less than it does. In 250 clips
+/// of six makers that share was never under 0.4, in a wrong frame it is near zero.
+pub fn astray(c: &Clip, bone: usize) -> impl Iterator<Item = (usize, f32)> + '_ {
+    let at = move |f: usize| c.frames[f].local[bone].r;
+    let turn = move |a: usize, b: usize| at(a).angle_between(at(b)).to_degrees();
+    let last = c.frames.len().saturating_sub(1);
+    (1..last)
+        // Three frames are a pose, not a motion.
+        .filter(move |_| last > 3)
+        .map(move |f| (f, at(f).angle_between(between(at(f - 1), at(f + 1))).to_degrees()))
+        .filter(move |&(f, off)| {
+            let around = [turn(f - 1, f + 1), turn(f.saturating_sub(2), f - 1), turn(f + 1, (f + 2).min(last))];
+            off > 20.0 && around.iter().all(|x| *x < off * 0.35)
+        })
+}
+
+/// Half way from one turn to the other, the short way round.
+pub fn between(a: Quat, b: Quat) -> Quat {
+    a.slerp(if a.dot(b) < 0.0 { -b } else { b }, 0.5)
+}
+
+/// The joints that can be astray: toes snap up as they leave the ground, fingers and eyes may.
+pub fn steady(r: &Rig) -> impl Iterator<Item = (&String, usize)> {
+    let quick =
+        |role: &str| role.contains(|c: char| c.is_ascii_digit()) || role.starts_with("eye") || role.starts_with("toe");
+    r.roles.iter().filter(move |x| !quick(x.0)).map(|x| (x.0, *x.1))
+}
+
+/// A knee: the two bones, the end, where the joint sticks out as seen from the upper one, and what to call it. An elbow is not looked at: an upper
+/// arm turns nearly half a circle around its own length, and one that chops wood is 42 degrees past straight by its bone and right to the eye.
+pub struct Knee {
+    pub limb: [usize; 3],
+    way: Vec3,
+    pub name: &'static str,
+}
+
+impl Knee {
+    /// How far the shin is past straight, in degrees.
+    pub fn past(&self, w: &World) -> f32 {
+        let [a, j, z] = self.limb.map(|b| w.at(b));
+        let (thigh, shin) = ((j - a).normalize_or(Vec3::Y), (z - j).normalize_or(Vec3::Y));
+        // Both are seen along the thigh: along the line from hip to ankle a leg folded under the body turns its sign.
+        let flat = |v: Vec3| (v - thigh * v.dot(thigh)).normalize_or_zero();
+        let front = flat(shin).dot(flat(w.rot(self.limb[0]) * self.way));
+        thigh.angle_between(shin).to_degrees() * front.max(0.0)
+    }
+}
+
+pub fn knees(r: &Rig) -> Vec<Knee> {
+    [("l", "the left knee"), ("r", "the right knee")]
+        .into_iter()
+        .filter_map(|(s, name)| {
+            let limb = [r.get(&format!("thigh.{s}"))?, r.get(&format!("shin.{s}"))?, r.get(&format!("foot.{s}"))?];
+            Some(Knee { limb, way: *r.hinge.get(&limb[0])?, name })
+        })
+        .collect()
+}
 
 /// Wrists, neck, waist, ankles and shoulders turn only so far, whatever the source or a wish says.
 pub fn ranges(m: &Model, r: &Rig) -> Vec<Range> {

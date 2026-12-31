@@ -250,6 +250,24 @@ impl Exam<'_> {
                 );
             }
         }
+        for h in joint::knees(r) {
+            let past: Vec<f32> = w.iter().map(|w| h.past(w)).collect();
+            let (f, d) = past.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
+            if d > 20.0 {
+                out.push(
+                    Problem::new(
+                        "bends the wrong way",
+                        h.name.to_owned(),
+                        f,
+                        d,
+                        "deg past straight",
+                        "run fix, or give this knee a place in the nearest key",
+                        w[f].at(h.limb[1]),
+                    )
+                    .lasting(past.iter().filter(|x| **x > 10.0).count()),
+                );
+            }
+        }
         out
     }
 
@@ -443,6 +461,16 @@ impl Exam<'_> {
                     ));
                     break;
                 }
+            }
+        }
+        // Away and back makes two equal turns side by side, and each of them excuses the other above.
+        for (role, b) in joint::steady(r) {
+            if out.iter().any(|p| &p.part == role) {
+                continue;
+            }
+            if let Some((f, d)) = joint::astray(c, b).max_by(|x, y| x.1.total_cmp(&y.1)) {
+                let hint = "one frame of the clip is wrong: run fix";
+                out.push(Problem::new("jumps", role.clone(), f, d, "deg away for one frame", hint, w[f].at(b)));
             }
         }
         out
@@ -749,6 +777,69 @@ mod tests {
             "{:?}",
             found.iter().map(|x| format!("{} {}", x.part, x.what)).collect::<Vec<_>>()
         );
+    }
+
+    /// #15: one wrong frame in a quiet clip. #14: a shin that points forward like the leg of a bird.
+    #[test]
+    fn a_wrong_frame_and_a_knee_of_a_bird_are_told() {
+        let (m, r) = crate::demo::body("person");
+        let body = Body::of(&m, &r);
+        let told = |c: &Clip| {
+            run(&m, &r, c, &body).into_iter().map(|p| format!("{} {}", p.part, p.what)).collect::<Vec<_>>().join(", ")
+        };
+        let still = Clip::new("still", 30.0, vec![m.rest(); 40]);
+        assert!(!told(&still).contains("jumps") && !told(&still).contains("wrong way"), "{}", told(&still));
+        for deg in [40.0f32, 90.0] {
+            let mut pop = still.clone();
+            let arm = &mut pop.frames[20].local[r.roles["arm.l"]].r;
+            *arm *= glam::Quat::from_rotation_x(deg.to_radians());
+            assert!(told(&pop).contains("arm.l jumps"), "{deg}: {}", told(&pop));
+            crate::arms::unsnap(&r, &mut pop);
+            assert!(!told(&pop).contains("jumps"), "{deg}: fix leaves it");
+        }
+        // An arm that turns by so much in each frame, and whether it is told and mended.
+        let arm = |turns: &[(usize, f32)]| {
+            let mut c = still.clone();
+            for (f, deg) in turns {
+                c.frames[*f].local[r.roles["arm.l"]].r *= glam::Quat::from_rotation_x(deg.to_radians());
+            }
+            let mut mended = c.clone();
+            crate::arms::unsnap(&r, &mut mended);
+            let far = |f: usize| mended.frames[f].local[r.roles["arm.l"]].r.angle_between(m.rest().local[r.roles["arm.l"]].r);
+            let off = (0..40).map(|f| far(f).to_degrees()).collect::<Vec<_>>();
+            (joint::astray(&c, r.roles["arm.l"]).next().is_some(), off)
+        };
+        // A jab is as far off where it turns back, and stays what it is.
+        let jab = arm(&[(18, 20.0), (19, 60.0), (20, 100.0), (21, 60.0), (22, 20.0)]);
+        assert!(!jab.0 && jab.1[20] > 99.0, "{:?}", jab);
+        // Two wrong frames, or the first one, are not one frame between good ones: the good ones beside them are left alone.
+        for (turns, good) in [(&[(20, 90.0), (21, 90.0)][..], [19, 22]), (&[(0, 90.0)], [1, 2]), (&[(39, 90.0)], [38, 37])] {
+            let (one, off) = arm(turns);
+            assert!(!one && good.iter().all(|f| off[*f] < 1.0), "{turns:?}: {off:?}");
+        }
+        // Heels under the thighs: a knee may go that far, the right way.
+        let shins = |deg: f32| {
+            let mut c = still.clone();
+            for p in &mut c.frames {
+                let w = World::of(&m, p);
+                let shin = r.roles["shin.l"];
+                let turned = glam::Quat::from_axis_angle(Vec3::Y.cross(r.forward).normalize(), deg.to_radians()) * w.rot(shin);
+                p.local[shin].r = (w.rot(r.roles["thigh.l"]).inverse() * turned).normalize();
+            }
+            told(&c)
+        };
+        for deg in [60.0f32, 120.0, 165.0] {
+            assert!(!shins(deg).contains("wrong way"), "{deg}: {}", shins(deg));
+        }
+        let mut bird = still.clone();
+        for p in &mut bird.frames {
+            let w = World::of(&m, p);
+            let (thigh, shin) = (r.roles["thigh.l"], r.roles["shin.l"]);
+            let forward = Vec3::Y.cross(r.forward).normalize();
+            let turned = glam::Quat::from_axis_angle(forward, -40f32.to_radians()) * w.rot(shin);
+            p.local[shin].r = (w.rot(thigh).inverse() * turned).normalize();
+        }
+        assert!(told(&bird).contains("the left knee bends the wrong way"), "{}", told(&bird));
     }
 
     #[test]
