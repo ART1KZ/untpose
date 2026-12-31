@@ -27,9 +27,12 @@ const made = process.env.UNTPOSE_MADE ?? path.join(here, 'made'), man = path.joi
 fs.mkdirSync(made, { recursive: true });
 const glbs = [];
 for (const { word, file } of MOVEMENTS) {
-  const from = ['recordings', 'examples'].map(d => path.join(root, d, `${file}.json`)).find(f => fs.existsSync(f));
+  const from = ['recordings', 'examples', 'web/waiting'].map(d => path.join(root, d, `${file}.json`)).find(f => fs.existsSync(f));
   if (!from) throw new Error(`no movement is called ${file}`);
   fs.copyFileSync(from, path.join(out, 'movements', `${file}.json`));
+  // A recording that the program does not have inside lies beside its words.
+  const { recording } = JSON.parse(fs.readFileSync(from, 'utf8'));
+  if (recording && !recording.file.startsWith('people:')) fs.copyFileSync(path.join(path.dirname(from), recording.file), path.join(out, 'movements', recording.file));
   const glb = path.join(made, `${file}.glb`);
   if (!fs.existsSync(glb)) execFileSync(program, ['move', man, from, glb, '--brain', 'none'], { stdio: ['ignore', 'ignore', 'inherit'] });
   const character = fs.readFileSync(man), result = fs.readFileSync(glb), piece = part(character, result);
@@ -48,10 +51,12 @@ Bodies, fingers and faces move. They are made for a grown body in its T-pose and
 
 ${MOVEMENTS.map(m => `${m.file}.vrma`.padEnd(30) + m.word).join('\n')}
 
-Whose movements they are and what you may do with them: NOTICE.md. Games, films and programs are fine, also for money.
+The six at the end and "stand still", "be a zombie" and "fold arms" are for somebody who waits: play them there and back again and they never end.
+
+Whose movements they are and what you may do with them: NOTICE.md and NOTICE-waiting.md. Games, films and programs are fine, also for money.
 Fitted to your own character, with its hair and clothes, or a movement that is not here: https://art1kz.github.io/untpose/
 `,
-  'NOTICE.md': text('recordings/NOTICE.md'), 'LICENSE-rocketbox.md': text('recordings/LICENSE-rocketbox.md'),
+  'NOTICE.md': text('recordings/NOTICE.md'), 'NOTICE-waiting.md': text('web/waiting/NOTICE.md'), 'LICENSE-rocketbox.md': text('recordings/LICENSE-rocketbox.md'),
 }));
 
 for (const [target, name] of [['wasm32-wasip1', 'untpose'], ['wasm32-wasip1-threads', 'untpose-threads']]) {

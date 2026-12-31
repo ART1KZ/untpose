@@ -1,0 +1,22 @@
+{
+ "recording": {
+  "file": "standing.vrma"
+ },
+ "face": {
+  "moods": [
+   {
+    "t": 0,
+    "mood": "smile",
+    "strength": 0.15
+   }
+  ]
+ },
+ "breath": [
+  {
+   "t": 0,
+   "breath": "calm",
+   "strength": 0.8
+  }
+ ],
+ "keys": []
+}

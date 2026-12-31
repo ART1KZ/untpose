@@ -34,6 +34,8 @@ export class Stage {
     Object.assign(c, { enablePan: false, enableZoom: false, enableDamping: true, minPolarAngle: 0.9, maxPolarAngle: 1.62 });
     // On a phone a finger that goes up or down moves the page.
     canvas.style.touchAction = 'pan-y';
+    c.addEventListener('start', () => { this.held = true; });
+    c.addEventListener('end', () => { this.held = false; });
     this.clock = new THREE.Clock();
     this.goal = new THREE.Vector3(0, 1, 0);
     this.far = this.farGoal = 5;
@@ -174,8 +176,20 @@ export class Stage {
     this.camera.position.set(Math.sin(a), 0.1, Math.cos(a)).setLength(this.far).add(this.goal);
   }
 
+  /** Somebody who stands still needs no new picture, and while the program works every core is its own: then six pictures a second will do. */
+  idle() {
+    const now = performance.now(), eye = this.camera.position;
+    const still = !this.mixer && this.seen?.equals(eye) && Math.abs(this.far - this.farGoal) < 1e-3 * this.far;
+    this.seen = eye.clone();
+    const wait = this.held ? 0 : still ? 400 : this.busy ? 160 : 0;
+    if (now - (this.last ?? 0) < wait) return true;
+    this.last = now;
+    return false;
+  }
+
   draw() {
-    const dt = Math.min(this.clock.getDelta(), 0.1);
+    if (this.idle()) return void this.controls.update();
+    const dt = Math.min(this.clock.getDelta(), 0.2);
     if (this.model) {
       this.mixer?.update(dt);
       this.again(dt);

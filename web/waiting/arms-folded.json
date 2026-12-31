@@ -1,0 +1,22 @@
+{
+ "recording": {
+  "file": "arms-folded.vrma"
+ },
+ "face": {
+  "moods": [
+   {
+    "t": 0,
+    "mood": "serious",
+    "strength": 0.8
+   }
+  ]
+ },
+ "breath": [
+  {
+   "t": 0,
+   "breath": "calm",
+   "strength": 0.8
+  }
+ ],
+ "keys": []
+}

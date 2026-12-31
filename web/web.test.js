@@ -27,7 +27,7 @@ async function run(args, files) {
 }
 
 test('every word has a movement behind it', () => {
-  for (const { file } of MOVEMENTS) assert.ok(['recordings', 'examples'].some(d => fs.existsSync(new URL(`${d}/${file}.json`, root))), file);
+  for (const { file } of MOVEMENTS) assert.ok(['recordings', 'examples', 'web/waiting'].some(d => fs.existsSync(new URL(`${d}/${file}.json`, root))), file);
   assert.equal(new Set(MOVEMENTS.map(m => m.word)).size, MOVEMENTS.length);
 });
 

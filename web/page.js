@@ -96,6 +96,7 @@ function reveal(move) {
 }
 
 function stop() {
+  stage.busy = false;
   job?.abort();
   job = undefined;
   press();
@@ -112,8 +113,10 @@ async function ready(move) {
 async function here(move, signal) {
   const keys = await bytes(`movements/${move.file}.json`), name = `${move.file}.json`;
   signal.throwIfAborted();
+  const { recording } = JSON.parse(new TextDecoder().decode(keys)), person = recording && !recording.file.startsWith('people:') && { [recording.file]: await bytes(`movements/${recording.file}`) };
+  signal.throwIfAborted();
   const { file, data, notes } = hero, me = hero;
-  const { code, files, lines } = await untpose(['move', file, name, 'out.glb', '--brain', 'none', '--name', move.file], { [file]: data, [name]: keys, ...notes }, { signal });
+  const { code, files, lines } = await untpose(['move', file, name, 'out.glb', '--brain', 'none', '--name', move.file], { [file]: data, [name]: keys, ...person, ...notes }, { signal });
   if (code) throw new Error(why(lines));
   // What it has measured on this body need not be measured for the next movement.
   me.notes = Object.fromEntries(Object.entries(files).filter(([k]) => k.startsWith('tmp/')));
@@ -151,7 +154,10 @@ async function make(move) {
     press();
   } finally {
     clearInterval(ticking);
-    if (job === me) job = undefined;
+    if (job === me) {
+      job = undefined;
+      stage.busy = false;
+    }
   }
 }
 
