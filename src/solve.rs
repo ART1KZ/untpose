@@ -40,7 +40,7 @@ pub struct Foot {
     /// Degrees outwards from straight ahead; positive turns the toes to the left.
     #[serde(default)]
     pub yaw: f32,
-    /// Degrees the heel is raised while the toes stay down.
+    /// Degrees the heel is raised while the toes stay down, or below zero the toes while the heel stays down.
     #[serde(default)]
     pub heel: f32,
     /// Degrees the sole is tipped sideways: 90 lies flat on a wall at the left, -90 on one at the right.
@@ -245,8 +245,11 @@ fn goals(k: &Key) -> Vec<Goal> {
         let Some(f) = f else { continue };
         let (foot, toe) = (id(&format!("foot.{side}")), id(&format!("toe.{side}")));
         let turn = f.turn() * Quat::from_rotation_x(f.heel.to_radians());
-        // The ball of the foot stays where it is when the heel comes up.
-        let ball = Vec3::new(f.at[0], 0.03 + f.up, f.at[1]) + f.turn() * Vec3::new(0.0, 0.0, 0.07) + f.tip() * 0.03;
+        // The ball of the foot stays where it is when the heel comes up, and the heel when the toes do.
+        let long = Vec3::Z * 0.14;
+        let over = if f.heel < 0.0 && f.stands() { turn * long - f.turn() * long } else { Vec3::ZERO };
+        let ball =
+            Vec3::new(f.at[0], 0.03 + f.up, f.at[1]) + f.turn() * Vec3::new(0.0, 0.0, 0.07) + f.tip() * 0.03 + over;
         let ankle = Vec3::from(BODY[foot].2) - Vec3::from(BODY[toe].2);
         g.push(Goal::Point(toe, ball, 6.0));
         g.push(Goal::Point(foot, ball + turn * ankle, 6.0));

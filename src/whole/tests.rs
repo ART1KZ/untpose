@@ -168,6 +168,45 @@ fn a_heel_goes_from_key_to_key() {
     assert_eq!((raised(&k, 40, 6), raised(&k, 2, 6), raised(&[], 5, 6)), (0.0, 0.0, 0.0));
 }
 
+/// Below zero it is the toes that come up, and the heel stands: that is how a step lands.
+#[test]
+fn a_step_lands_on_its_heel() {
+    for body in ["person", "man"] {
+        let (m, r) = demo::body(body);
+        let sole = feet::soles(&m, &r).iter().find(|s| s.side == 0).unwrap();
+        let look = |c: &Clip, f: usize| {
+            let w = World::of(&m, &c.frames[f]);
+            let (ball, heel) = (sole.ball_at(&w), sole.heel_at(&w));
+            let rest = World::of(&m, &m.rest());
+            let flat = sole.ball_at(&rest).y - sole.heel_at(&rest).y;
+            (((ball.y - heel.y - flat) / ball.distance(heel)).asin().to_degrees(), heel)
+        };
+        // It stands so.
+        let (c, ..) = act(
+            &m,
+            &r,
+            r#"[{"t":0,"hips":[0,0.93,0.1],"foot.l":{"at":[0.1,0.35],"heel":-25},"foot.r":{"at":[-0.1,0]}},{"t":1,"hips":[0,0.93,0.1],"foot.l":{"at":[0.1,0.35],"heel":-25},"foot.r":{"at":[-0.1,0]}}]"#,
+        );
+        for f in [0, 15, 30] {
+            let (up, heel) = look(&c, f);
+            assert!((18.0..30.0).contains(&up), "{body}, frame {f}: the toes are {up:.0} degrees up");
+            let low = (heel.y - look(&c, 0).1.y).abs() / r.metre;
+            assert!(low < 0.02, "{body}, frame {f}: the heel is {low:.3} m off");
+        }
+        // And it lands so and rolls down, the heel where it came to the ground.
+        let (c, ..) = act(
+            &m,
+            &r,
+            r#"[{"t":0,"hips":[0,0.95,0],"foot.l":{"at":[0.1,-0.25],"heel":20},"foot.r":{"at":[-0.1,0]}},{"t":0.5,"hips":[0,0.94,0.15],"foot.l":{"at":[0.1,0.35],"heel":-25},"foot.r":{"at":[-0.1,0],"heel":15}},{"t":0.7,"hips":[0,0.95,0.25],"foot.l":{"at":[0.1,0.35]},"foot.r":{"at":[-0.1,0],"heel":30}},{"t":1.0,"hips":[0,0.97,0.33],"foot.l":{"at":[0.1,0.35]}}]"#,
+        );
+        let (up, spot) = look(&c, 15);
+        assert!(up > 9.0, "{body}: it comes down with its toes {up:.0} degrees up");
+        assert!(look(&c, 22).0.abs() < 5.0, "{body}: and lies {:.0} degrees up", look(&c, 22).0);
+        let far = (15..=24).map(|f| look(&c, f).1.with_y(0.0).distance(spot.with_y(0.0))).fold(0.0, f32::max) / r.metre;
+        assert!(far < 0.015, "{body}: the heel slides {far:.3} m while the foot rolls down");
+    }
+}
+
 /// The last frame is the first one, and the body goes over the seam as fast as it came to it.
 #[test]
 fn a_loop_has_no_seam() {

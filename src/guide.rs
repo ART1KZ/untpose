@@ -46,8 +46,9 @@ KEYS   {"keys": [...], "prop": {...}, "face": {...}, "breath": [...], "style": "
   look [x,y,z]           the point the eyes are on; the neck and the head follow, not the chest. Or something that moves with her:
                          "ahead", "down" (the chin on the chest: from the front only hair is seen), "hand.l", "Guitar:0.8". With a recording take these: a point of the room is soon beside her
   foot.l foot.r          {"at":[x,z], "yaw":deg, "heel":deg, "up":height}. "at" is the middle of the sole. heel + lifts the heel,
-                         - lifts the toes; up lifts the whole foot. The same spot in two keys keeps the foot planted, two spots
-                         make a step. Let one foot stand while the other steps. In the air leave both out
+                         - lifts the toes: a step comes down with -20 and lies flat 0.2 s later; up lifts the whole foot. The same spot
+                         in two keys keeps the foot planted, two spots make a step. Let one foot stand while the other steps. In the
+                         air leave both out
                          On a wall beside the body: "side" 90 for one at the left of the foot, -90 at the right, and "up" says how high on it:
                          "foot.l": {"at":[0.4,0.1], "up":0.6, "side":90} with "hips":[0,1.1,0]. Such a foot carries the body as one on the ground
                          does, so leave the other one out while it swings. An ankle rolls 56 degrees at most: the leg has to reach over to the

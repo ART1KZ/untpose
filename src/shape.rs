@@ -94,9 +94,15 @@ pub fn human(
         None => b.legs()?,
     };
     let named_arms = both(["arm", "forearm", "hand"]);
+    // A robot may have a gun for an arm. Its legs are legs all the same, as long as nothing else stands on the ground: the
+    // missing arms are also what tells an animal from a person.
     let arms = match &named_arms {
-        Some(a) => a.clone().map(|a| (None, a)),
-        None => b.arms(&legs, named)?,
+        Some(a) => a.clone().map(|a| (None, a)).to_vec(),
+        None => match b.arms(&legs, named) {
+            Some(a) => a.to_vec(),
+            None if named_legs.is_none() && b.alone(&legs, floor) => Vec::new(),
+            None => return None,
+        },
     };
     // Which side is left: a name may say it, otherwise the toes tell where the front is.
     let front = legs.iter().filter_map(|l| Some(b.at[*l.get(3)?] - b.at[l[2]])).sum::<Vec3>();
@@ -136,9 +142,12 @@ pub fn human(
             out.insert(format!("{role}.{s}"), *i);
         }
     }
-    for (s, k) in
-        if named_arms.is_some() { [("l", 0), ("r", 1)] } else { sides(&[arms[0].1.clone(), arms[1].1.clone()]) }
-    {
+    let pair = match &arms[..] {
+        [] => Vec::new(),
+        _ if named_arms.is_some() => vec![("l", 0), ("r", 1)],
+        a => sides(&[a[0].1.clone(), a[1].1.clone()]).to_vec(),
+    };
+    for (s, k) in pair {
         for (role, i) in ["arm", "forearm", "hand"].iter().zip(&arms[k].1) {
             out.insert(format!("{role}.{s}"), *i);
         }
@@ -198,11 +207,15 @@ impl Body<'_> {
             if all.iter().any(|x| self.at[*x].y > self.at[top].y + h * 0.08) {
                 return None;
             }
-            let tip = all
-                .into_iter()
-                .filter(|x| self.low[*x] < f32::MAX)
-                .min_by(|a, b| self.low[*a].total_cmp(&self.low[*b]).then(b.cmp(a)))?;
-            Some((tip, self.low[tip]))
+            // Foot and toes stand on the same ground, and a heel may too. Which of them is lower by a hair says nothing: the tip is
+            // the one farthest from the bone that holds them all.
+            let low = all.iter().map(|x| self.low[*x]).fold(f32::MAX, f32::min);
+            let down: Vec<usize> =
+                all.into_iter().filter(|x| self.low[*x] < f32::MAX && self.low[*x] <= low + h * 0.001).collect();
+            let ankle = down.iter().copied().reduce(|a, b| self.fork(a, b).unwrap_or(a))?;
+            let far = |x: &usize| self.at[*x].distance(self.at[ankle]);
+            let tip = down.into_iter().max_by(|a, b| far(a).total_cmp(&far(b)))?;
+            Some((tip, low))
         };
         let joints = |top: usize, tip: usize, low: f32| -> Option<Vec<usize>> {
             let p = self.path(top, tip);
@@ -246,6 +259,12 @@ impl Body<'_> {
         let start = found.iter().map(|x| x.1).fold(f32::MAX, f32::min);
         found.retain(|x| x.1 < start + h * 0.12);
         found.into_iter().max_by(|a, b| a.2.total_cmp(&b.2)).map(|x| (x.3, x.4))
+    }
+
+    /// Whether these two legs are all that comes near the ground.
+    fn alone(&self, legs: &[Vec<usize>; 2], floor: f32) -> bool {
+        let own: Vec<usize> = legs.iter().flat_map(|l| self.under(l[0])).collect();
+        (0..self.at.len()).all(|i| own.contains(&i) || self.low[i] > floor + self.height * 0.15)
     }
 
     /// Two alike chains that reach far to both sides: the collar bone, if there is one, and arm, forearm, hand.
@@ -349,7 +368,7 @@ impl Body<'_> {
     }
 
     /// The last bone that still holds nearly everything on top, itself or through its children: hair, a hat, a bun, the ears.
-    fn head(&self, legs: &[Vec<usize>; 2], arms: &[(Option<usize>, Vec<usize>); 2]) -> Option<usize> {
+    fn head(&self, legs: &[Vec<usize>; 2], arms: &[(Option<usize>, Vec<usize>)]) -> Option<usize> {
         let not: Vec<usize> = legs
             .iter()
             .map(|l| l[0])
@@ -420,9 +439,69 @@ mod tests {
             );
         }
     }
+    /// What these bones hold is held by another one, as if they had been left out.
+    fn give(m: &mut Model, from: &[usize], to: usize) {
+        for mesh in &mut m.meshes {
+            for w in mesh.skin.iter_mut().flatten() {
+                if from.contains(&(w.0 as usize)) {
+                    w.0 = to as u32;
+                }
+            }
+        }
+    }
     #[test]
-    fn a_dog_is_no_person() {
-        let (_, plain) = nameless("dog");
-        assert!(Rig::detect(&plain).map_or(true, |r| !r.roles.contains_key("hand.l")));
+    fn a_robot_without_hands_still_has_legs() {
+        let (_, mut plain) = nameless("person");
+        let whole = Rig::detect(&plain).unwrap().roles;
+        for s in ["l", "r"] {
+            let arm = whole[&format!("arm.{s}")];
+            let rest: Vec<usize> = (0..plain.nodes.len()).filter(|i| plain.hangs_on(*i, arm)).collect();
+            give(&mut plain, &rest, arm);
+        }
+        let r = Rig::detect(&plain).unwrap().roles;
+        assert!(!r.contains_key("hand.l"));
+        for role in ["hips", "head", "thigh.l", "shin.l", "foot.l", "thigh.r", "shin.r", "foot.r"] {
+            assert_eq!(r.get(role), whole.get(role), "{role}");
+        }
+    }
+    #[test]
+    fn toes_are_found_however_even_the_sole_is() {
+        for (role, other, by) in [
+            ("foot.r", "toe.r", 0.0004),
+            ("foot.l", "toe.l", 0.0004),
+            ("toe.r", "foot.r", 0.0004),
+            ("toe.r", "foot.r", 0.0),
+        ] {
+            let (_, mut plain) = nameless("person");
+            let r = Rig::detect(&plain).unwrap().roles;
+            // One of the two bones reaches lower than the other, by less than anybody can see.
+            let world = plain.world(&plain.rest());
+            let low = |m: &Model, i: usize| {
+                let mut best = (f32::MAX, 0, 0);
+                for (k, mesh) in m.meshes.iter().enumerate() {
+                    for (v, p) in m.deform(mesh, k, &m.rest(), &world).iter().enumerate() {
+                        if mesh.skin[v].iter().any(|(b, w)| *b as usize == i && *w > 0.3) && p.y < best.0 {
+                            best = (p.y, k, v);
+                        }
+                    }
+                }
+                best
+            };
+            let (y, k, v) = low(&plain, r[role]);
+            let drop = y - low(&plain, r[other]).0 + by;
+            plain.meshes[k].pos[v].y -= drop;
+            let now = Rig::detect(&plain).unwrap().roles;
+            for t in ["toe.l", "toe.r", "foot.l", "foot.r"] {
+                assert_eq!(now.get(t), r.get(t), "{t}, with {role} lower by {by}");
+            }
+        }
+    }
+    #[test]
+    fn an_animal_is_no_person() {
+        for kind in ["dog", "spider"] {
+            let (_, plain) = nameless(kind);
+            let r = Rig::detect(&plain).map(|r| r.roles).unwrap_or_default();
+            assert!(!r.contains_key("hand.l") && !r.contains_key("thigh.l"), "{kind}: {r:?}");
+        }
     }
 }
