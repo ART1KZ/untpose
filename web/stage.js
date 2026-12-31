@@ -131,11 +131,11 @@ export class Stage {
   }
 
   /** The movement that plays now as a file for any VRM character; nothing if this character is none. */
-  vrma(name) {
+  vrma(name, credit) {
     const clip = this.gltf.animations.at(-1);
     if (!this.named || !clip) return undefined;
     const at = this.actions?.map(a => a.time);
-    const file = vrma({ gltf: this.gltf, clip, bones: this.named, name });
+    const file = vrma({ gltf: this.gltf, clip, bones: this.named, name, credit });
     this.start(clip);
     this.actions[0].time = at?.[this.turn] ?? 0;
     return file;

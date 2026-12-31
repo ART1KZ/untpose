@@ -19,7 +19,11 @@ export class Role {
     });
     this.joints = [...vrm.springBoneManager?.joints ?? []];
     this.box = this.measure(size);
-    this.hold = this.settled(size) ? HOLD : 0;
+    const { end, rests } = this.end(size);
+    this.hold = rests ? HOLD : 0;
+    // Nobody gets up from the floor in a third of a second: then it goes and comes again.
+    this.cut = end > size * 0.18;
+    this.seen = 1;
   }
 
   /** `other` is the moment it comes from, `w` how much of that one is still there. */
@@ -46,12 +50,19 @@ export class Role {
     if (this.waits) return this.pose(length - Math.abs(time % (2 * length) - length));
     // At its end it holds for a moment and flows into its beginning.
     const round = length + hold, now = time % round;
-    this.pose(Math.min(now, length), length, time > round ? Math.max(0, 1 - now / FLOW) : 0);
+    const comes = time > round ? Math.min(1, now / FLOW) : 1;
+    this.pose(Math.min(now, length), length, this.cut ? 0 : 1 - comes);
+    this.seen = this.cut ? Math.min(comes, (round - now) / FLOW) : 1;
   }
 
   /** It comes to this moment from `dt` seconds before. */
   play(time, dt) {
-    const { vrm, joints } = this, springs = vrm.springBoneManager;
+    const { vrm, joints } = this, springs = vrm.springBoneManager, round = this.length + this.hold;
+    // Its hair does not come along when it starts anew somewhere else.
+    if (this.cut && time >= round && Math.floor(time / round) !== Math.floor((time - dt) / round)) {
+      this.hair = undefined;
+      dt = 0;
+    }
     if (this.hair) joints.forEach((j, i) => { j._currentTail.copy(this.hair[i][0]); j._prevTail.copy(this.hair[i][1]); });
     else {
       this.at(time);
@@ -75,15 +86,18 @@ export class Role {
     this.vrm.scene.updateMatrixWorld(true);
   }
 
-  /** Whether it has come to rest at its end: somebody in the middle of a step should not freeze there. */
-  settled(size) {
-    const { humanoid } = this.vrm, feet = ['leftFoot', 'rightFoot', 'leftHand', 'rightHand'].map(name => humanoid.getNormalizedBoneNode(name)).filter(Boolean);
-    const [before, after] = [this.length - 0.2, this.length].map(time => {
+  /** How far its head and hips are at the end from the height they had at the beginning, and whether it has come to rest: somebody in the middle of a step should not freeze there. */
+  end(size) {
+    const { humanoid } = this.vrm, bones = ['leftFoot', 'rightFoot', 'leftHand', 'rightHand', 'hips', 'head'].map(name => humanoid.getNormalizedBoneNode(name)).filter(Boolean);
+    const [first, before, last] = [0, this.length - 0.2, this.length].map(time => {
       this.pose(Math.max(0, time));
       humanoid.normalizedHumanBonesRoot.updateMatrixWorld(true);
-      return feet.map(b => b.getWorldPosition(new THREE.Vector3()));
+      return bones.map(b => b.getWorldPosition(new THREE.Vector3()));
     });
-    return before.every((p, i) => p.distanceTo(after[i]) < size * 0.05);
+    return {
+      end: Math.max(...[-2, -1].map(i => Math.abs(last.at(i).y - first.at(i).y))),
+      rests: before.every((p, i) => p.distanceTo(last[i]) < size * 0.05),
+    };
   }
 
   /** The room it takes from its first moment to its last. */

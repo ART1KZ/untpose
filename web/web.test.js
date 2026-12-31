@@ -9,7 +9,7 @@ import { MOVEMENTS } from './movements.js';
 import { movement, skeleton } from './pack.mjs';
 import { halves, part, whole } from './part.js';
 import { system, Files, Left } from './system.js';
-import { SHELVES, from } from './vrma/shelves.js';
+import { credit, SHELVES } from './vrma/shelves.js';
 import { Role } from './vrma/role.js';
 
 const root = new URL('../', import.meta.url), read = f => new Uint8Array(fs.readFileSync(new URL(f, root)));
@@ -89,7 +89,7 @@ test('files in memory behave like files', () => {
 test('every movement stands on one shelf of the wall, with a word and somebody who made it', () => {
   const files = SHELVES.flatMap(s => s.files);
   assert.deepEqual(files.toSorted(), MOVEMENTS.map(m => m.file).toSorted());
-  for (const f of files) assert.ok(from(f), f);
+  for (const f of files) assert.ok(credit(f), f);
 });
 
 test('on the wall nobody feels who else has been in the same body', async () => {

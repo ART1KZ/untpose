@@ -8,6 +8,8 @@ import { Role } from './role.js';
 
 /** So many tiles, side by side, fit into one picture of the renderer: handing over a picture costs as much as drawing a character. */
 const SIDE = 3;
+/** Longer than this, in milliseconds, no picture should take. A display that shows thirty a second needs 33 for each of them. */
+const LONG = 40;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 class Wall {
@@ -61,18 +63,18 @@ class Wall {
   /** Another character for all of them. */
   async wear(bytes) {
     const turn = this.latest = {};
-    const gltf = await this.loader.parseAsync(bytes, ''), { vrm } = gltf.userData;
+    const gltf = await this.loader.parseAsync(bytes, '').catch(() => { throw new Error('the file is empty or damaged.'); }), { vrm } = gltf.userData;
+    if (turn !== this.latest || !vrm) dispose(gltf.scene);
     if (turn !== this.latest) return false;
-    if (!vrm) {
-      dispose(gltf.scene);
-      throw new Error('there is no VRM character in it. The front page takes GLB and FBX too.');
-    }
+    if (!vrm) throw new Error('there is no VRM character in it. The front page takes GLB and FBX too.');
     if (this.vrm) {
       this.scene.remove(this.vrm.scene);
       dispose(this.vrm.scene);
     }
     VRMUtils.rotateVRM0(vrm);
-    // One skeleton for all its meshes: it is set anew several hundred times a second.
+    // It is drawn several hundred times a second: the fewer pieces, shapes and skeletons, the better.
+    gather(vrm);
+    VRMUtils.combineMorphs(vrm);
     VRMUtils.combineSkeletons(vrm.scene);
     dress(vrm.scene, vrm);
     this.scene.add(vrm.scene);
@@ -99,7 +101,7 @@ class Wall {
     const gap = now - (this.before ?? now);
     this.before = now;
     if (gap < 250) this.slow += (gap - this.slow) * 0.12;
-    this.many = Math.min(SIDE * SIDE, Math.max(1, this.many * (this.slow > 23 ? 0.94 : 1.03)));
+    this.many = Math.min(SIDE * SIDE, Math.max(1, this.many * (this.slow > LONG ? 0.94 : 1.03)));
     const many = Math.round(this.many), shown = [];
     for (let i = 0; i < this.tiles.length && shown.length < many; i++) {
       const t = this.tiles[(this.next + i) % this.tiles.length];
@@ -116,6 +118,7 @@ class Wall {
       if (t.canvas.width !== w || t.canvas.height !== h) Object.assign(t.canvas, { width: w, height: h });
       const flat = t.flat ??= t.canvas.getContext('2d');
       flat.clearRect(0, 0, w, h);
+      flat.globalAlpha = t.role.seen;
       flat.drawImage(this.canvas, i % SIDE * w, (SIDE - 1 - Math.floor(i / SIDE)) * h, w, h, 0, 0, w, h);
       t.drawn = true;
     });
@@ -145,6 +148,32 @@ class Wall {
   }
 }
 
+/** Older characters from VRoid have their hair in a hundred pieces that share their points and their paint. They become one. */
+function gather(vrm) {
+  const kinds = [], paint = o => [o.material].flat()[0];
+  vrm.scene.traverse(o => {
+    if (!o.isSkinnedMesh || !o.geometry.index || Object.keys(o.geometry.morphAttributes).length) return;
+    const like = kinds.find(([x]) => x.parent === o.parent && x.skeleton === o.skeleton && paint(x) === paint(o) && x.geometry.attributes.position === o.geometry.attributes.position);
+    if (like) like.push(o);
+    else kinds.push([o]);
+  });
+  for (const [first, ...more] of kinds) {
+    if (!more.length) continue;
+    const { geometry } = first, all = new Uint32Array([first, ...more].reduce((n, o) => n + o.geometry.index.count, 0));
+    let at = 0;
+    for (const o of [first, ...more]) {
+      all.set(o.geometry.index.array, at);
+      at += o.geometry.index.count;
+    }
+    geometry.setIndex(new THREE.BufferAttribute(all, 1));
+    for (const g of geometry.groups) g.count = all.length;
+    for (const o of more) o.removeFromParent();
+  }
+  const worn = new Set();
+  vrm.scene.traverse(o => { for (const m of [o.material].flat()) worn.add(m); });
+  if (vrm.materials) vrm.materials = vrm.materials.filter(m => worn.has(m));
+}
+
 const $ = id => document.getElementById(id), tell = text => { $('tell').textContent = text; };
 let wall;
 
@@ -171,16 +200,18 @@ function pause(on) {
 }
 
 try {
-  wall = globalThis.wall = new Wall([...document.querySelectorAll('.tile[data-file]')]);
+  wall = new Wall([...document.querySelectorAll('.tile[data-file]')]);
   pause(calm.matches);
   $('controls').hidden = false;
   $('file').addEventListener('change', e => { if (e.target.files[0]) own(e.target.files[0]); e.target.value = ''; });
   $('pause').addEventListener('click', () => pause(!wall.paused));
   $('back').addEventListener('click', async () => {
-    await wall.wear(await sample());
-    $('back').hidden = true;
-    $('own').textContent = 'Use your own character';
-    tell('');
+    try {
+      if (!await wall.wear(await sample())) return;
+      $('back').hidden = true;
+      $('own').textContent = 'Use your own character';
+      tell('');
+    } catch (e) { tell(`${e.message}. Try it once more.`); }
   });
   const files = e => [...e.dataTransfer?.types ?? []].includes('Files');
   let deep = 0;
@@ -195,7 +226,8 @@ try {
     drag(false);
     if (e.dataTransfer.files[0]) own(e.dataTransfer.files[0]);
   });
-  await wall.wear(await sample());
+  tell('The character is on its way.');
+  if (await wall.wear(await sample())) tell('');
 } catch (e) {
   tell(wall ? `${e.message}. The files below are here all the same.` : 'This browser cannot show 3D here. The files below are here all the same.');
 }

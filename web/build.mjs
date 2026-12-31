@@ -9,6 +9,7 @@ import zlib from 'node:zlib';
 import { MOVEMENTS } from './movements.js';
 import { movement, pack } from './pack.mjs';
 import { halves, part, whole } from './part.js';
+import { credit } from './vrma/shelves.js';
 import { tiles } from './vrma/tiles.mjs';
 
 const here = import.meta.dirname, root = path.dirname(here), out = path.join(here, 'out');
@@ -55,7 +56,7 @@ const glbs = words.map(({ word, file, from, glb }) => {
 // The same movements for every other VRM character: one by one on a page of their own, and all of them in one archive.
 const text = f => fs.readFileSync(path.join(root, f), 'utf8'), vrma = {}, seconds = {};
 for (const { file, glb } of glbs) {
-  const data = vrma[`${file}.vrma`] = await movement(glb, file);
+  const data = vrma[`${file}.vrma`] = await movement(glb, file, credit(file));
   fs.writeFileSync(path.join(out, 'vrma', `${file}.vrma`), data);
   const { accessors } = JSON.parse(new TextDecoder().decode(halves(data).words));
   seconds[file] = Math.max(...accessors.map(a => a.max?.[0] ?? 0));

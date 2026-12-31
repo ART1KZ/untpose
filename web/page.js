@@ -3,6 +3,7 @@ import { load, untpose } from './untpose.js';
 import { MOVEMENTS } from './movements.js';
 import { whole } from './part.js';
 import { Stage } from './stage.js';
+import { credit } from './vrma/shelves.js';
 
 const $ = id => document.getElementById(id);
 const tell = text => { $('tell').textContent = text; };
@@ -25,7 +26,7 @@ async function cores() {
 }
 
 const SAMPLE = { name: 'sample', file: 'hero.vrm', sample: true };
-let hero, stage, job, buttons;
+let hero, stage, job, buttons, playing;
 
 /** What went wrong, for somebody who has never seen this program. */
 function why(lines) {
@@ -146,6 +147,7 @@ async function make(move) {
     $('take').download = `${hero.name}-${move.word.replaceAll(' ', '-')}.glb`;
     $('take').hidden = false;
     $('take-vrma').hidden = !stage.named;
+    playing = move;
     press(move);
     reveal(move);
   } catch (e) {
@@ -181,7 +183,7 @@ function hands() {
   };
   $('take-vrma').onclick = () => {
     const name = $('take').download.replace(/\.glb$/, ''), a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([stage.vrma(name)], { type: 'model/gltf-binary' }));
+    a.href = URL.createObjectURL(new Blob([stage.vrma(name, credit(playing.file))], { type: 'model/gltf-binary' }));
     a.download = `${name}.vrma`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60_000);

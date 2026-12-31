@@ -11,6 +11,7 @@ body { --page: #16100d; background: var(--page); color: #f3e6dc; --on: #ff8a5c; 
 .first .button { border-color: #f3e6dc; color: #f3e6dc; }
 .first .button.strong { background: #ff6233; border-color: #ff6233; color: #2a0b03; }
 .first .button:hover, .first .button.strong:hover { background: #fff8f2; border-color: #fff8f2; color: #16100d; }
+.first .small .quiet { padding: 0 4px; }
 #controls { position: relative; }
 #file:focus-visible { outline: none; }
 #controls:has(#file:focus-visible) label { outline: 3px solid #fff8f2; outline-offset: 4px; }

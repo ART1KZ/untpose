@@ -23,7 +23,7 @@ export function bones(vrm) {
 }
 
 /** Plays `clip` on the character from its first moment to its last and writes down what every named bone and every feeling does. */
-export function vrma({ gltf, clip, bones, name, fps = 30 }) {
+export function vrma({ gltf, clip, bones, name, credit, fps = 30 }) {
   const { vrm } = gltf.userData, n = Math.max(2, Math.round(clip.duration * fps) + 1), mixer = new THREE.AnimationMixer(vrm.scene);
   const times = Float32Array.from({ length: n }, (_, f) => clip.duration * f / (n - 1));
   // A VRM of the old kind looks backwards; in this format everybody looks forwards.
@@ -58,7 +58,7 @@ export function vrma({ gltf, clip, bones, name, fps = 30 }) {
   }
   mixer.stopAllAction();
   mixer.uncacheRoot(vrm.scene);
-  return write({ bones, times, turns, hips, way, place, name, feelings: feelings.filter(e => e.weights.some(w => w > 0)) });
+  return write({ bones, times, turns, hips, way, place, name, credit, feelings: feelings.filter(e => e.weights.some(w => w > 0)) });
 }
 
 /** What the face can do and the shapes behind it. The ones made of more shapes come first: they say more about what is meant. */
@@ -80,7 +80,7 @@ function faces({ userData: { vrm }, parser }) {
   return all.sort((a, b) => b.binds.length - a.binds.length);
 }
 
-function write({ bones, times, turns, hips, way, place, name, feelings }) {
+function write({ bones, times, turns, hips, way, place, name, credit, feelings }) {
   const parts = [], accessors = [], bufferViews = [];
   let size = 0;
   const store = (data, type, more = {}) => {
@@ -114,7 +114,7 @@ function write({ bones, times, turns, hips, way, place, name, feelings }) {
     track(nodes.length - 1, 'translation', store(data, 'VEC3'));
   }
   const words = new TextEncoder().encode(JSON.stringify({
-    asset: { version: '2.0', generator: 'untpose, https://github.com/ART1KZ/untpose' },
+    asset: { version: '2.0', generator: 'untpose, https://github.com/ART1KZ/untpose', ...(credit && { copyright: credit }) },
     extensionsUsed: ['VRMC_vrm_animation'],
     extensions: {
       VRMC_vrm_animation: {
