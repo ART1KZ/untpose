@@ -509,8 +509,9 @@ pub fn act(
         // Lips and moods of drawn animation change on every second frame of 24.
         let step = |t: f32| if f.anime > 0.5 { (t * 12.0).floor() / 12.0 } else { t };
         let tm = step(t);
-        for w in &mut p.shapes {
-            w.fill(0.0);
+        // From what the character wears when nobody moves it: a big belly is no feeling, and it stays.
+        for (w, mesh) in p.shapes.iter_mut().zip(&m.meshes) {
+            w.copy_from_slice(&mesh.worn);
         }
         let mut set = |(k, i, by): Bind, v: f32| {
             let w = &mut p.shapes[k][i];
@@ -924,7 +925,12 @@ mod tests {
         let k = m.meshes.iter().position(|x| x.shapes.len() == n).unwrap();
         assert_eq!(m.rest().shapes[k][n - 1], 1.0);
         let mut c = Clip::new("smile", 30.0, vec![m.rest(); 20]);
-        c.frames.iter_mut().for_each(|p| p.shapes[k][0] = 0.5);
+        // The way of every command: the face is made on top of it, with a feeling or without one.
+        for keys in [r#"{}"#, r#"{"moods":[{"t":0,"mood":"smile"}]}"#] {
+            let r = Rig::detect(&m).unwrap();
+            act(&m, &r, &mut c, &serde_json::from_str(keys).unwrap(), &[], &[]).unwrap();
+            assert!(c.frames.iter().all(|p| p.shapes[k][n - 1] == 1.0), "{keys}: the face took it away");
+        }
         crate::export::save(&file("a"), &file("b"), &m, &[c]).unwrap();
         let back = Model::open(&file("b"), false).unwrap();
         ["a", "b"].iter().for_each(|x| std::fs::remove_file(file(x)).unwrap());

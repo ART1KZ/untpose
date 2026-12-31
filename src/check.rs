@@ -90,7 +90,7 @@ fn advice(by: &str, hint: &str) -> String {
             "it is in the clip itself; another recording, another --seed of walk, or a new motion with move".to_owned()
         }
         // Its steps have been through the calculation that fix would send them to.
-        "walk" if hint.starts_with("run fix") => {
+        "walk" if hint.starts_with("run fix") || hint.starts_with("keys do not move") => {
             "another --seed may help; paws that slip by a few centimetres are a known fault".to_owned()
         }
         _ => {
@@ -813,6 +813,13 @@ mod tests {
                 "{seconds} s, {lean}: {told:.0?}"
             );
         }
+    }
+
+    /// A walk made by `walk` was sent to `walk` (#17).
+    #[test]
+    fn a_walk_is_not_sent_to_itself() {
+        let hint = "keys do not move these legs: `untpose walk` does";
+        assert!(advice("move", hint).contains("untpose walk") && !advice("walk", hint).contains("untpose walk"));
     }
 
     /// #10: a foot lands, slides and then stands for a second. The moment that is told is the slide.
