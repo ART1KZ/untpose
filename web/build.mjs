@@ -1,8 +1,10 @@
 // Puts the page together in web/out: `node build.mjs`. The program for the browser has to be built before, see README.md beside this file.
 import { build } from 'esbuild';
 import fs from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import { MOVEMENTS } from './movements.js';
 import { pack } from './pack.mjs';
@@ -21,28 +23,34 @@ fs.cpSync(path.join(here, 'fonts'), path.join(out, 'fonts'), { recursive: true }
 for (const [from, to] of [['assets/man.vrm', 'man.vrm'], ['docs/media/box.webp', 'box.webp'], ['docs/media/kick.webp', 'kick.webp'], ['docs/media/social.png', 'social.png']]) {
   fs.copyFileSync(path.join(root, from), path.join(out, to));
 }
+// `node build.mjs fast` takes the build of the program that is quicker to make.
+const profile = process.argv[2] ?? 'release';
 // The sample moves at once: what it can do is made here and not on every visit.
-const program = process.env.UNTPOSE ?? path.join(root, 'target', process.argv[2] ?? 'release', process.platform === 'win32' ? 'untpose.exe' : 'untpose');
+const program = process.env.UNTPOSE ?? path.join(root, 'target', profile, process.platform === 'win32' ? 'untpose.exe' : 'untpose');
 const made = process.env.UNTPOSE_MADE ?? path.join(here, 'made'), man = path.join(root, 'assets/man.vrm');
 fs.mkdirSync(made, { recursive: true });
-const glbs = [];
-for (const { word, file } of MOVEMENTS) {
+const words = MOVEMENTS.map(({ word, file }) => {
   const from = ['recordings', 'examples', 'web/waiting'].map(d => path.join(root, d, `${file}.json`)).find(f => fs.existsSync(f));
   if (!from) throw new Error(`no movement is called ${file}`);
+  return { word, file, from, glb: path.join(made, `${file}.glb`) };
+});
+// Each of them uses all cores for a part of its time: three at once take half as long as one after another.
+const todo = words.filter(w => !fs.existsSync(w.glb));
+await Promise.all(Array.from({ length: Math.min(3, os.availableParallelism()) }, async () => {
+  for (let w; (w = todo.shift());) await promisify(execFile)(program, ['move', man, w.from, w.glb, '--brain', 'none']);
+}));
+const character = fs.readFileSync(man);
+const glbs = words.map(({ word, file, from, glb }) => {
   fs.copyFileSync(from, path.join(out, 'movements', `${file}.json`));
   // A recording that the program does not have inside lies beside its words.
   const { recording } = JSON.parse(fs.readFileSync(from, 'utf8'));
   if (recording && !recording.file.startsWith('people:')) fs.copyFileSync(path.join(path.dirname(from), recording.file), path.join(out, 'movements', recording.file));
-  const glb = path.join(made, `${file}.glb`);
-  if (!fs.existsSync(glb)) execFileSync(program, ['move', man, from, glb, '--brain', 'none'], { stdio: ['ignore', 'ignore', 'inherit'] });
-  const character = fs.readFileSync(man), result = fs.readFileSync(glb), piece = part(character, result);
-  glbs.push({ word, file, glb: new Uint8Array(result) });
+  const result = fs.readFileSync(glb), piece = part(character, result);
   if (Buffer.compare(whole(character, piece), result)) throw new Error(`${file}: the piece does not give the file again`);
   fs.writeFileSync(path.join(out, 'movements', `${file}.part.gz`), zlib.gzipSync(piece, { level: 9 }));
-}
+  return { word, file, glb: new Uint8Array(result) };
+});
 
-// `node build.mjs fast` takes the build of the program that is quicker to make.
-const profile = process.argv[2] ?? 'release';
 // The same movements for every other VRM character.
 const text = f => fs.readFileSync(path.join(root, f), 'utf8');
 fs.writeFileSync(path.join(out, 'untpose-vrma.zip'), await pack(glbs, {
