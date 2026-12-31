@@ -476,12 +476,14 @@ pub fn hands(m: &Model, r: &Rig, c: &mut Clip, keys: &[Key], recorded: bool) -> 
 /// Keys may speak of a hand that this body has not got: nothing in them can move it, and whoever wrote them has to hear that.
 fn lacks(r: &Rig, keys: &[Key]) -> Option<String> {
     let said = |f: &dyn Fn(&Key) -> bool| keys.iter().any(f);
-    let hand = |at: bool, touch: bool, elbow: bool, fingers: bool, palm: bool| at || touch || elbow || fingers || palm;
+    let any = |all: &[bool]| all.contains(&true);
     let left = |k: &Key| {
-        hand(k.hand_l.is_some(), k.touch_l.is_some(), k.elbow_l.is_some(), k.fingers_l.is_some(), k.palm_l.is_some())
+        any(&[k.hand_l.is_some(), k.touch_l.is_some(), k.elbow_l.is_some()])
+            || any(&[k.fingers_l.is_some(), k.palm_l.is_some(), k.grip_l.is_some()])
     };
     let right = |k: &Key| {
-        hand(k.hand_r.is_some(), k.touch_r.is_some(), k.elbow_r.is_some(), k.fingers_r.is_some(), k.palm_r.is_some())
+        any(&[k.hand_r.is_some(), k.touch_r.is_some(), k.elbow_r.is_some(), k.blade.is_some()])
+            || any(&[k.fingers_r.is_some(), k.palm_r.is_some(), k.grip_r.is_some()])
     };
     let wanted = [
         ("head", said(&|k| k.head.is_some() || k.look.is_some())),
