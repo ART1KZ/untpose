@@ -38,7 +38,9 @@ pub fn motion(Job { a, t, trace, mut m, r, .. }: Job) -> Res<()> {
         Some(fill::Brain::Given(mo)) if !mo.feelings.is_empty() => Some(mo.clone()),
         _ => None,
     };
-    script.off.blink |= felt.as_ref().is_some_and(|mo| vrma::blinks(mo));
+    // The keys have a face of their own, or the recording brings one, with its blinks.
+    let own = script.mood.as_ref().is_some_and(|f| !f.moods.is_empty() || !f.say.is_empty());
+    script.off.blink |= !own && felt.as_ref().is_some_and(|mo| vrma::blinks(mo));
     script.furnish(&mut m, &r)?;
     let wish = wish(&a, &m, &r, &script, recorded)?;
     trace.step("load", &m, &r, None);
@@ -65,7 +67,6 @@ pub fn motion(Job { a, t, trace, mut m, r, .. }: Job) -> Res<()> {
         made = make::make(&m, &r, &script, held, &wish, &body, &fields, &trace)?;
     }
     if let Some(mo) = felt {
-        let own = script.mood.as_ref().is_some_and(|f| !f.moods.is_empty() || !f.say.is_empty());
         made.notes.extend(vrma::wear(&m, &mut made.clip, &mo, own));
     }
     for n in &made.notes {

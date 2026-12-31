@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - **A page that needs no installing: [art1kz.github.io/untpose](https://art1kz.github.io/untpose/).** Drop a character, press a word, and it moves. The same program runs inside the page, so nothing is uploaded.
 - **`.vrma`, the animation format of VRM.** Let the name of the new file end in it, and `move`, `walk`, `fix` and the others write the movement alone, for every VRM character: the body, the fingers and the feelings of the face. It can be made on any body, one from Mixamo or Unreal too. The page gives it as well, and [43 ready ones](https://art1kz.github.io/untpose/untpose-vrma.zip) are in one zip, nine of them for characters that stand and wait.

@@ -347,8 +347,8 @@ pub fn wear(m: &Model, c: &mut Clip, mo: &Motion, own: bool) -> Vec<String> {
         if binds.is_empty() {
             missing.push(name.as_str());
         }
-        // Eyes that a smile has closed already do not blink: both together push the lids down into the cheeks.
-        let shut = if matches!(name.as_str(), "happy" | "relaxed") { 1.0 } else { 0.35 };
+        // Eyes that laughter has closed already do not blink: both together push the lids down into the cheeks. The rest leaves them open.
+        let shut = if name.as_str() == "happy" { 1.0 } else { 0.35 };
         let shuts = !name.starts_with("blink") && !matches!(name.as_str(), "aa" | "ih" | "ou" | "ee" | "oh");
         let last = c.frames.len().max(2) - 1;
         for (f, p) in c.frames.iter_mut().enumerate() {
@@ -446,6 +446,16 @@ mod tests {
         wear(&m, &mut blinking, &recorded, false);
         let shut = |f: usize| lids.iter().map(|(k, i, _)| blinking.frames[f].shapes[*k][*i]).fold(0.0, f32::max);
         assert!(shut(0) > 0.95 && shut(last) < 0.05, "{} and {}", shut(0), shut(last));
+        // A quiet smile leaves the eyes open, and they go on blinking.
+        let mut calm = recorded.clone();
+        calm.feelings = vec![("relaxed".to_owned(), vec![1.0; calm.root.len()])];
+        let mut quiet = bare.clone();
+        for p in &mut quiet.frames {
+            p.shapes.iter_mut().flatten().for_each(|w| *w = 0.0);
+            lids.iter().for_each(|(k, i, _)| p.shapes[*k][*i] = 1.0);
+        }
+        wear(&m, &mut quiet, &calm, false);
+        assert!(lids.iter().any(|(k, i, _)| quiet.frames[last].shapes[*k][*i] > 0.6), "nobody blinks");
         // Written once more, as `fix` does, the file still smiles, and nobody in it floats over the floor.
         let file = |n: &str| std::env::temp_dir().join(format!("untpose-again-{n}-{}.vrma", std::process::id()));
         export::save(man, &file("a"), &m, std::slice::from_ref(&c)).unwrap();
