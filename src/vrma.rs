@@ -115,15 +115,25 @@ fn face(m: &Model) -> Vec<Look> {
         }
     }
     all.retain(|x| !x.binds.is_empty());
+    if all.is_empty() && parts.is_empty() {
+        // No VRM: the names of the shapes are all there is.
+        all.extend(crate::face::in_words(m).into_iter().map(|(name, binds)| Look { name, any: true, binds }));
+    }
     all.extend(parts.into_iter().map(|(name, binds)| Look { name, any: true, binds }));
     all.sort_by_key(|x| std::cmp::Reverse(x.binds.len()));
     all
 }
 
 /// How much of every feeling is in each frame.
-fn feelings(m: &Model, c: &Clip) -> Vec<(&'static str, Vec<f32>)> {
+fn feelings(m: &Model, c: &Clip) -> Vec<(String, Vec<f32>)> {
+    // A file of this kind that is written again has no face, only the words for it.
+    if m.meshes.is_empty() {
+        let told = m.feelings.iter().filter(|x| x.0 != GAZE);
+        return told.map(|(n, k)| (n.clone(), c.frames.iter().map(|p| p.local[*k].t.x).collect())).collect();
+    }
     let looks = face(m);
-    let mut out: Vec<(&str, Vec<f32>)> = looks.iter().map(|x| (x.name, vec![0.0; c.frames.len()])).collect();
+    let mut out: Vec<(String, Vec<f32>)> =
+        looks.iter().map(|x| (x.name.to_owned(), vec![0.0; c.frames.len()])).collect();
     for (f, p) in c.frames.iter().enumerate() {
         // What one feeling explains is not told again by the next.
         let mut left = p.shapes.clone();
@@ -179,6 +189,9 @@ fn into_t(r: &Rig, rest: &World, turn: Quat) -> BTreeMap<usize, Quat> {
 
 pub fn save(dst: &Path, m: &Model, clip: &Clip) -> Res<()> {
     let r = Rig::detect(m)?;
+    if r.legs.len() != 2 || r.get("arm.l").is_none() || r.get("arm.r").is_none() {
+        return Err("a .vrma is for bodies with two arms and two legs: let the new file end in .glb".into());
+    }
     let bones = named(m, &r);
     let up: Vec<Option<usize>> =
         bones.iter().map(|x| m.up(x.1).skip(1).find_map(|p| bones.iter().position(|y| y.1 == p))).collect();
@@ -246,9 +259,11 @@ pub fn save(dst: &Path, m: &Model, clip: &Clip) -> Res<()> {
     }
     let way: Vec<f32> = worlds.iter().flat_map(|w| place(w, bones[hips].1).to_array()).collect();
     track(&mut doc, hips, "translation", &way, false);
-    let mut shown = serde_json::Map::new();
+    let (mut preset, mut custom) = (serde_json::Map::new(), serde_json::Map::new());
+    let mut words = Vec::new();
     for (name, much) in feelings(m, clip) {
-        shown.insert(name.to_owned(), json!({"node": nodes.len()}));
+        let list = if feeling(&name) == Some(name.as_str()) { &mut preset } else { &mut custom };
+        list.insert(name.clone(), json!({"node": nodes.len()}));
         track(
             &mut doc,
             nodes.len(),
@@ -257,19 +272,27 @@ pub fn save(dst: &Path, m: &Model, clip: &Clip) -> Res<()> {
             false,
         );
         nodes.push(json!({"name": name}));
+        words.push(name);
     }
     let human: serde_json::Map<String, Value> =
         bones.iter().enumerate().map(|(i, x)| (x.0.clone(), json!({"node": i}))).collect();
     let mut own = json!({"specVersion": "1.0", "humanoid": {"humanBones": human}});
-    if !shown.is_empty() {
-        own["expressions"] = json!({"preset": shown});
+    if !words.is_empty() {
+        own["expressions"] = json!({"preset": preset, "custom": custom});
     }
     let tops: Vec<usize> = (0..nodes.len()).filter(|i| up.get(*i).copied().flatten().is_none()).collect();
     doc["scenes"] = json!([{"nodes": tops}]);
     doc["nodes"] = json!(nodes);
     doc["extensions"] = json!({"VRMC_vrm_animation": own});
     doc["animations"] = json!([{"name": clip.name, "channels": channels, "samplers": samplers}]);
-    crate::model::write(dst, doc, bin)
+    crate::model::write(dst, doc, bin)?;
+    say!(
+        "  {}: the motion alone, for any VRM character; the face {}{}",
+        dst.display(),
+        if words.is_empty() { "does nothing in it".to_owned() } else { format!("has {}", words.join(", ")) },
+        if m.feelings.iter().any(|x| x.0 == GAZE) { "; the gaze of the old file is not in it" } else { "" }
+    );
+    Ok(())
 }
 
 /// The word a recording keeps its gaze under.
@@ -294,12 +317,9 @@ pub fn told(json: &mut Value) -> Vec<(String, usize)> {
         }
     }
     let count = json["nodes"].as_array().map_or(0, Vec::len);
-    let mut out: Vec<(String, usize)> = own["expressions"]["preset"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(name, x)| Some((feeling(name)?.to_owned(), node(x)?)))
-        .collect();
+    let kinds = ["preset", "custom"].map(|k| own["expressions"][k].as_object());
+    let mut out: Vec<(String, usize)> =
+        kinds.into_iter().flatten().flatten().filter_map(|(name, x)| Some((name.clone(), node(x)?))).collect();
     out.extend(node(&own["lookAt"]).map(|n| (GAZE.to_owned(), n)));
     out.retain(|x| x.1 < count);
     out
@@ -313,10 +333,13 @@ pub fn blinks(mo: &Motion) -> bool {
 /// Puts the feelings of a recording on the face, unless the keys have some of their own. Says what could not be taken.
 pub fn wear(m: &Model, c: &mut Clip, mo: &Motion, own: bool) -> Vec<String> {
     let mut notes = Vec::new();
-    let felt: Vec<_> = mo.feelings.iter().filter(|x| x.0 != GAZE && x.1.iter().any(|w| *w > 0.02)).collect();
+    let mut felt: Vec<_> = mo.feelings.iter().filter(|x| x.0 != GAZE && x.1.iter().any(|w| *w > 0.02)).collect();
     if own && !felt.is_empty() {
         notes.push("the recording has a face too, but the one of the keys is taken".to_owned());
     }
+    // Blinks first, the rest looks at them.
+    felt.sort_by_key(|x| !x.0.starts_with("blink"));
+    let lids = crate::face::lids(m);
     let mut missing = Vec::new();
     for (name, much) in felt.iter().filter(|_| !own) {
         let binds: Vec<_> =
@@ -324,10 +347,16 @@ pub fn wear(m: &Model, c: &mut Clip, mo: &Motion, own: bool) -> Vec<String> {
         if binds.is_empty() {
             missing.push(name.as_str());
         }
+        // Eyes that a smile has closed already do not blink: both together push the lids down into the cheeks.
+        let shut = if matches!(name.as_str(), "happy" | "relaxed") { 1.0 } else { 0.35 };
+        let shuts = !name.starts_with("blink") && !matches!(name.as_str(), "aa" | "ih" | "ou" | "ee" | "oh");
         let last = c.frames.len().max(2) - 1;
         for (f, p) in c.frames.iter_mut().enumerate() {
             // A style may have given the clip another length.
             let w = much[(f as f32 / last as f32 * (much.len() - 1) as f32).round() as usize].clamp(0.0, 1.0);
+            for (k, i, _) in lids.iter().filter(|_| shuts && !binds.is_empty()) {
+                p.shapes[*k][*i] *= 1.0 - w * shut;
+            }
             for (k, i, by) in &binds {
                 p.shapes[*k][*i] = p.shapes[*k][*i].max(w * by);
             }
@@ -407,6 +436,29 @@ mod tests {
         assert!(wear(&m, &mut bare, &recorded, false).is_empty() && wear(&m, &mut own, &recorded, true).len() == 1);
         let (k, i, by) = joy[0];
         assert!((bare.frames[last].shapes[k][i] - by).abs() < 0.01 && own.frames[last].shapes[k][i] == 0.0);
+
+        // Laughing eyes are shut already: a blink on top of them pushes the lids down into the cheeks.
+        let lids = crate::face::lids(&m);
+        let mut blinking = bare.clone();
+        for p in &mut blinking.frames {
+            lids.iter().for_each(|(k, i, _)| p.shapes[*k][*i] = 1.0);
+        }
+        wear(&m, &mut blinking, &recorded, false);
+        let shut = |f: usize| lids.iter().map(|(k, i, _)| blinking.frames[f].shapes[*k][*i]).fold(0.0, f32::max);
+        assert!(shut(0) > 0.95 && shut(last) < 0.05, "{} and {}", shut(0), shut(last));
+        // Written once more, as `fix` does, the file still smiles, and nobody in it floats over the floor.
+        let file = |n: &str| std::env::temp_dir().join(format!("untpose-again-{n}-{}.vrma", std::process::id()));
+        export::save(man, &file("a"), &m, std::slice::from_ref(&c)).unwrap();
+        let a = Model::open(&file("a"), false).unwrap();
+        export::save(&file("a"), &file("b"), &a, &a.clips).unwrap();
+        let b = Model::open(&file("b"), false).unwrap();
+        ["a", "b"].iter().for_each(|n| std::fs::remove_file(file(n)).unwrap());
+        let smiles =
+            |m: &Model| m.feelings.iter().find(|x| x.0 == "happy").map(|x| m.clips[0].frames[last].local[x.1].t.x);
+        assert!(smiles(&b).is_some_and(|w| (w - 1.0).abs() < 0.01), "{:?}", smiles(&b));
+        let rig = Rig::detect(&b).unwrap();
+        let found = crate::check::run(&b, &rig, &b.clips[0], &crate::touch::Body::of(&b, &rig));
+        assert!(found.iter().all(|p| p.what != "floats"), "somebody floats");
 
         // Arms that hang 45 degrees down in the body as it was built.
         let mut hanging = Model::open(man, false).unwrap();
