@@ -1,0 +1,17 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@pixiv/three-vrm": "3.7.0",
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "@pixiv/three-vrm-animation": "^3.7.0",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4"
+  }
+}

@@ -1,0 +1,42 @@
+# Builds the program for a browser and puts the page online: https://art1kz.github.io/untpose/
+name: page
+on:
+  push:
+    branches: [master]
+    paths: ["web/**", "src/**", "assets/**", "recordings/**", "examples/**", "Cargo.*", ".cargo/**", ".github/workflows/pages.yml"]
+  pull_request:
+    paths: ["web/**", ".cargo/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: "page-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: rustup target add wasm32-wasip1 wasm32-wasip1-threads
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --release
+      - run: cargo build --locked --release --target wasm32-wasip1
+      - run: cargo build --locked --release --target wasm32-wasip1-threads
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - run: node --test
+        working-directory: web
+        env: { PROFILE: release }
+      - run: node build.mjs
+        working-directory: web
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: web/out }
+  online:
+    if: github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: { pages: write, id-token: write }
+    environment: { name: github-pages, url: "${{ steps.there.outputs.page_url }}" }
+    steps:
+      - id: there
+        uses: actions/deploy-pages@v5

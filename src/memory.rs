@@ -1,13 +1,19 @@
 //! A ceiling for memory. A typo in a script must stop this program, not the computer it runs on.
 use std::{
-    alloc::{GlobalAlloc, Layout, System},
+    alloc::{GlobalAlloc, Layout},
     cell::Cell,
     sync::atomic::{AtomicIsize, Ordering::Relaxed},
 };
 
+#[cfg(target_family = "wasm")]
+use crate::pool::Pool as System;
+#[cfg(not(target_family = "wasm"))]
+use std::alloc::System;
+
 pub struct Capped;
 static USED: AtomicIsize = AtomicIsize::new(0);
-static MOST: AtomicIsize = AtomicIsize::new(3 << 30);
+/// Three gigabytes do not fit into the numbers of a browser page: there the page itself is the ceiling.
+static MOST: AtomicIsize = AtomicIsize::new(if usize::BITS > 32 { 3 << 30 } else { isize::MAX });
 
 /// `UNTPOSE_MEMORY_MB` raises or lowers the ceiling, 3072 by default.
 pub fn read_limit() {

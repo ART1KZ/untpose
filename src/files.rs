@@ -45,11 +45,21 @@ pub fn put(path: &Path, data: &[u8]) -> Res<()> {
     done.map_err(|e| format!("{}: {e}", path.display()).into())
 }
 
+/// The number of this run, for the names of half-written files. In a browser the program is alone and has none.
+pub fn run() -> u32 {
+    if cfg!(target_family = "wasm") { 0 } else { std::process::id() }
+}
+
+/// Where a run leaves notes for the next one. A browser page knows no folder for that: it gives the program one of its own.
+pub fn notes() -> PathBuf {
+    if cfg!(target_family = "wasm") { PathBuf::from("/tmp") } else { std::env::temp_dir() }
+}
+
 fn beside(path: &Path) -> PathBuf {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let mut name = std::ffi::OsString::from(".");
     name.push(path.file_name().unwrap_or_default());
-    name.push(format!(".{}-{}.part", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    name.push(format!(".{}-{}.part", run(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     path.with_file_name(name)
 }
 

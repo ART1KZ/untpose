@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>untpose: make your 3D character move</title>
+<meta name="description" content="Drop a rigged GLB, VRM or FBX, pick a movement, download the animated file. It runs in your browser, nothing is uploaded.">
+<meta property="og:title" content="Make your 3D character move">
+<meta property="og:description" content="Drop a rigged GLB, VRM or FBX, pick a movement, download the animated file. Runs in your browser.">
+<meta property="og:image" content="https://art1kz.github.io/untpose/social.png">
+<meta property="og:url" content="https://art1kz.github.io/untpose/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ff6233">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/archivo-black.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="page.js"></script>
+</head>
+<body data-colour="orange">
+
+<main class="studio" id="studio">
+  <canvas id="stage" aria-label="Your character on a stage. Drag to look around."></canvas>
+
+  <header>
+    <a class="name" href="https://github.com/ART1KZ/untpose">untpose</a>
+    <nav><a href="#words">Any other movement</a><a href="https://github.com/ART1KZ/untpose">GitHub</a></nav>
+  </header>
+
+  <div class="side">
+  <section class="ask" aria-labelledby="ask">
+    <h1 id="ask">Make your character</h1>
+    <div class="wheel"><ul id="moves"></ul></div>
+  </section>
+
+  <section class="hands">
+    <p id="tell" role="status" aria-live="polite">Loading the stage</p>
+    <div class="row">
+      <label class="button" for="file"><span id="own">Use your own character</span></label>
+      <input id="file" type="file" accept=".glb,.vrm,.fbx,model/gltf-binary">
+      <a class="button strong" id="take" hidden>Download GLB</a>
+      <button class="button" id="take-vrma" type="button" hidden title="Plays on every VRM character: VRoid Hub, three-vrm, AIRI and others">Download VRMA</button>
+      <button class="quiet" id="back" type="button" hidden>Back to the sample</button>
+    </div>
+    <p class="small" id="note">Or drop the file here: GLB, VRM or FBX with a skeleton, from Mixamo or VRoid for example. It is not uploaded.</p>
+  </section>
+  </div>
+
+  <div class="drop" id="drop" aria-hidden="true"><p>Let go here</p></div>
+</main>
+
+<section class="more" id="words">
+  <h2>Any other movement, in your own words</h2>
+  <div class="two">
+    <div>
+      <p>What you saw here is ready-made: 31 recordings of real people and three movements set by hand. The program behind it makes new ones: your AI assistant says where the hands and feet go, untpose works out the rest and checks it. A throw, a climb over a fence, a whole scene.</p>
+      <p>Paste this into Claude Code, Codex, Cursor or another assistant that can run programs:</p>
+      <div class="paste"><p id="ask-ai">Install untpose from https://github.com/ART1KZ/untpose and make my character hero.glb throw a ball overhand. Show me the result.</p><button type="button" id="copy" class="button strong">Copy</button></div>
+      <p class="small">Free and open source, MIT. Windows, Mac and Linux.</p>
+      <p>Building with VRM characters? <a href="untpose-vrma.zip" download>All 34 movements as .vrma files</a>, one zip for every character you have.</p>
+    </div>
+    <div class="seen">
+      <figure><img src="box.webp" alt="The sample character bends down and picks up a box" loading="lazy" width="500" height="600"><figcaption>“He picks up a box”</figcaption></figure>
+      <figure><img src="kick.webp" alt="The sample character kicks high" loading="lazy" width="500" height="600"><figcaption>“He kicks high”</figcaption></figure>
+    </div>
+  </div>
+  <footer>
+    <p>The sample character is a CC0 model made with VRoid Studio. The recordings are from Microsoft Rocketbox, the CMU motion capture database and Haley Tuffles: <a href="https://github.com/ART1KZ/untpose/blob/master/recordings/NOTICE.md">full credits</a>.</p>
+    <p>Something looks wrong on your character? <a href="https://github.com/ART1KZ/untpose/issues/new">Tell me</a>, broken ones help the most.</p>
+  </footer>
+</section>
+</body>
+</html>

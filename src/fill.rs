@@ -580,7 +580,7 @@ fn remembered(
     use std::hash::{Hash, Hasher};
     let mut h = std::hash::DefaultHasher::new();
     job.hash(&mut h);
-    let folder = std::env::temp_dir().join("untpose-brain");
+    let folder = crate::files::notes().join("untpose-brain");
     let file = folder.join(format!("{:016x}.json", h.finish()));
     if let Some(v) = std::fs::read(&file)
         .ok()
