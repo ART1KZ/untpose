@@ -381,8 +381,8 @@ fn fingers(m: &Model, roles: &mut BTreeMap<String, usize>) {
 }
 
 /// A hand may be several palm bones beside each other on the forearm, each with a finger, and no bone that holds them all. Told
-/// by what they carry, for their names are different in every file: the middle one first, it is the hand. One bone that carries
-/// most of what follows is a hand alone, and nothing is told.
+/// by what they carry and by their skin, for their names are different in every file: the middle one first, it is the hand. One bone
+/// that carries most of what follows is a hand alone, and nothing is told.
 fn palms(m: &Model, world: &[glam::Mat4], forearm: usize) -> Vec<usize> {
     let at = |i: usize| world[i].w_axis.truncate();
     let size = |c: usize| m.below(c).iter().filter(|i| m.is_bone[**i]).count();
@@ -400,8 +400,52 @@ fn palms(m: &Model, world: &[glam::Mat4], forearm: usize) -> Vec<usize> {
     }
     let long: Vec<Vec3> = out.iter().filter(|x| x.1 == most).map(|x| at(x.0)).collect();
     let mid = long.iter().sum::<Vec3>() / long.len() as f32;
-    out.sort_by(|a, b| b.1.cmp(&a.1).then(at(a.0).distance(mid).total_cmp(&at(b.0).distance(mid))));
-    out.into_iter().map(|x| x.0).collect()
+    let skin = sewn(m, &out.iter().map(|x| x.0).collect::<Vec<_>>());
+    // Of two that carry the same the hand is the one with more around it, then the one in the middle.
+    let around = |c: usize| skin.values().filter(|x| **x == skin[&c]).count();
+    out.sort_by(|a, b| {
+        let near = at(a.0).distance(mid).total_cmp(&at(b.0).distance(mid));
+        b.1.cmp(&a.1).then(around(b.0).cmp(&around(a.0))).then(near)
+    });
+    let hand = skin[&out[0].0];
+    out.retain(|x| skin[&x.0] == hand);
+    if out.len() < 2 { Vec::new() } else { out.into_iter().map(|x| x.0).collect() }
+}
+
+/// Which of these bones, each with all it carries, are of one skin: those with the same number. A ribbon at the wrist has as many
+/// bones as a thumb and may point the same way, but it is a piece of its own, or sewn to the sleeve and not to the hand. Where no
+/// skin goes from any of them to anything else, as with claws made of hard parts or in a file without a skin, it tells nothing, and
+/// all have one number.
+fn sewn(m: &Model, tops: &[usize]) -> BTreeMap<usize, usize> {
+    let mut whose: Vec<Option<usize>> = vec![None; m.nodes.len()];
+    for &t in tops {
+        for i in m.below(t) {
+            whose[i] = Some(t);
+        }
+    }
+    let mut one: BTreeMap<usize, usize> = tops.iter().map(|t| (*t, *t)).collect();
+    let mut hard = true;
+    let mut meet = |a: usize, b: usize| {
+        let (a, b) = (whose[a], whose[b]);
+        hard &= a == b;
+        if let (Some(a), Some(b)) = (a, b) {
+            let (from, to) = (one[&a], one[&b]);
+            one.values_mut().filter(|x| **x == from).for_each(|x| *x = to);
+        }
+    };
+    for mesh in m.meshes.iter().filter(|x| !x.skin.is_empty()) {
+        for s in &mesh.skin {
+            let main = main_bone(s);
+            s.iter().filter(|x| x.1 > 0.05).for_each(|x| meet(main, x.0 as usize));
+        }
+        for t in &mesh.tris {
+            let [a, b, c] = t.map(|i| mesh.bone_at(i as usize));
+            meet(a, b);
+            meet(b, c);
+            meet(c, a);
+        }
+    }
+    if hard { tops.iter().map(|t| (*t, 0)).collect() } else { one }
 }
 
 /// The bones without a role in those hands `unjoined` has put together out of several palms.
@@ -1303,6 +1347,31 @@ mod tests {
         i
     }
 
+    /// A strip of skin on one bone, a piece of its own. With `edge` another bone holds its upper end by half.
+    fn strip(m: &mut Model, bone: usize, edge: Option<usize>, from: Vec3, to: Vec3) {
+        let row = |k: usize| from.lerp(to, k as f32 / 6.0);
+        let mut skin = vec![[(bone as u32, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]; 14];
+        if let Some(e) = edge {
+            skin[..2].fill([(bone as u32, 0.5), (e as u32, 0.5), (0, 0.0), (0, 0.0)]);
+        }
+        m.meshes.push(crate::model::Mesh {
+            name: "strip".into(),
+            node: m.meshes[0].node,
+            pos: (0..14).map(|i| row(i / 2) + Vec3::Z * 0.02 * (i % 2) as f32).collect(),
+            uv: vec![glam::Vec2::ZERO; 14],
+            skin,
+            bind: std::sync::Arc::new(m.world(&m.rest()).iter().map(glam::Mat4::inverse).collect()),
+            tris: (0..12).map(|i| [i, i + 1, i + 2]).collect(),
+            color: [1.0; 3],
+            cut: 0.0,
+            texture: None,
+            shapes: Vec::new(),
+            worn: Vec::new(),
+            same: Default::default(),
+            flat: false,
+        });
+    }
+
     /// The hands of the demo person without the bone in their middle: every finger has a palm bone of its own on the forearm.
     /// Beside them hangs a strap of so many bones that begins at the elbow.
     fn hands_of_palms(strap: usize) -> Model {
@@ -1357,6 +1426,58 @@ mod tests {
                 assert!(a.t.abs_diff_eq(b.t, 1e-4) && a.r.dot(b.r).abs() > 0.9999);
             }
         }
+    }
+
+    /// A ribbon of two bones that begins where the palms do, with arms out and with arms that hang, when it points as the fingers do:
+    /// without a skin, with one of its own, and sewn to the sleeve.
+    #[test]
+    fn a_ribbon_at_the_wrist_swings() {
+        for (hangs, cloth) in [(false, 0), (false, 1), (false, 2), (true, 0), (true, 1), (true, 2)] {
+            let mut m = hands_of_palms(0);
+            for s in ["l", "r"] {
+                let (arm, fore) = (["LeftUpperArm", "RightUpperArm"], ["LeftLowerArm", "RightLowerArm"]);
+                let [arm, fore] = [arm, fore].map(|x| m.find(x[usize::from(s == "r")]).unwrap());
+                if hangs {
+                    let w = m.world(&m.rest());
+                    let (a, b) = (w[arm].w_axis.truncate(), w[fore].w_axis.truncate());
+                    let down = glam::Quat::from_rotation_arc((b - a).normalize(), Vec3::NEG_Y);
+                    let at = glam::Mat4::from_translation(a) * glam::Mat4::from_quat(down);
+                    let up = m.nodes[arm].parent.unwrap();
+                    put(&mut m, arm, up, at * glam::Mat4::from_translation(-a) * w[arm]);
+                }
+                let wrist = m.world(&m.rest())[m.find(&format!("Plate4.{s}")).unwrap()].w_axis.truncate();
+                let mut up = fore;
+                for k in 0..2 {
+                    let at = wrist - Vec3::Y * 0.06 * k as f32;
+                    up = bone(&mut m, format!("Ribbon{k}.{s}"), up, glam::Mat4::from_translation(at));
+                    if cloth > 0 {
+                        strip(&mut m, up, (cloth == 2 && k == 0).then_some(fore), at, at - Vec3::Y * 0.06);
+                    }
+                }
+            }
+            let r = read(&mut m);
+            let name = |i: &usize| m.nodes[*i].name.as_str();
+            assert_eq!(
+                r.palms.len(),
+                8,
+                "{hangs} {cloth}: {:?}",
+                r.palms.iter().map(|x| name(&x.1)).collect::<Vec<_>>()
+            );
+            assert_eq!(r.loose.iter().filter(|i| name(i).starts_with("Ribbon")).count(), 4, "{hangs} {cloth}");
+        }
+    }
+
+    /// Hard parts share no skin, and neither does a file without one: there two claws are a hand all the same.
+    #[test]
+    fn two_claws_without_a_common_skin_are_a_hand() {
+        let m = bare(&[
+            ("Fore", "", [0.0, 1.4, 0.0]),
+            ("Upper", "Fore", [0.25, 1.41, 0.0]),
+            ("UpperTip", "Upper", [0.3, 1.41, 0.0]),
+            ("Lower", "Fore", [0.25, 1.39, 0.0]),
+            ("LowerTip", "Lower", [0.3, 1.39, 0.0]),
+        ]);
+        assert_eq!(palms(&m, &m.world(&m.rest()), 0).len(), 2);
     }
 
     #[test]
