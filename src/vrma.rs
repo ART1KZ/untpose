@@ -46,7 +46,15 @@ fn bone(role: &str) -> Option<String> {
 
 /// Bones of the body by the names of the format. A back may have any number of joints, and there are names for three of them.
 fn named(m: &Model, r: &Rig) -> Vec<(String, usize)> {
-    let mut all: Vec<(String, usize)> = r.roles.iter().filter_map(|(role, b)| Some((bone(role)?, *b))).collect();
+    // The format knows no joint of a finger without the ones before it. A file may have left the first one without a number.
+    let whole = |role: &str| {
+        let (part, side) = role.split_once('.').unwrap_or((role, ""));
+        let finger = part.trim_end_matches(|c: char| c.is_ascii_digit());
+        let nth = part[finger.len()..].parse().unwrap_or(1);
+        side.is_empty() || (1..nth).all(|k: usize| r.roles.contains_key(&format!("{finger}{k}.{side}")))
+    };
+    let mut all: Vec<(String, usize)> =
+        r.roles.iter().filter(|x| whole(x.0)).filter_map(|(role, b)| Some((bone(role)?, *b))).collect();
     let mut back: Vec<usize> = r
         .roles
         .iter()
@@ -379,6 +387,16 @@ pub fn wear(m: &Model, c: &mut Clip, mo: &Motion, own: bool) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::record;
+
+    #[test]
+    fn no_joint_of_a_finger_without_the_ones_before_it() {
+        let (mut m, _) = crate::demo::body("person");
+        let first = m.find("LeftIndexProximal").unwrap();
+        m.nodes[first].name = "LeftIndex".into();
+        let all = named(&m, &Rig::detect(&m).unwrap());
+        let count = |x: &str| all.iter().filter(|b| b.0.starts_with(x)).count();
+        assert_eq!([count("leftIndex"), count("leftMiddle"), count("rightIndex")], [0, 3, 3]);
+    }
 
     /// The motion comes back out of the file as it went in, the smile too, and a body whose arms hang when it is built says the same as one in a T-pose.
     #[test]
