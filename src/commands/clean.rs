@@ -1,23 +1,32 @@
 //! A clip somebody already has: what is wrong with it, and the same clip clean.
-use super::{Call, Job, pick, report};
+use super::{Call, Job, cut, pick, report};
 use crate::{
-    Res, arms, camera, check, cloth, export, feet, field, limb, make, model, motion, near, render, rig, soft, solve,
-    style, touch, whole,
+    Res, arms, camera, check, cloth, export, feet, field, limb, make, model, motion, near, render, rig, room, soft,
+    solve, style, touch, whole,
 };
 use rayon::prelude::*;
 use std::path::Path;
 
 /// Everything a viewer may see is named, clip by clip.
-pub fn check(Job { a, m, r, .. }: Job) -> Res<()> {
-    let chosen: Vec<&model::Clip> = match a.text("clip") {
-        Some(n) => vec![pick(&m, Some(n))?],
-        None => {
-            pick(&m, None)?;
-            m.clips.iter().collect()
+pub fn check(Job { a, mut m, mut r, begin, end, .. }: Job) -> Res<()> {
+    let one = pick(&m, a.text("clip"))?;
+    let chosen: Vec<usize> =
+        (0..m.clips.len()).filter(|i| a.text("clip").is_none() || std::ptr::eq(&m.clips[*i], one)).collect();
+    let own = m.nodes.len();
+    let mut body = touch::Body::of(&m, &r);
+    for (at, i) in chosen.iter().enumerate() {
+        // A bench of one clip is not there in the next one: who sits on it would fall, and who walks would go through it.
+        let around = m.clips[*i].origin.room.clone();
+        if !(m.room.is_empty() && around.is_empty()) {
+            room::clear(&mut m, own);
+            // The feet remember what they stood on.
+            r = rig::Rig::detect(&m)?;
+            room::recall(&mut m, around);
+            body = touch::Body::of(&m, &r);
         }
-    };
-    let body = touch::Body::of(&m, &r);
-    for (at, c) in chosen.iter().enumerate() {
+        let mut c = m.clips[*i].clone();
+        cut(&mut c, begin, end);
+        let c = &c;
         let mut h = check::run(&m, &r, c, &body);
         // A finished clip has no keys; taken as a recording it can have some.
         for p in &mut h {
