@@ -548,3 +548,35 @@ fn a_standing_foot_does_not_slide() {
         );
     }
 }
+
+/// How far the lower half of a limb may close was sought from the rest pose and then counted from a straight limb. The hind leg of a dog stands bent by
+/// sixty degrees: it was taken for shut 53 degrees too soon and pushed open at every step (#4).
+#[test]
+fn a_leg_that_is_bent_at_rest_closes_until_calf_meets_thigh() {
+    let (m, r) = demo::body("dog");
+    let body = Body::of(&m, &r);
+    let b = body::Figure::of(&m, &r, &body, &Fields::of(&m, &r, &body), &[]);
+    let w = World::of(&m, &m.rest());
+    for l in &r.legs {
+        let knee = b.ranges.iter().find(|x| (x.base, x.bone) == (l.bones[0], l.bones[1])).unwrap();
+        let (now, straight) = knee.now(&w);
+        let (bent, most) = (now.angle_between(straight).to_degrees(), knee.most.to_degrees());
+        assert!(most - bent > 70.0, "{} is bent by {bent:.0} and may only reach {most:.0}", m.nodes[l.bones[1]].name);
+    }
+}
+
+/// The steps of a dog were clean until the calculation pushed its legs (#4).
+#[test]
+fn the_paws_of_a_dog_stay_where_they_stand() {
+    let (m, r) = demo::body("dog");
+    let body = Body::of(&m, &r);
+    let o = crate::gait::Walk { gait: "walk".into(), speed: 1.0, time: 2.0, seed: 1 };
+    let mut c = crate::gait::walk(&m, &r, &o).unwrap();
+    solve_long(&m, &r, &mut c, &body, &Fields::of(&m, &r, &body));
+    let bad: Vec<String> = check::run(&m, &r, &c, &body)
+        .iter()
+        .filter(|p| p.what == "slides")
+        .map(|p| format!("{} {:.1} cm", p.part, p.amount))
+        .collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}

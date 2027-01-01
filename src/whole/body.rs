@@ -189,18 +189,22 @@ impl Still<'_> {
             .map(|v| self.skin[v.0 as usize][v.1 as usize] - self.w.at(low))
             .filter(|x| x.length() > 0.15 * self.unit)
             .collect();
+        // The hinge axis points either way; the right one takes the end of the limb away from where the joint sticks out.
+        let end = self.w.at(c[2]) - self.w.at(low);
+        let out = (Quat::from_axis_angle(hinge, -1.0) * end).dot(self.w.rot(up) * *h);
+        let about = if out < 0.0 { -hinge } else { hinge };
+        // Counted from a straight limb, as the range is, and not from the rest pose: the hind leg of a dog is bent by sixty degrees when it only stands.
+        let bent = about.dot(along.cross(end)).atan2(along.dot(end));
         let shut = |deg: f32| {
-            let q = Quat::from_axis_angle(hinge, -deg.to_radians());
+            let q = Quat::from_axis_angle(about, deg.to_radians() - bent);
             skin.iter()
                 .filter_map(|x| self.placed.deep(self.w.at(low) + q * *x, !bit(pu)))
                 .map(|d| d.depth)
                 .fold(0.0, f32::max)
         };
-        // The hinge axis points either way; the right one takes the end of the limb away from where the joint sticks out.
-        let end = self.w.at(c[2]) - self.w.at(low);
-        let side = if (Quat::from_axis_angle(hinge, -1.0) * end).dot(self.w.rot(up) * *h) < 0.0 { 1.0 } else { -1.0 };
-        let most =
-            (18..=33).map(|k| k as f32 * 5.0).find(|a| shut(*a * side) > 0.024 * self.unit).unwrap_or(165.0) - 3.0;
+        // The last step at which it is still free: the first one past it let a knee close deeper than it can.
+        let steps = (18..=33).map(|k| k as f32 * 5.0);
+        let most = steps.take_while(|deg| shut(*deg) <= 0.024 * self.unit).last().unwrap_or(90.0) - 3.0;
         let dir = end.normalize_or(Vec3::Y);
         Some(Range {
             roll: false,
