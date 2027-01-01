@@ -273,6 +273,19 @@ pub fn furnish(m: &mut Model, mut blocks: Vec<Block>) {
     }
 }
 
+/// Takes away what stands around the body, for a clip that was made somewhere else. The first `own` nodes are those of the file.
+pub fn clear(m: &mut Model, own: usize) {
+    m.room.clear();
+    m.nodes.truncate(own);
+    m.is_bone.truncate(own);
+    m.order.retain(|i| *i < own);
+    m.meshes.retain(|x| x.node < own);
+    for p in m.clips.iter_mut().flat_map(|c| &mut c.frames) {
+        p.local.truncate(own);
+        p.shapes.truncate(m.meshes.len());
+    }
+}
+
 /// What a clip remembers of the room it was made in. A thing that was kept is in the file already, with its own way through the clip.
 pub fn recall(m: &mut Model, blocks: Vec<Block>) {
     let (here, gone): (Vec<_>, Vec<_>) = blocks

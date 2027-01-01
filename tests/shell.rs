@@ -25,3 +25,26 @@ fn a_command_outlives_the_shell_that_started_it() {
     assert!(there, "no motion came: {log}");
     assert!(Path::new(&out).metadata().unwrap().len() > 1000);
 }
+
+/// A file with two clips, one made on a bench and one on a step: both were judged in the room of the last one, and whoever sat was said to fall.
+#[test]
+fn every_clip_is_checked_in_its_own_room() {
+    let folder = std::env::temp_dir().join(format!("untpose-rooms-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let untpose = |line: &str| {
+        let done = Command::new(env!("CARGO_BIN_EXE_untpose")).args(line.split(' ')).current_dir(&folder).output();
+        let done = done.unwrap();
+        assert!(done.status.success(), "{line}: {}", String::from_utf8_lossy(&done.stderr));
+        String::from_utf8(done.stdout).unwrap()
+    };
+    untpose("demo person both.glb");
+    for name in ["sit", "step"] {
+        std::fs::write(folder.join("keys.json"), untpose(&format!("example {name}"))).unwrap();
+        untpose(&format!("move both.glb keys.json both.glb --brain none --off hair,cloth,soft --name {name}"));
+    }
+    let (both, sit, step) =
+        (untpose("check both.glb"), untpose("check both.glb --clip sit"), untpose("check both.glb --clip step"));
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(!sit.contains("would fall"), "the bench is not there: {sit}");
+    assert_eq!(both, sit + &step);
+}
