@@ -24,10 +24,14 @@ pub fn check(Job { a, m, r, .. }: Job) -> Res<()> {
             p.hint = p.hint.replace("in the nearest key", "in a key there, with this clip as the recording");
         }
         if a.on("json") {
-            say!("{}", serde_json::json!({"clip": c.name, "problems": h}));
+            let mut told = serde_json::json!({"clip": c.name, "problems": h});
+            for (told, p) in told["problems"].as_array_mut().into_iter().flatten().zip(&h) {
+                told["frame"] = (c.begin + p.frame).into();
+            }
+            say!("{told}");
         } else {
             say!("{} ({} frames): {} problems", c.name, c.frames.len(), h.len());
-            report(&h, c.fps);
+            report(&h, c);
         }
         if let Some(out) = a.text("show") {
             let shots = camera::worst(&m, &r, c, &h, a.num("count", 8.0) as usize, a.num("span", 0.24), 330);
@@ -69,6 +73,8 @@ pub fn fix(Job { a, t, off, trace, m, r, .. }: Job) -> Res<()> {
     // A frame that is simply wrong is made anew before anything is weighed: that is right however the rest of the cleaning ends.
     let mut clip = c.clone();
     clip.origin.by = "fix".into();
+    // What is written is a clip of its own and begins at zero.
+    clip.begin = 0;
     let wrong = arms::mend(&m, &r, &mut clip);
     if !wrong.is_empty() {
         let at: Vec<String> = wrong.iter().take(6).map(|f| format!("{:.2} s", *f as f32 / c.fps)).collect();
@@ -190,7 +196,7 @@ pub fn fix(Job { a, t, off, trace, m, r, .. }: Job) -> Res<()> {
             "; kept as a loop"
         }
     );
-    report(&found, clip.fps);
+    report(&found, &clip);
     Ok(())
 }
 

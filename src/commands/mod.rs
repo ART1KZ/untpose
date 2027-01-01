@@ -20,8 +20,6 @@ struct Job {
     trace: Trace,
     m: Model,
     r: Rig,
-    /// Where `--from` cut the clips, in seconds.
-    begin: f32,
 }
 
 pub fn run(a: Call, t: Instant) -> Res<()> {
@@ -55,13 +53,14 @@ pub fn run(a: Call, t: Instant) -> Res<()> {
         let a = ((begin * c.fps) as usize).min(c.frames.len() - 1);
         let b = ((end * c.fps).min(1e6) as usize + 1).clamp(a + 1, c.frames.len());
         c.frames = c.frames[a..b].to_vec();
+        c.begin = a;
     }
     if r.mirrored && matches!(cmd, "look" | "rig" | "move" | "pose") {
         say!(
             "  this file calls the left side right; here left is the left of the body, and it faces where its toes point"
         );
     }
-    let job = Job { a, t, off, trace, m, r, begin };
+    let job = Job { a, t, off, trace, m, r };
     match cmd {
         "look" => show::look(job),
         "rig" => show::rig(job),
@@ -128,7 +127,7 @@ impl Trace {
     }
 }
 
-fn report(p: &[check::Problem], fps: f32) {
+fn report(p: &[check::Problem], c: &model::Clip) {
     if p.is_empty() {
         say!("  check: clean");
     }
@@ -136,8 +135,8 @@ fn report(p: &[check::Problem], fps: f32) {
         say!(
             "  {}. {:.2} s, frame {}: {} {}{} {:.1} {}{}  ({})",
             i + 1,
-            x.frame as f32 / fps,
-            x.frame,
+            c.second(x.frame),
+            c.begin + x.frame,
             x.part,
             x.what,
             x.into.as_ref().map_or(String::new(), |b| format!(" {b}")),

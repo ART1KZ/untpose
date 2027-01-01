@@ -92,15 +92,21 @@ pub struct Clip {
     pub fps: f32,
     pub frames: Vec<Pose>,
     pub origin: Origin,
+    /// How many frames of it were cut off in front. Whoever looks for a moment looks for it in the whole clip.
+    pub begin: usize,
 }
 
 impl Clip {
     pub fn new(name: &str, fps: f32, frames: Vec<Pose>) -> Clip {
-        Clip { name: name.to_owned(), fps, frames, origin: Origin::default() }
+        Clip { name: name.to_owned(), fps, frames, origin: Origin::default(), begin: 0 }
     }
     /// The same clip with other frames.
     pub fn with(&self, frames: Vec<Pose>) -> Clip {
-        Clip { name: self.name.clone(), fps: self.fps, frames, origin: self.origin.clone() }
+        Clip { name: self.name.clone(), fps: self.fps, frames, origin: self.origin.clone(), begin: self.begin }
+    }
+    /// The second of the whole clip that one of these frames lies at.
+    pub fn second(&self, frame: usize) -> f32 {
+        (self.begin + frame) as f32 / self.fps
     }
 }
 
