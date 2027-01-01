@@ -134,11 +134,8 @@ export class Stage {
   vrma(name, credit) {
     const clip = this.gltf.animations.at(-1);
     if (!this.named || !clip) return undefined;
-    const at = this.actions?.map(a => a.time);
-    const file = vrma({ gltf: this.gltf, clip, bones: this.named, name, credit });
-    this.start(clip);
-    this.actions[0].time = at?.[this.turn] ?? 0;
-    return file;
+    // It is played by a mixer of its own, which leaves the pose as it was: what moves on the stage just goes on.
+    return vrma({ gltf: this.gltf, clip, bones: this.named, name, credit });
   }
 
   /** How much room it needs, from where its bones go, and where its middle is at every moment. */
