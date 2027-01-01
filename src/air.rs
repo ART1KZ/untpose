@@ -56,52 +56,80 @@ fn arc(h: f32, d: f32, t: f32) -> (f32, f32) {
     (v, v * v / (2.0 * h))
 }
 
-/// Where the centre of mass has to be in every frame of a flight, and a note for every flight that is far from what gravity allows.
-/// `held` are the frames in which something else than the ground carries the body, a wall for example: there it does not fly.
-pub fn flight(m: &Model, r: &Rig, c: &Clip, held: &[bool]) -> (Vec<(usize, Vec3)>, Vec<(f32, String)>) {
-    let soles = feet::soles(m, r);
-    let n = c.frames.len();
-    if soles.len() < 2 || n < 6 {
-        return (Vec::new(), Vec::new());
+/// A jump: the last frame before it and the first one after it, and the parabola between them.
+pub struct Flight {
+    pub from: usize,
+    pub to: usize,
+    start: Vec3,
+    end: Vec3,
+    speed: f32,
+    gravity: f32,
+    /// How high the centre of mass rises above the take-off.
+    rise: f32,
+    /// How many times as fast as on Earth it falls.
+    pub haste: f32,
+}
+
+impl Flight {
+    /// Seconds that a real jump of this height takes.
+    pub fn real(&self, fps: f32) -> f32 {
+        (self.to - self.from) as f32 / fps * self.haste.sqrt()
     }
-    let mut goals = Vec::new();
-    let w: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
-    let up: Vec<bool> = balance::flies(m, r, c).into_iter().zip(held).map(|(up, held)| up && !held).collect();
-    let mut notes = Vec::new();
-    let mut f = 0;
-    while f < n {
-        if !up[f] {
-            f += 1;
+    /// A step or a run lifts the body a little too; what it says about gravity is noise.
+    fn is_jump(&self, r: &Rig) -> bool {
+        self.rise > r.hip_height * 0.12
+    }
+    /// Nothing heavy comes down like that. Recorded people come out at 0.95 to 1.0 in a hop and at 2 where it lasts only eight
+    /// frames and one more or less counts; clips that animators made for games stay below 2.4.
+    pub fn too_fast(&self, r: &Rig) -> bool {
+        self.is_jump(r) && self.haste > 2.5
+    }
+}
+
+/// Every flight of a clip that begins and ends in it.
+/// `held` are the frames in which something else than the ground carries the body, a wall for example: there it does not fly.
+pub fn flights(m: &Model, r: &Rig, c: &Clip, held: &[bool]) -> Vec<Flight> {
+    let n = c.frames.len();
+    if feet::soles(m, r).len() < 2 || n < 6 {
+        return Vec::new();
+    }
+    let up: Vec<bool> =
+        balance::flies(m, r, c).into_iter().enumerate().map(|(f, up)| up && !held.get(f).is_some_and(|x| *x)).collect();
+    let mut out = Vec::new();
+    for (first, last) in feet::runs(&up, 0) {
+        let (from, to) = (first.saturating_sub(1), (last + 1).min(n - 1));
+        if to - from < 5 || first == 0 || last == n - 1 {
             continue;
         }
-        let a = f.saturating_sub(1);
-        while f + 1 < n && up[f + 1] {
-            f += 1;
-        }
-        let b = (f + 1).min(n - 1);
-        f += 1;
-        if b - a < 5 || a == 0 && up[0] || b == n - 1 && up[n - 1] {
-            continue;
-        }
-        let com: Vec<Vec3> = (a..=b).map(|k| centre(r, &w[k])).collect();
-        let (p, q) = (com[0], com[com.len() - 1]);
-        let t = (b - a) as f32 / c.fps;
-        let top = com.iter().map(|x| x.y).fold(f32::MIN, f32::max) - p.y;
-        let (v, g) = arc(top, q.y - p.y, t);
-        for k in a + 1..b {
-            let s = (k - a) as f32 / c.fps;
-            let flat = p.lerp(q, s / t);
-            let goal = Vec3::new(flat.x, p.y + v * s - g * s * s * 0.5, flat.z);
-            goals.push((k, goal));
-        }
+        let com: Vec<Vec3> = (from..=to).map(|k| centre(r, &World::of(m, &c.frames[k]))).collect();
+        let (start, end) = (com[0], com[com.len() - 1]);
+        let rise = com.iter().map(|x| x.y).fold(f32::MIN, f32::max) - start.y;
+        let (speed, gravity) = arc(rise, end.y - start.y, (to - from) as f32 / c.fps);
         // Metres of a real person: this body may be of any size.
-        let real = g / r.hip_height * 0.93 / 9.81;
-        if top > r.hip_height * 0.12 && !(0.7..=1.5).contains(&real) {
-            let want = t * real.sqrt();
+        let haste = gravity / r.hip_height * 0.93 / 9.81;
+        out.push(Flight { from, to, start, end, speed, gravity, rise, haste });
+    }
+    out
+}
+
+/// Where the centre of mass has to be in every frame of a flight, and a note for every flight that is far from what gravity allows.
+pub fn flight(m: &Model, r: &Rig, c: &Clip, held: &[bool]) -> (Vec<(usize, Vec3)>, Vec<(f32, String)>) {
+    let (mut goals, mut notes) = (Vec::new(), Vec::new());
+    for x in flights(m, r, c, held) {
+        let t = (x.to - x.from) as f32 / c.fps;
+        for k in x.from + 1..x.to {
+            let s = (k - x.from) as f32 / c.fps;
+            let flat = x.start.lerp(x.end, s / t);
+            goals.push((k, Vec3::new(flat.x, x.start.y + x.speed * s - x.gravity * s * s * 0.5, flat.z)));
+        }
+        // What is worse than that is among the flaws.
+        if x.is_jump(r) && !x.too_fast(r) && !(0.7..=1.5).contains(&x.haste) {
             notes.push((
-                a as f32 / c.fps,
+                x.from as f32 / c.fps,
                 format!(
-                    "falls {real:.1} times as fast as on Earth; for a real jump of this height make it {want:.2} s long"
+                    "falls {:.1} times as fast as on Earth; for a real jump of this height make it {:.2} s long",
+                    x.haste,
+                    x.real(c.fps)
                 ),
             ));
         }
