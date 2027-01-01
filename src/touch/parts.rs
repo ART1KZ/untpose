@@ -121,6 +121,7 @@ impl Told {
                                 && k.split('.').next().is_some_and(|x| x.ends_with(|c: char| c.is_ascii_digit()))
                         })
                     }));
+                    list.extend(r.palms.iter().filter(|x| s.starts_with(x.0)).map(|x| x.1));
                 }
                 if role == "foot" {
                     list.extend(own(&[&format!("toe.{s}")]));

@@ -33,6 +33,8 @@ pub struct Rig {
     pub size: f32,
     /// Bones no role was found for: hair, cloth, straps and other followers.
     pub loose: Vec<usize>,
+    /// What belongs to a hand of several palm bones and has no name: it goes with the hand and does not swing. Told with its side.
+    pub palms: Vec<(char, usize)>,
     /// The file calls the left side right: it was named by somebody who stood in front of it.
     #[serde(skip)]
     pub mirrored: bool,
@@ -56,8 +58,14 @@ pub struct Thing {
 }
 
 /// Hard to the hand and with no seam to the skin of the arm: that is held. A sleeve, a glove or a finger shares its skin.
-fn things(m: &Model, roles: &BTreeMap<String, usize>, world: &[glam::Mat4], floor: f32, height: f32) -> Vec<Thing> {
-    let used: std::collections::BTreeSet<usize> = roles.values().copied().collect();
+fn things(
+    m: &Model,
+    used: &std::collections::BTreeSet<usize>,
+    roles: &BTreeMap<String, usize>,
+    world: &[glam::Mat4],
+    floor: f32,
+    height: f32,
+) -> Vec<Thing> {
     let mut out = Vec::new();
     for side in ['l', 'r'] {
         let Some(&hand) = roles.get(&format!("hand.{side}")) else { continue };
@@ -159,6 +167,7 @@ impl Rig {
             metre: 1.0,
             size,
             loose: Vec::new(),
+            palms: Vec::new(),
             mirrored: false,
             things: Vec::new(),
             soles: Default::default(),
@@ -173,6 +182,7 @@ impl Rig {
         let Extent { low, floor: lo, height, across } = Extent::of(m, &world);
         let torn = torn(m, &mut roles);
         ends(m, &mut roles);
+        fingers(m, &mut roles);
         by_shape(m, &world, lo, height, &mut roles);
         if let (Some(why), false) = (torn, shape::MAIN.iter().all(|r| roles.contains_key(*r))) {
             return Err(why);
@@ -218,9 +228,15 @@ impl Rig {
         let (hips, within) = pelvis(m, &world, &kids, &roles, &legs, lo, height)?;
         roles.insert("hips".into(), hips);
         let forward = facing(&roles, &at);
-        let used: std::collections::BTreeSet<usize> =
-            roles.values().copied().chain(within).chain(legs.iter().flat_map(|l| l.bones.iter().copied())).collect();
-        let things = things(m, &roles, &world, lo, height);
+        let palms = gathered(m, &roles);
+        let used: std::collections::BTreeSet<usize> = roles
+            .values()
+            .copied()
+            .chain(within)
+            .chain(legs.iter().flat_map(|l| l.bones.iter().copied()))
+            .chain(palms.iter().map(|x| x.1))
+            .collect();
+        let things = things(m, &used, &roles, &world, lo, height);
         let held = |i: usize| m.up(i).any(|p| things.iter().any(|t| t.bone == p));
         let loose = (0..m.nodes.len()).filter(|i| m.is_bone[*i] && !used.contains(i) && !held(*i)).collect();
         // The ground is where the soles are. A staff may reach below them, and a figure may stand on a base of its own.
@@ -251,6 +267,7 @@ impl Rig {
             forward,
             hinge,
             loose,
+            palms,
             mirrored,
             things,
             soles: Default::default(),
@@ -340,27 +357,64 @@ fn named(m: &Model) -> BTreeMap<String, usize> {
     // Bones that move skin come first: a mesh may be called "Head" too.
     let any_bone = m.is_bone.iter().any(|b| *b);
     let names = plain_names(m);
-    let mut fingers: Vec<(String, usize)> = Vec::new();
     for bones in [true, false] {
         if !bones && any_bone {
             break;
         }
-        for (r, i) in told(m, &names, bones) {
-            if finger(&r) {
-                fingers.push((r, i));
-            } else {
-                roles.entry(r).or_insert(i);
-            }
+        for (r, i) in told(m, &names, bones).into_iter().filter(|x| !finger(&x.0)) {
+            roles.entry(r).or_insert(i);
         }
     }
-    // A finger is a finger only below its own hand: earrings and rings carry the same words.
-    for (role, i) in fingers {
+    roles
+}
+
+/// A finger is a finger only below its own hand: earrings and rings carry the same words. So the hands are found first, those
+/// with a name of their own too.
+fn fingers(m: &Model, roles: &mut BTreeMap<String, usize>) {
+    let (names, any_bone) = (plain_names(m), m.is_bone.iter().any(|b| *b));
+    for (role, i) in told(m, &names, any_bone).into_iter().filter(|x| finger(&x.0)) {
         let Some(&hand) = roles.get(&format!("hand.{}", role.rsplit('.').next().unwrap_or(""))) else { continue };
         if i != hand && m.hangs_on(i, hand) {
             roles.entry(role).or_insert(i);
         }
     }
-    roles
+}
+
+/// A hand may be several palm bones beside each other on the forearm, each with a finger, and no bone that holds them all. Told
+/// by what they carry, for their names are different in every file: the middle one first, it is the hand. One bone that carries
+/// most of what follows is a hand alone, and nothing is told.
+fn palms(m: &Model, world: &[glam::Mat4], forearm: usize) -> Vec<usize> {
+    let at = |i: usize| world[i].w_axis.truncate();
+    let size = |c: usize| m.below(c).iter().filter(|i| m.is_bone[**i]).count();
+    let far = |c: usize| at(c).distance(at(forearm));
+    let on = |c: &usize| m.is_bone[*c] && m.nodes[*c].parent == Some(forearm);
+    let all: Vec<(usize, usize)> = (0..m.nodes.len()).filter(on).map(|c| (c, size(c))).collect();
+    let most = all.iter().map(|x| x.1).max().unwrap_or(0);
+    let end = all.iter().filter(|x| x.1 == most).map(|x| far(x.0)).fold(0.0, f32::max);
+    // A palm carries a finger and begins at the wrist; a strap or a sleeve begins further up.
+    let mut out: Vec<(usize, usize)> =
+        all.into_iter().filter(|x| x.1 > 1 && x.1 * 2 >= most && far(x.0) > end * 0.75).collect();
+    if out.len() < 2 {
+        return Vec::new();
+    }
+    let long: Vec<Vec3> = out.iter().filter(|x| x.1 == most).map(|x| at(x.0)).collect();
+    let mid = long.iter().sum::<Vec3>() / long.len() as f32;
+    out.sort_by(|a, b| b.1.cmp(&a.1).then(at(a.0).distance(mid).total_cmp(&at(b.0).distance(mid))));
+    out.into_iter().map(|x| x.0).collect()
+}
+
+/// The bones without a role in those hands `unjoined` has put together out of several palms.
+fn gathered(m: &Model, roles: &BTreeMap<String, usize>) -> Vec<(char, usize)> {
+    let mut out = Vec::new();
+    for side in ['l', 'r'] {
+        let role = |x: &str| roles.get(&format!("{x}.{side}")).copied();
+        let (Some(fore), Some(hand)) = (role("forearm"), role("hand")) else { continue };
+        if m.apart.iter().any(|(c, was)| *was == Some(fore) && m.nodes[*c].parent == Some(hand)) {
+            let free = |i: &usize| m.is_bone[*i] && !roles.values().any(|r| r == i);
+            out.extend(m.below(hand).into_iter().filter(free).map(|i| (side, i)));
+        }
+    }
+    out
 }
 
 /// Takes out hands and feet that do not hang on their limbs and says why the body is not whole.
@@ -824,7 +878,7 @@ fn told(m: &Model, names: &[String], bones: bool) -> Vec<(String, usize)> {
 }
 
 /// Bones that by their names belong to a limb, but hang elsewhere: feet that only follow the legs, or a list of bones without
-/// any order that a program held together by itself. Told as (bone, what it should hang on).
+/// any order that a program held together by itself, or the palm bones of one hand. Told as (bone, what it should hang on).
 pub fn unjoined(m: &Model) -> Vec<(usize, usize)> {
     let names = plain_names(m);
     let mut roles: BTreeMap<String, usize> = BTreeMap::new();
@@ -863,17 +917,25 @@ pub fn unjoined(m: &Model) -> Vec<(usize, usize)> {
             }
         }
     }
+    let world = m.world(&m.rest());
+    let mut out = Vec::new();
+    for e in ["l", "r"] {
+        if let (Some(&fore), None) = (roles.get(&format!("forearm.{e}")), roles.get(&format!("hand.{e}")))
+            && let [hand, others @ ..] = &palms(m, &world, fore)[..]
+        {
+            out.extend(others.iter().map(|c| (*c, *hand)));
+        }
+    }
     // A loose limb is a loose limb. Other bones are only gathered when hardly anything holds.
     let flat = all.len() > 8;
     if !all.iter().any(|x| x.2) {
-        return Vec::new();
+        return out;
     }
-    let mut out: Vec<(usize, usize)> = all.into_iter().filter(|x| x.2 || flat).map(|x| (x.0, x.1)).collect();
+    out.extend(all.into_iter().filter(|x| x.2 || flat).map(|x| (x.0, x.1)));
     if !flat {
         return out;
     }
     // A hat, a staff or one finger more has a name nobody knows: it goes with the part of the body whose skin it touches.
-    let world = m.world(&m.rest());
     let mut skin: BTreeMap<usize, Vec<Vec3>> = BTreeMap::new();
     for (k, mesh) in m.meshes.iter().enumerate() {
         for (x, s) in m.deform(mesh, k, &m.rest(), &world).into_iter().zip(&mesh.skin) {
@@ -1217,5 +1279,92 @@ mod tests {
         let mut pose = m.rest();
         pose.local[thigh].r *= glam::Quat::from_rotation_x(0.5);
         assert!(m.world(&pose)[foot].w_axis.distance(world[foot].w_axis) > 0.1);
+    }
+
+    /// The hands of the demo person without the bone in their middle: every finger has a palm bone of its own on the forearm.
+    /// With `sleeve` a strap hangs beside them that begins at the elbow.
+    fn hands_of_palms(sleeve: bool) -> Model {
+        let (mut m, _) = crate::demo::body("person");
+        let world = m.world(&m.rest());
+        let whole = Rig::detect(&m).unwrap();
+        let add = |m: &mut Model, like: usize, name: String, up: usize, at: glam::Mat4| {
+            let mut n = m.nodes[like].clone();
+            n.name = name;
+            n.parent = Some(up);
+            let over = if up < world.len() { world[up] } else { m.world(&m.rest())[up] };
+            n.rest = crate::model::Trs::of(over.inverse() * at);
+            m.nodes.push(n);
+            m.is_bone.push(true);
+            m.order.push(m.nodes.len() - 1);
+            for x in &mut m.meshes {
+                let mut bind = (*x.bind).clone();
+                bind.resize(m.nodes.len(), glam::Mat4::IDENTITY);
+                bind[m.nodes.len() - 1] = at.inverse();
+                x.bind = std::sync::Arc::new(bind);
+            }
+            m.nodes.len() - 1
+        };
+        for s in ["l", "r"] {
+            let role = |x: &str| whole.get(&format!("{x}.{s}")).unwrap();
+            let (fore, hand) = (role("forearm"), role("hand"));
+            for (k, f) in ["thumb1", "index1", "ring1", "little1"].iter().enumerate() {
+                let palm = add(&mut m, hand, format!("Plate{k}.{s}"), fore, world[hand]);
+                let first = role(f);
+                m.nodes[first].parent = Some(palm);
+                m.nodes[first].rest = crate::model::Trs::of(world[hand].inverse() * world[first]);
+            }
+            m.nodes[hand].name = format!("Plate4.{s}");
+            if sleeve {
+                let near = glam::Mat4::from_translation(
+                    world[fore].w_axis.truncate().lerp(world[hand].w_axis.truncate(), 0.1),
+                );
+                let mut up = fore;
+                for k in 0..4 {
+                    up = add(&mut m, hand, format!("Strap{k}.{s}"), up, near);
+                }
+            }
+        }
+        // Parents come first.
+        let deep: Vec<usize> = (0..m.nodes.len()).map(|i| m.up(i).count()).collect();
+        m.order.sort_by_key(|i| deep[*i]);
+        m
+    }
+
+    #[test]
+    fn a_hand_of_several_palms_is_one_hand() {
+        for sleeve in [false, true] {
+            let mut m = hands_of_palms(sleeve);
+            let before = m.rest();
+            m.join(&unjoined(&m));
+            let r = Rig::detect(&m).unwrap();
+            for s in ["l", "r"] {
+                let hand = r.get(&format!("hand.{s}")).unwrap();
+                for f in ["thumb", "index", "middle", "ring", "little"] {
+                    for k in 1..4 {
+                        let i = r.get(&format!("{f}{k}.{s}")).unwrap_or_else(|| panic!("no {f}{k}.{s}"));
+                        assert!(m.hangs_on(i, hand), "{f}{k}.{s}");
+                    }
+                }
+            }
+            let name = |i: &usize| m.nodes[*i].name.as_str();
+            assert_eq!(r.palms.len(), 8, "{:?}", r.palms.iter().map(|x| name(&x.1)).collect::<Vec<_>>());
+            assert!(!r.loose.iter().any(|i| name(i).starts_with("Plate")), "a palm swings like cloth");
+            assert_eq!(r.loose.iter().filter(|i| name(i).starts_with("Strap")).count(), if sleeve { 8 } else { 0 });
+            // And the file gets its bones back where it had them.
+            for (a, b) in m.as_in_file(&m.rest()).local.iter().zip(&before.local) {
+                assert!(a.t.abs_diff_eq(b.t, 1e-4) && a.r.dot(b.r).abs() > 0.9999);
+            }
+        }
+    }
+
+    #[test]
+    fn fingers_belong_to_a_hand_with_a_name_of_its_own() {
+        let (mut m, _) = crate::demo::body("person");
+        let whole = Rig::detect(&m).unwrap();
+        for s in ["l", "r"] {
+            m.nodes[whole.get(&format!("hand.{s}")).unwrap()].name = format!("Paw.{s}");
+        }
+        assert!(unjoined(&m).is_empty(), "one bone that holds all fingers is a hand");
+        assert_eq!(Rig::detect(&m).unwrap().roles, whole.roles);
     }
 }

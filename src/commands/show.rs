@@ -39,6 +39,12 @@ pub fn rig(Job { m, r, .. }: Job) -> Res<()> {
     for (role, i) in &r.roles {
         say!("  {role:<12} {}", m.nodes[*i].name);
     }
+    for side in ['l', 'r'] {
+        let more: Vec<&str> = r.palms.iter().filter(|x| x.0 == side).map(|x| m.nodes[x.1].name.as_str()).collect();
+        if !more.is_empty() {
+            say!("  with hand.{side}  {}", more.join(" "));
+        }
+    }
     if r.legs.len() > 2 {
         for l in &r.legs {
             say!(
