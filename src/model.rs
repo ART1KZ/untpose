@@ -92,15 +92,30 @@ pub struct Clip {
     pub fps: f32,
     pub frames: Vec<Pose>,
     pub origin: Origin,
+    /// Which animation of the file it was read from. Names do not tell: many files call all their clips the same, or nothing at all.
+    pub place: Option<usize>,
+    /// How many frames of it were cut off in front. Whoever looks for a moment looks for it in the whole clip.
+    pub begin: usize,
 }
 
 impl Clip {
     pub fn new(name: &str, fps: f32, frames: Vec<Pose>) -> Clip {
-        Clip { name: name.to_owned(), fps, frames, origin: Origin::default() }
+        Clip { name: name.to_owned(), fps, frames, origin: Origin::default(), place: None, begin: 0 }
     }
     /// The same clip with other frames.
     pub fn with(&self, frames: Vec<Pose>) -> Clip {
-        Clip { name: self.name.clone(), fps: self.fps, frames, origin: self.origin.clone() }
+        Clip {
+            name: self.name.clone(),
+            fps: self.fps,
+            frames,
+            origin: self.origin.clone(),
+            place: self.place,
+            begin: self.begin,
+        }
+    }
+    /// The second of the whole clip that one of these frames lies at.
+    pub fn second(&self, frame: usize) -> f32 {
+        (self.begin + frame) as f32 / self.fps
     }
 }
 
@@ -964,6 +979,7 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
         return Err(format!("the clip '{name}' has values that are not numbers").into());
     }
     let mut c = Clip::new(name, fps, frames);
+    c.place = Some(a.index());
     if let Some(v) = a.extras().as_ref().and_then(|e| serde_json::from_str::<serde_json::Value>(e.get()).ok()) {
         c.origin = Origin {
             by: v["untpose"].as_str().unwrap_or("").to_owned(),

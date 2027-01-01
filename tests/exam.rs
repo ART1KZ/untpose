@@ -1,9 +1,9 @@
-//! The exam: many motions on two bodies, and the flaws each is left with beside those of the last release. A calculation finds a slightly other pose
+//! The exam: many motions on two bodies and walks of a dog and a spider, and the flaws each is left with beside those of the last release. A calculation finds a slightly other pose
 //! after every change, so for each change there is some motion it makes worse. The sum over all of them says whether the program became better.
 //!
 //! `cargo test --profile fast --test exam -- --ignored --nocapture`, some minutes. With `EXAM=write` in front the new numbers are kept in `exam.txt`,
 //! with `EXAM_OF=<path>` another untpose sits it, an older one or one of somebody else. While you work ask for a part: `EXAM_ONLY=crossed` takes the
-//! motions with that word in their name, `EXAM_ONLY=man` one body.
+//! motions with that word in their name, `EXAM_ONLY=dog` one body.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,7 +25,12 @@ const RECORDED: [&str; 10] = [
     "getting-up",
 ];
 
-/// How many flaws `move` names, and whether the pelvis fell through its keys: that is not one flaw among others, the whole body goes down with it.
+/// Bodies without feet of a person, and the ways they go. Each of them walks several times with other small chances, for one walk says little.
+const WALKERS: [&str; 2] = ["dog", "spider"];
+const GAITS: [&str; 3] = ["walk", "trot", "gallop"];
+const SEEDS: std::ops::RangeInclusive<usize> = 1..=8;
+
+/// How many flaws `move` or `walk` names, and whether the pelvis fell through its keys: that is not one flaw among others, the whole body goes down with it.
 type Score = (usize, usize);
 
 fn untpose(folder: &Path, args: &[&str]) -> Result<String, String> {
@@ -51,8 +56,8 @@ fn score(report: &str) -> Score {
     (report.lines().filter(flaw).count(), report.matches("lower than both keys around it").count())
 }
 
-/// All motions as files in a folder of their own, by name.
-fn questions(folder: &Path) -> Vec<String> {
+/// All motions by name, with what untpose is asked for; their files lie in a folder of their own.
+fn questions(folder: &Path) -> Vec<(String, Vec<String>)> {
     let keys: BTreeMap<String, serde_json::Value> = serde_json::from_str(include_str!("exam.json")).unwrap();
     for (name, keys) in &keys {
         std::fs::write(folder.join(format!("{name}.json")), keys.to_string()).unwrap();
@@ -60,25 +65,39 @@ fn questions(folder: &Path) -> Vec<String> {
     for name in RECORDED {
         std::fs::write(folder.join(format!("{name}.json")), untpose(folder, &["example", name]).unwrap()).unwrap();
     }
-    for body in BODIES {
+    for body in BODIES.iter().chain(&WALKERS) {
         untpose(folder, &["demo", body, &format!("{body}.vrm")]).unwrap();
     }
-    keys.into_keys().chain(RECORDED.map(String::from)).collect()
+    let names: Vec<String> = keys.into_keys().chain(RECORDED.map(String::from)).collect();
+    let mut all = Vec::new();
+    for body in BODIES {
+        for name in &names {
+            let ask = format!("move {body}.vrm {name}.json {body}_{name}.glb --brain none");
+            all.push((format!("{body} {name}"), ask));
+        }
+    }
+    for body in WALKERS {
+        for gait in GAITS {
+            for seed in SEEDS {
+                let ask = format!("walk {body}.vrm {body}_{gait}-{seed}.glb --gait {gait} --time 4 --seed {seed}");
+                all.push((format!("{body} {gait}-{seed}"), ask));
+            }
+        }
+    }
+    all.into_iter().map(|(name, ask)| (name, ask.split(' ').map(String::from).collect())).collect()
 }
 
 /// Every motion on every body, a few at a time.
 fn sit(folder: &Path) -> BTreeMap<String, Result<Score, String>> {
-    let names = questions(folder);
     let only = std::env::var("EXAM_ONLY").unwrap_or_default();
-    let mut all: Vec<(&str, &String)> = BODIES.iter().flat_map(|b| names.iter().map(|n| (*b, n))).collect();
-    all.retain(|(body, name)| format!("{body} {name}").contains(&only));
+    let mut all = questions(folder);
+    all.retain(|(name, _)| name.contains(&only));
     let next = AtomicUsize::new(0);
     let work = || {
         let mut done = Vec::new();
-        while let Some((body, name)) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
-            let (model, keys, out) = (format!("{body}.vrm"), format!("{name}.json"), format!("{body}_{name}.glb"));
-            let report = untpose(folder, &["move", &model, &keys, &out, "--brain", "none"]);
-            done.push((format!("{body} {name}"), report.map(|x| score(&x))));
+        while let Some((name, ask)) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let report = untpose(folder, &ask.iter().map(String::as_str).collect::<Vec<_>>());
+            done.push((name.clone(), report.map(|x| score(&x))));
         }
         done
     };

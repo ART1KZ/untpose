@@ -39,6 +39,12 @@ pub fn rig(Job { m, r, .. }: Job) -> Res<()> {
     for (role, i) in &r.roles {
         say!("  {role:<12} {}", m.nodes[*i].name);
     }
+    for side in ['l', 'r'] {
+        let more: Vec<&str> = r.palms.iter().filter(|x| x.0 == side).map(|x| m.nodes[x.1].name.as_str()).collect();
+        if !more.is_empty() {
+            say!("  with hand.{side}  {}", more.join(" "));
+        }
+    }
     if r.legs.len() > 2 {
         for l in &r.legs {
             say!(
@@ -76,7 +82,7 @@ pub fn rig(Job { m, r, .. }: Job) -> Res<()> {
 }
 
 /// Frames of a clip on one sheet.
-pub fn sheet(Job { a, t, m, r, begin, .. }: Job) -> Res<()> {
+pub fn sheet(Job { a, t, m, r, .. }: Job) -> Res<()> {
     let out = a.file(1);
     let c = pick(&m, a.text("clip"))?;
     let n = (a.num("count", 18.0) as usize).clamp(1, c.frames.len());
@@ -86,7 +92,7 @@ pub fn sheet(Job { a, t, m, r, begin, .. }: Job) -> Res<()> {
         .map(|i| {
             let f = i * (c.frames.len() - 1) / (n - 1).max(1);
             let mut v = view(&m, &r, &c.frames[f], s);
-            render::label(&mut v, &format!("{:.2}s", begin + f as f32 / c.fps), false);
+            render::label(&mut v, &format!("{:.2}s", c.second(f)), false);
             v
         })
         .collect();

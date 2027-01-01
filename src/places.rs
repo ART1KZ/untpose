@@ -517,7 +517,9 @@ impl Lay {
         // Arms of real files hang a little lower than those of the plain body: a place on an arm turns with it.
         let arm = joints[0].contains("arm") || joints[0].starts_with("hand");
         let lean = if arm {
-            let next = m.nodes.iter().enumerate().find(|(i, n)| n.parent == Some(bone) && m.is_bone[*i]).map(|x| x.0);
+            // A palm beside the hand begins where the hand does and shows no way.
+            let palm = |i: usize| r.palms.iter().any(|x| x.1 == i);
+            let next = (0..m.nodes.len()).find(|i| m.nodes[*i].parent == Some(bone) && m.is_bone[*i] && !palm(*i));
             next.map_or(glam::Quat::IDENTITY, |n| {
                 let v = turn.inverse() * (rest.at(n) - rest.at(bone));
                 glam::Quat::from_rotation_arc(Vec3::X * v.x.signum(), v.normalize_or(Vec3::X))

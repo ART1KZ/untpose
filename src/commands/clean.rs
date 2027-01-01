@@ -1,33 +1,46 @@
 //! A clip somebody already has: what is wrong with it, and the same clip clean.
-use super::{Call, Job, pick, report};
+use super::{Call, Job, cut, pick, report};
 use crate::{
-    Res, arms, camera, check, cloth, export, feet, field, limb, make, model, motion, near, render, rig, soft, solve,
-    style, touch, whole,
+    Res, arms, camera, check, cloth, export, feet, field, limb, make, model, motion, near, render, rig, room, soft,
+    solve, style, touch, whole,
 };
 use rayon::prelude::*;
 use std::path::Path;
 
 /// Everything a viewer may see is named, clip by clip.
-pub fn check(Job { a, m, r, .. }: Job) -> Res<()> {
-    let chosen: Vec<&model::Clip> = match a.text("clip") {
-        Some(n) => vec![pick(&m, Some(n))?],
-        None => {
-            pick(&m, None)?;
-            m.clips.iter().collect()
+pub fn check(Job { a, mut m, mut r, begin, end, .. }: Job) -> Res<()> {
+    let one = pick(&m, a.text("clip"))?;
+    let chosen: Vec<usize> =
+        (0..m.clips.len()).filter(|i| a.text("clip").is_none() || std::ptr::eq(&m.clips[*i], one)).collect();
+    let own = m.nodes.len();
+    let mut body = touch::Body::of(&m, &r);
+    for (at, i) in chosen.iter().enumerate() {
+        // A bench of one clip is not there in the next one: who sits on it would fall, and who walks would go through it.
+        let around = m.clips[*i].origin.room.clone();
+        if !(m.room.is_empty() && around.is_empty()) {
+            room::clear(&mut m, own);
+            // The feet remember what they stood on.
+            r = rig::Rig::detect(&m)?;
+            room::recall(&mut m, around);
+            body = touch::Body::of(&m, &r);
         }
-    };
-    let body = touch::Body::of(&m, &r);
-    for (at, c) in chosen.iter().enumerate() {
+        let mut c = m.clips[*i].clone();
+        cut(&mut c, begin, end);
+        let c = &c;
         let mut h = check::run(&m, &r, c, &body);
         // A finished clip has no keys; taken as a recording it can have some.
         for p in &mut h {
             p.hint = p.hint.replace("in the nearest key", "in a key there, with this clip as the recording");
         }
         if a.on("json") {
-            say!("{}", serde_json::json!({"clip": c.name, "problems": h}));
+            let mut told = serde_json::json!({"clip": c.name, "problems": h});
+            for (told, p) in told["problems"].as_array_mut().into_iter().flatten().zip(&h) {
+                told["frame"] = (c.begin + p.frame).into();
+            }
+            say!("{told}");
         } else {
             say!("{} ({} frames): {} problems", c.name, c.frames.len(), h.len());
-            report(&h, c.fps);
+            report(&h, c);
         }
         if let Some(out) = a.text("show") {
             let shots = camera::worst(&m, &r, c, &h, a.num("count", 8.0) as usize, a.num("span", 0.24), 330);
@@ -69,6 +82,8 @@ pub fn fix(Job { a, t, off, trace, m, r, .. }: Job) -> Res<()> {
     // A frame that is simply wrong is made anew before anything is weighed: that is right however the rest of the cleaning ends.
     let mut clip = c.clone();
     clip.origin.by = "fix".into();
+    // What is written is a clip of its own and begins at zero.
+    clip.begin = 0;
     let wrong = arms::mend(&m, &r, &mut clip);
     if !wrong.is_empty() {
         let at: Vec<String> = wrong.iter().take(6).map(|f| format!("{:.2} s", *f as f32 / c.fps)).collect();
@@ -190,7 +205,7 @@ pub fn fix(Job { a, t, off, trace, m, r, .. }: Job) -> Res<()> {
             "; kept as a loop"
         }
     );
-    report(&found, clip.fps);
+    report(&found, &clip);
     Ok(())
 }
 

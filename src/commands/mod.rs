@@ -20,8 +20,9 @@ struct Job {
     trace: Trace,
     m: Model,
     r: Rig,
-    /// Where `--from` cut the clips, in seconds.
+    /// Where `--from` and `--to` cut the clips, in seconds.
     begin: f32,
+    end: f32,
 }
 
 pub fn run(a: Call, t: Instant) -> Res<()> {
@@ -47,21 +48,20 @@ pub fn run(a: Call, t: Instant) -> Res<()> {
         return Err("--to must not come before --from".into());
     }
     // A clip that was made between things is seen and judged between them. They move by the time of the whole clip, so they come before the cut.
-    if matches!(cmd, "check" | "sheet" | "film" | "fix" | "face") {
+    if matches!(cmd, "sheet" | "film" | "fix" | "face") {
         let room = pick(&m, a.maybe("clip")).map(|c| c.origin.room.clone()).unwrap_or_default();
         room::recall(&mut m, room);
     }
-    for c in &mut m.clips {
-        let a = ((begin * c.fps) as usize).min(c.frames.len() - 1);
-        let b = ((end * c.fps).min(1e6) as usize + 1).clamp(a + 1, c.frames.len());
-        c.frames = c.frames[a..b].to_vec();
+    // `check` goes from clip to clip, each with things of its own, and cuts every one when they stand around it.
+    if cmd != "check" {
+        m.clips.iter_mut().for_each(|c| cut(c, begin, end));
     }
     if r.mirrored && matches!(cmd, "look" | "rig" | "move" | "pose") {
         say!(
             "  this file calls the left side right; here left is the left of the body, and it faces where its toes point"
         );
     }
-    let job = Job { a, t, off, trace, m, r, begin };
+    let job = Job { a, t, off, trace, m, r, begin, end };
     match cmd {
         "look" => show::look(job),
         "rig" => show::rig(job),
@@ -77,6 +77,14 @@ pub fn run(a: Call, t: Instant) -> Res<()> {
         "fix" => clean::fix(job),
         _ => unreachable!("every command of the table is handled"),
     }
+}
+
+/// Leaves the piece of a clip between two seconds, one frame at least.
+fn cut(c: &mut model::Clip, begin: f32, end: f32) {
+    let a = ((begin * c.fps) as usize).min(c.frames.len() - 1);
+    let b = ((end * c.fps).min(1e6) as usize + 1).clamp(a + 1, c.frames.len());
+    c.frames = c.frames[a..b].to_vec();
+    c.begin = a;
 }
 
 fn pick<'a>(m: &'a Model, name: Option<&String>) -> Res<&'a model::Clip> {
@@ -128,7 +136,7 @@ impl Trace {
     }
 }
 
-fn report(p: &[check::Problem], fps: f32) {
+fn report(p: &[check::Problem], c: &model::Clip) {
     if p.is_empty() {
         say!("  check: clean");
     }
@@ -136,8 +144,8 @@ fn report(p: &[check::Problem], fps: f32) {
         say!(
             "  {}. {:.2} s, frame {}: {} {}{} {:.1} {}{}  ({})",
             i + 1,
-            x.frame as f32 / fps,
-            x.frame,
+            c.second(x.frame),
+            c.begin + x.frame,
             x.part,
             x.what,
             x.into.as_ref().map_or(String::new(), |b| format!(" {b}")),

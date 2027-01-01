@@ -120,13 +120,14 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
             let u = (c + l.phase + 0.008 * noise(t, i as f32 * 2.0)).rem_euclid(1.0);
             let travel = stride * stand;
             let base = l.home + fwd * go;
+            // How much of the way to the next spot is done.
+            let way = smooth((u - stand) / (1.0 - stand));
             let goal = if u < stand {
                 base + fwd * travel * (0.5 - u / stand)
             } else {
                 let s = (u - stand) / (1.0 - stand);
-                let e = smooth(s);
                 let up = (s * std::f32::consts::PI).sin().powf(0.8) * (1.0 - 0.25 * s);
-                base + fwd * travel * (e - 0.5)
+                base + fwd * travel * (way - 0.5)
                     + Vec3::Y
                         * long
                         * up
@@ -136,12 +137,9 @@ pub fn walk(m: &Model, r: &Rig, o: &Walk) -> Result<Clip, String> {
                             _ => 0.36,
                         }
             };
-            let curl = if u < stand {
-                (u / stand - 0.75).max(0.0) * 1.6
-            } else {
-                let s = (u - stand) / (1.0 - stand);
-                (s * std::f32::consts::PI).sin() * 0.9
-            };
+            // A foot is rolled up most when it leaves the ground and unrolls on its way, as in the recorded people who walk here. Curled up once more
+            // in the air, it pushed the thigh of a dog into the belly, and a spider, whose last bone is a third of its leg, struck its other legs.
+            let curl = (u / stand - 0.75).clamp(0.0, 0.25) * 1.6 * (1.0 - way);
             chain(m, &mut p, l, goal, Quat::from_axis_angle(left, curl) * w.rot(l.tip_bone), &w, fwd);
         }
         out.push(p);
@@ -297,4 +295,25 @@ fn chain(m: &Model, p: &mut Pose, l: &Leg, goal: Vec3, end: Quat, rest: &World, 
     }
     let now = World::of(m, p);
     crate::limb::set_rot(m, p, &now, l.tip_bone, end);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// In the air a foot was curled up a second time: level in the frame after it left the ground, rolled over by fifty degrees in the middle of its way.
+    #[test]
+    fn a_foot_only_unrolls_in_the_air() {
+        let (m, r) = crate::demo::body("dog");
+        let rest = World::of(&m, &m.rest());
+        for gait in ["walk", "trot", "gallop"] {
+            let c = walk(&m, &r, &Walk { gait: gait.into(), speed: 1.0, time: 2.0, seed: 1 }).unwrap();
+            for foot in r.legs.iter().filter_map(|l| l.bones.last().copied()) {
+                let rolled = |p: &Pose| World::of(&m, p).rot(foot).angle_between(rest.rot(foot)).to_degrees();
+                let most = c.frames.iter().map(rolled).fold(0.0, f32::max);
+                // As far as the ground rolls it up and not further.
+                assert!(most < 25.0, "{gait}: {} is rolled up by {most:.0} degrees", m.nodes[foot].name);
+            }
+        }
+    }
 }

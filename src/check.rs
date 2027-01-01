@@ -498,7 +498,7 @@ impl Exam<'_> {
             let hips = r.get("hips").map_or(Vec3::ZERO, |h| w[a].at(h));
             // Twice the time needs a quarter of the push; three and a bit is what fighters keep up for a quarter of a second.
             let v = v / 3.2;
-            let (from, to, by) = (a as f32 / c.fps, z as f32 / c.fps, v.sqrt());
+            let (from, to, by) = (c.second(a), c.second(z), v.sqrt());
             let hint = format!(
                 "it has no weight from {from:.2} to {to:.2} s: give this stretch {by:.1} times as long (--natural does it), or move the hips less"
             );

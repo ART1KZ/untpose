@@ -9,7 +9,15 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
     }
     let (mut doc, mut bin) = crate::model::gathered(src)?;
     let written: Vec<String> = clips.iter().map(|c| format!("untpose:{}", c.name)).collect();
-    drop_old(&mut doc, &mut bin, &written);
+    // A clip goes back to where it was read from. A new one takes the place of the clip that has its name, all others stay.
+    let places: Vec<Option<usize>> = clips
+        .iter()
+        .map(|c| {
+            let named = |a: &Value| a["name"].as_str().unwrap_or("clip") == c.name;
+            c.place.or_else(|| doc["animations"].as_array()?.iter().position(named))
+        })
+        .collect();
+    drop_old(&mut doc, &mut bin, &written, &places);
     let known = doc["nodes"].as_array().map_or(0, Vec::len);
     // A thing that was put away keeps its place in the list, without a name that means something and without a shape.
     for i in 0..known.min(m.nodes.len()) {
@@ -31,7 +39,7 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
     }
     let rest = m.as_in_file(&m.rest());
     let mut anims = Vec::new();
-    for clip in clips {
+    for (clip, place) in clips.iter().zip(places) {
         let clip = &clip.with(clip.frames.iter().map(|p| m.as_in_file(p)).collect());
         let n = clip.frames.len();
         let times: Vec<f32> = (0..n).map(|f| f as f32 / clip.fps).collect();
@@ -103,18 +111,16 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
             extras["room"] = json!(clip.origin.room);
         }
         if !ch.is_empty() {
-            anims.push(json!({"name": clip.name, "channels": ch, "samplers": sa, "extras": extras}));
+            anims.push((place, json!({"name": clip.name, "channels": ch, "samplers": sa, "extras": extras})));
         }
     }
-    // Clips with the same name are replaced, all others stay.
     if !doc["animations"].is_array() {
         doc["animations"] = json!([]);
     }
     let list = doc["animations"].as_array_mut().expect("array");
-    for new in anims {
-        let same = |a: &Value| a["name"].as_str().unwrap_or("clip") == new["name"].as_str().unwrap_or("clip");
-        match list.iter().position(same) {
-            Some(i) => list[i] = new,
+    for (place, new) in anims {
+        match place.and_then(|i| list.get_mut(i)) {
+            Some(old) => *old = new,
             None => list.push(new),
         }
     }
@@ -135,10 +141,19 @@ fn plain(node: &mut Value, r: crate::model::Trs) {
 }
 
 /// Cuts off data this program wrote for the same clips earlier, as long as nothing else follows it.
-fn drop_old(doc: &mut Value, bin: &mut Vec<u8>, names: &[String]) {
+fn drop_old(doc: &mut Value, bin: &mut Vec<u8>, names: &[String], places: &[Option<usize>]) {
     let Some(views) = doc["bufferViews"].as_array() else { return };
     let mine = |v: &Value| v["name"].as_str().is_some_and(|n| names.iter().any(|x| x == n));
+    // Another clip may have the same name, and its data is still needed.
+    let others = doc["animations"].as_array().into_iter().flatten().enumerate();
+    let needed = others
+        .filter(|(i, _)| !places.contains(&Some(*i)))
+        .flat_map(|(_, a)| a["samplers"].as_array().into_iter().flatten())
+        .flat_map(|s| [&s["input"], &s["output"]])
+        .filter_map(|x| doc["accessors"][x.as_u64()? as usize]["bufferView"].as_u64())
+        .max();
     let keep = views.len() - views.iter().rev().take_while(|v| mine(v)).count();
+    let keep = keep.max(needed.map_or(0, |v| v as usize + 1));
     if keep == views.len() {
         return;
     }
@@ -252,6 +267,48 @@ fn stand(doc: &mut Value, node: usize) {
 mod tests {
     use super::*;
     use crate::room::{Block, furnish};
+
+    /// Many programs call every clip the same, "mixamo.com" for one: the second of them was written over the first, and that one was lost.
+    #[test]
+    fn clips_of_one_name_keep_their_places() {
+        let man = Path::new("assets/man.vrm");
+        let mut m = Model::open(man, false).unwrap();
+        let hips = m.find("J_Bip_C_Hips").unwrap();
+        // Every clip stands at a height of its own.
+        let clip = |m: &Model, name: &str, up: f32| {
+            let mut p = m.rest();
+            p.local[hips].t.y += up;
+            Clip::new(name, 30.0, vec![p; 4])
+        };
+        let to = std::env::temp_dir().join(format!("untpose-export-names-{}.glb", std::process::id()));
+        m.clips = vec![clip(&m, "a", 1.0), clip(&m, "b", 2.0), clip(&m, "c", 3.0)];
+        save(man, &to, &m, &m.clips).unwrap();
+        for name in [json!("mixamo.com"), Value::Null] {
+            let (mut doc, bin) = crate::model::gathered(&to).unwrap();
+            doc["animations"].as_array_mut().unwrap().iter_mut().for_each(|a| a["name"] = name.clone());
+            crate::model::write(&to, doc, bin).unwrap();
+            // Written one after the other, so that each of them finds the data of the one before at the end of the file.
+            for (i, up) in [(1, 20.0), (2, 30.0), (0, 10.0)] {
+                let m = Model::open(&to, false).unwrap();
+                let mut c = m.clips[i].clone();
+                c.frames.iter_mut().for_each(|p| p.local[hips].t.y = m.nodes[hips].rest.t.y + up);
+                save(&to, &to, &m, &[c]).unwrap();
+            }
+            let m = Model::open(&to, false).unwrap();
+            let high: Vec<f32> =
+                m.clips.iter().map(|c| (c.frames[3].local[hips].t.y - m.nodes[hips].rest.t.y).round()).collect();
+            assert_eq!(high, [10.0, 20.0, 30.0], "{name}");
+        }
+        // A new clip has no place yet: it goes by its name, and one nobody has comes last.
+        let m = Model::open(&to, false).unwrap();
+        save(&to, &to, &m, &[clip(&m, "new", 5.0)]).unwrap();
+        save(&to, &to, &m, &[clip(&m, "new", 6.0)]).unwrap();
+        let m = Model::open(&to, false).unwrap();
+        let _ = std::fs::remove_file(&to);
+        let high: Vec<f32> =
+            m.clips.iter().map(|c| (c.frames[3].local[hips].t.y - m.nodes[hips].rest.t.y).round()).collect();
+        assert_eq!(high, [10.0, 20.0, 30.0, 6.0]);
+    }
 
     /// A box with `"keep": true` was in the file, but in no scene: Blender and every engine showed hands that carry nothing.
     #[test]

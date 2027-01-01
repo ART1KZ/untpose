@@ -48,6 +48,8 @@ impl Hand {
         let size = rest.at(mid[0]).distance(rest.at(bone));
         let thumb = chain("thumb");
         let mut whose: std::collections::HashMap<usize, (usize, usize)> = [(bone, (PALM, 0))].into();
+        // The palm of a hand of several bones is the skin of all of them.
+        whose.extend(r.palms.iter().filter(|x| x.0 == s).map(|x| (x.1, (PALM, 0))));
         for (f, c) in chains.iter().chain(thumb.iter()).enumerate() {
             for (k, b) in c.iter().enumerate() {
                 whose.insert(*b, (f, k));
