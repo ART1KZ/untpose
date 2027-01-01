@@ -15,6 +15,9 @@ const UPRIGHT: f32 = 1.3;
 /// How freely a held thing may move between its keys, in radians.
 const CONE: f32 = 0.7;
 
+/// A foot that may be as high as this is on its way through the air and goes as it likes; a share of the height of the pelvis.
+const LOW: f32 = 0.08;
+
 /// One frame of the clip in one round of the calculation.
 pub struct Frame<'a> {
     pub s: &'a Setup<'a>,
@@ -33,6 +36,7 @@ impl Frame<'_> {
         self.chest(sum);
         self.looks(sum);
         self.standing_feet(sum);
+        self.low_feet(sum);
         self.ground(sum);
         let lowest = self.lying(sum);
         self.flat_palms(sum);
@@ -230,6 +234,29 @@ impl Frame<'_> {
                 let mut row = st.row();
                 st.point(&mut row, foot, x, Vec3::Y);
                 sum.add(&row, heel + asked.max(0.0) - x.y, 12.0 / unit, 0.0);
+            }
+        }
+    }
+
+    /// A foot that slides or turns on its ball stands nowhere and goes where the motion takes it, but hardly higher than the recorded person had it: with a
+    /// shorter foot or a thicker sole it would hang there. The lowest point of the sole is drawn down, so a step still lands on its heel.
+    fn low_feet(&self, sum: &mut Sum) {
+        let (s, f, w, st) = (self.s, self.f, self.w, &self.st);
+        for sole in &s.b.soles {
+            let most = s.plan.too_high(f, sole.side);
+            if most >= LOW || s.held[f] || s.plan.stands.iter().any(|x| x.foot == sole.side && f >= x.from && f <= x.to)
+            {
+                continue;
+            }
+            let low = sole
+                .points()
+                .map(|(bone, p)| (bone, w.m[bone].transform_point3(p)))
+                .map(|(bone, x)| (x.y - s.b.ground.at(x) - most * s.r.hip_height, bone, x))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((high, bone, x)) = low.filter(|x| x.0 > 0.0) {
+                let mut row = st.row();
+                st.point(&mut row, bone, x, Vec3::Y);
+                sum.add(&row, -high, 12.0 / s.unit, 0.0);
             }
         }
     }

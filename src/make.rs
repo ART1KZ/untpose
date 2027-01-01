@@ -270,6 +270,9 @@ impl Set<'_> {
             plan.sides = crate::near::sides(m, r, &mo.near);
             plan.rests = crate::rest::plan(m, r, clip, &mo.down);
             plan.rests_give_way(m, (0.3 * fill::FPS) as usize);
+            plan.heels_up(m, r, clip);
+            plan.over.clone_from(&mo.over);
+            plan.over_gives_way((0.3 * fill::FPS) as usize, marks);
         }
         for b in &mut clip.origin.room {
             let Some(node) = m.room.iter().find(|x| x.name == b.name).map(|x| x.node) else { continue };
@@ -562,6 +565,47 @@ mod tests {
             ));
             let told = made.notes.iter().find(|n| n.contains("too short for the place it should touch"));
             assert!(told.is_some_and(|n| n.contains("at 1.00 s")), "{round} {:#?}", made.notes);
+        }
+    }
+
+    /// A foot that slides or turns on its ball stands nowhere, and was left to hang in the air where the person had it on the ground.
+    #[test]
+    fn a_foot_that_slides_on_the_ground_is_on_it() {
+        let file = r#"{"file":"people:limping"}"#;
+        let (m, r, made) = played_by("man", &format!(r#"{{"recording":{file}}}"#));
+        let mo = crate::record::read(&serde_json::from_str(file).unwrap(), fill::FPS).unwrap();
+        let mut seen = 0;
+        for (f, p) in made.clip.frames.iter().enumerate().take(mo.over.len()) {
+            let w = World::of(&m, p);
+            for sole in feet::soles(&m, &r).iter().filter(|s| mo.over[f][s.side] < 0.02 && !mo.contacts[f][s.side]) {
+                let high = sole.lowest(&w) / r.hip_height;
+                assert!(high < 0.06, "frame {f}: the foot hangs {high:.3} of the height of the pelvis over the ground");
+                seen += 1;
+            }
+        }
+        assert!(seen > 20, "{seen}");
+    }
+
+    /// Who starts back stands on the balls of the feet, and who throws a cross on that of the rear one. The heel came down, for only the ball was held.
+    #[test]
+    fn a_heel_that_was_up_in_the_recording_is_up() {
+        let file = r#"{"file":"people:surprised"}"#;
+        let (m, r, made) = played_by("man", &format!(r#"{{"recording":{file}}}"#));
+        let mo = crate::record::read(&serde_json::from_str(file).unwrap(), fill::FPS).unwrap();
+        let raw = crate::motion::apply(&m, &r, &mo, "raw").unwrap();
+        for sole in feet::soles(&m, &r) {
+            let up = |p: &Pose| {
+                let w = World::of(&m, p);
+                (sole.heel_at(&w).y - sole.ball_at(&w).y) / r.unit()
+            };
+            let (mut person, mut body, mut n) = (0.0, 0.0, 0.0);
+            for f in (0..raw.frames.len()).filter(|f| mo.contacts[*f][sole.side]) {
+                person += up(&raw.frames[f]) - up(&m.rest());
+                body += up(&made.clip.frames[f]) - up(&m.rest());
+                n += 1.0;
+            }
+            assert!(person / n > 0.04, "{}", person / n);
+            assert!(body > 0.7 * person, "side {}: {:.3} instead of {:.3}", sole.side, body / n, person / n);
         }
     }
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.3
+
+- A recorded person stands on the ground on every body. Many people rest with their legs apart or their knees bent before they begin, and were taken for shorter than they are: the pelvis went too high, and the feet of `crying`, `grieving`, `hurrying`, `staggering` and others hung about five centimetres over the floor wherever nothing held them. People are as tall as their legs are long now.
+- A heel that is up in a recording is up on your character. In a cross the rear foot turns on its ball, and somebody who starts back stands on tiptoe; only the ball of a standing foot was held, and the heel came down flat.
+- A foot that slides or turns on its ball no longer hangs in the air. It stands nowhere, so nothing held it down; in `limping` the hurt leg was kicked up behind, now it is dragged along.
+- Recordings with the names of Poser bring their upper arms along. `lShldr` is an upper arm there; it was left out without a word and the arms were spread. A bone with a name nobody knows, right between two known ones of a limb, is the one that belongs there.
+- `check` tells when a jump is over too soon for its height: "the body falls 4.8 times as fast as on Earth". Recorded people come to about 1, games that are quick on purpose to 2.4; it speaks from 2.5 on.
+- A line in Japanese moves the mouth: kana is spoken, with a mouth shape for each of the five vowels. By [@denis-sj](https://github.com/denis-sj) (#8, #35).
+- `fix --clip 1` puts a clip back where it came from. When two clips of a file had the same name, as Mixamo's all have, the wrong one was overwritten and lost. By [@denis-sj](https://github.com/denis-sj) (#42).
+- `check` looks at every clip among its own things, and after `--from` it names the moment of the whole clip, as `sheet` does. By [@denis-sj](https://github.com/denis-sj) (#43, #44).
+- The paws of a dog stay where they stand in `walk` and `trot`, and a hand of several palm bones, as some robots have it, is one hand. By [@denis-sj](https://github.com/denis-sj) (#36, #45).
+- A hand that a key lays on a leg is not held behind it by the recording any more. By [@denis-sj](https://github.com/denis-sj) (#14, #46).
+- On the page an FBX keeps its pictures and its colours, one of several meshes is whole, and a movement keeps its size after "Download VRMA". By [@denis-sj](https://github.com/denis-sj) (#38, #39, #40, #41).
+- The exam knows a dog and a spider that walk. By [@denis-sj](https://github.com/denis-sj) (#37).
+
 ## 0.2.2
 
 - A step lands on its heel: `"heel": -25` under a foot that stands lifts the toes and the heel stays down. The guide promised that, but only a foot in the air did it. Found by [@denis-sj](https://github.com/denis-sj), who also found the way to mend it (#22).
