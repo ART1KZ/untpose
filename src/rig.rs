@@ -60,6 +60,7 @@ pub struct Thing {
 /// Hard to the hand and with no seam to the skin of the arm: that is held. A sleeve, a glove or a finger shares its skin.
 fn things(
     m: &Model,
+    palms: &[usize],
     used: &std::collections::BTreeSet<usize>,
     roles: &BTreeMap<String, usize>,
     world: &[glam::Mat4],
@@ -71,7 +72,9 @@ fn things(
         let Some(&hand) = roles.get(&format!("hand.{side}")) else { continue };
         // A thing may sit on a slot below the hand: what is no thing itself is searched further down.
         let below = |b: usize| (0..m.nodes.len()).filter(move |i| m.nodes[*i].parent == Some(b));
-        let mut look: Vec<usize> = below(hand).filter(|i| !used.contains(i)).collect();
+        let beside = palms.iter().copied().filter(|p| m.hangs_on(*p, hand));
+        let mut look: Vec<usize> =
+            std::iter::once(hand).chain(beside).flat_map(below).filter(|i| !used.contains(i)).collect();
         while let Some(bone) = look.pop() {
             let own = m.under(bone);
             let (mut skin, mut sewn) = (Vec::new(), false);
@@ -228,17 +231,22 @@ impl Rig {
         let (hips, within) = pelvis(m, &world, &kids, &roles, &legs, lo, height)?;
         roles.insert("hips".into(), hips);
         let forward = facing(&roles, &at);
-        let palms = gathered(m, &roles);
+        let mut palms = gathered(m, &roles);
+        // Those that stand beside the hand. What hangs on them without a name may be a finger or a sword.
+        let beside: Vec<usize> = palms.iter().map(|x| x.1).filter(|i| m.apart.iter().any(|a| a.0 == *i)).collect();
         let used: std::collections::BTreeSet<usize> = roles
             .values()
             .copied()
             .chain(within)
             .chain(legs.iter().flat_map(|l| l.bones.iter().copied()))
-            .chain(palms.iter().map(|x| x.1))
+            .chain(beside.iter().copied())
             .collect();
-        let things = things(m, &used, &roles, &world, lo, height);
+        let things = things(m, &beside, &used, &roles, &world, lo, height);
         let held = |i: usize| m.up(i).any(|p| things.iter().any(|t| t.bone == p));
-        let loose = (0..m.nodes.len()).filter(|i| m.is_bone[*i] && !used.contains(i) && !held(*i)).collect();
+        palms.retain(|x| !held(x.1));
+        let hand = |i: usize| palms.iter().any(|x| x.1 == i);
+        let loose =
+            (0..m.nodes.len()).filter(|i| m.is_bone[*i] && !used.contains(i) && !hand(*i) && !held(*i)).collect();
         // The ground is where the soles are. A staff may reach below them, and a figure may stand on a base of its own.
         let soles = feet.iter().map(|f| f.2).fold(f32::MAX, f32::min);
         let lo = if feet.len() == 2 && legs.len() == 2 && at(hips).y - soles > (at(hips).y - lo) * 0.6 {
@@ -1478,6 +1486,27 @@ mod tests {
             ("LowerTip", "Lower", [0.3, 1.39, 0.0]),
         ]);
         assert_eq!(palms(&m, &m.world(&m.rest()), 0).len(), 2);
+    }
+
+    #[test]
+    fn a_sword_on_a_palm_is_held() {
+        for on in [&["Plate4.r"][..], &["Plate1.r", "Plate2.r"]] {
+            let mut m = hands_of_palms(0);
+            let mut swords = Vec::new();
+            for up in on {
+                let up = m.find(up).unwrap();
+                let at = m.world(&m.rest())[up];
+                let from = at.w_axis.truncate() - Vec3::X * 0.08;
+                let sword = bone(&mut m, "Sword".into(), up, at);
+                strip(&mut m, sword, None, from - Vec3::Y * 0.1, from + Vec3::Y * 0.5);
+                swords.push(sword);
+            }
+            let r = read(&mut m);
+            let mut held: Vec<usize> = r.things.iter().map(|t| t.bone).collect();
+            held.sort();
+            assert_eq!(held, swords, "{on:?}");
+            assert!(!r.loose.iter().any(|i| swords.contains(i)) && !r.palms.iter().any(|x| swords.contains(&x.1)));
+        }
     }
 
     #[test]
