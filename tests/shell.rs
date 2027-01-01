@@ -48,3 +48,27 @@ fn every_clip_is_checked_in_its_own_room() {
     assert!(!sit.contains("would fall"), "the bench is not there: {sit}");
     assert_eq!(both, sit + &step);
 }
+
+/// `check --from 1` named a slide at 0.60 s that lies at 1.60 s, and whoever looked there with `sheet`, or changed the key there, was at the wrong place.
+#[test]
+fn a_flaw_has_the_same_moment_in_a_piece_of_the_clip() {
+    let folder = std::env::temp_dir().join(format!("untpose-moment-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    // The body is thrown to the side in the middle of it.
+    let keys = r#"{"keys":[{"t":0},{"t":1.5,"hips":[0,1,0]},{"t":1.7,"hips":[0.8,1,0]},{"t":3}]}"#;
+    std::fs::write(folder.join("keys.json"), keys).unwrap();
+    let untpose = |line: &str| {
+        let done = Command::new(env!("CARGO_BIN_EXE_untpose")).args(line.split(' ')).current_dir(&folder).output();
+        let done = done.unwrap();
+        assert!(done.status.success(), "{line}: {}", String::from_utf8_lossy(&done.stderr));
+        // The flaws alone: the line over them says how many frames were looked at.
+        let said = String::from_utf8(done.stdout).unwrap();
+        said.lines().skip(1).map(str::to_owned).collect::<Vec<_>>()
+    };
+    untpose("demo person person.glb");
+    untpose("move person.glb keys.json thrown.glb --brain none --off hair,cloth,soft,breath");
+    let (whole, piece) = (untpose("check thrown.glb"), untpose("check thrown.glb --from 1"));
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(whole.iter().any(|x| x.contains("no weight from 1.")), "{whole:?}");
+    assert_eq!(whole, piece);
+}

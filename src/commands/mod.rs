@@ -84,6 +84,7 @@ fn cut(c: &mut model::Clip, begin: f32, end: f32) {
     let a = ((begin * c.fps) as usize).min(c.frames.len() - 1);
     let b = ((end * c.fps).min(1e6) as usize + 1).clamp(a + 1, c.frames.len());
     c.frames = c.frames[a..b].to_vec();
+    c.begin = a;
 }
 
 fn pick<'a>(m: &'a Model, name: Option<&String>) -> Res<&'a model::Clip> {
@@ -135,7 +136,7 @@ impl Trace {
     }
 }
 
-fn report(p: &[check::Problem], fps: f32) {
+fn report(p: &[check::Problem], c: &model::Clip) {
     if p.is_empty() {
         say!("  check: clean");
     }
@@ -143,8 +144,8 @@ fn report(p: &[check::Problem], fps: f32) {
         say!(
             "  {}. {:.2} s, frame {}: {} {}{} {:.1} {}{}  ({})",
             i + 1,
-            x.frame as f32 / fps,
-            x.frame,
+            c.second(x.frame),
+            c.begin + x.frame,
             x.part,
             x.what,
             x.into.as_ref().map_or(String::new(), |b| format!(" {b}")),

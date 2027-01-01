@@ -152,7 +152,7 @@ fn tell(a: &Call, made: &make::Made, t: Instant) {
             }
         );
     }
-    report(&made.found, made.clip.fps);
+    report(&made.found, &made.clip);
     if !made.found.is_empty() {
         say!(
             "  {} left that a viewer may see. Change what they name and run again{}; hair by a centimetre or two is hardly seen",
@@ -259,7 +259,7 @@ pub fn pose(Job { a, t, off, mut m, r, .. }: Job) -> Res<()> {
     for (i, found) in all.into_iter().enumerate() {
         if !found.is_empty() {
             say!("pose {i}");
-            report(&found, 1.0);
+            report(&found, &clip.with(Vec::new()));
         }
     }
     if let Some(p) = a.text("show") {
@@ -308,7 +308,7 @@ pub fn walk(Job { a, t, off, m, r, .. }: Job) -> Res<()> {
         chains,
         t.elapsed().as_millis()
     );
-    report(&check::run(&m, &r, &clip, &body), clip.fps);
+    report(&check::run(&m, &r, &clip, &body), &clip);
     Ok(())
 }
 

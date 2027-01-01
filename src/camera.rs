@@ -131,7 +131,7 @@ pub fn worst(
                         size,
                     );
                     render::ring(&mut s, size as i32 / 2, size as i32 / 2, size as i32 / 12);
-                    render::label(&mut s, &format!("{} {:.2}s", i + 1, x.frame as f32 / c.fps), true);
+                    render::label(&mut s, &format!("{} {:.2}s", i + 1, c.second(x.frame)), true);
                     s
                 })
                 .into_par_iter()
