@@ -1528,6 +1528,40 @@ mod tests {
         assert!(a.distance(b) < 1e-3, "{a} {b}");
     }
 
+    /// Two files of one body, and only the order of their bones differs: a hand goes to the same place on the other hand.
+    #[test]
+    fn the_order_of_the_palms_says_nothing() {
+        let spot = |turned: bool| {
+            let mut m = hands_of_palms(0);
+            let [palm, finger, next, fore] =
+                ["Plate1.r", "RightIndexProximal", "RightMiddleProximal", "RightLowerArm"].map(|x| m.find(x).unwrap());
+            let w = m.world(&m.rest());
+            put(&mut m, palm, fore, glam::Mat4::from_translation(Vec3::Z * 0.03) * w[palm]);
+            put(&mut m, finger, palm, w[finger]);
+            if turned {
+                let to = |i: usize| {
+                    if i == palm {
+                        next
+                    } else if i == next {
+                        palm
+                    } else {
+                        i
+                    }
+                };
+                m.nodes.swap(palm, next);
+                m.nodes.iter_mut().for_each(|n| n.parent = n.parent.map(to));
+                m.order.iter_mut().for_each(|i| *i = to(*i));
+                for x in &mut m.meshes {
+                    std::sync::Arc::make_mut(&mut x.bind).swap(palm, next);
+                    x.skin.iter_mut().flatten().for_each(|b| b.0 = to(b.0 as usize) as u32);
+                }
+            }
+            let r = read(&mut m);
+            crate::places::Lay::of(&m, &r, &crate::touch::Body::of(&m, &r), "hand", 'l').unwrap().spot
+        };
+        assert!(spot(false).distance(spot(true)) < 1e-4, "{} {}", spot(false), spot(true));
+    }
+
     #[test]
     fn fingers_belong_to_a_hand_with_a_name_of_its_own() {
         let (mut m, _) = crate::demo::body("person");
