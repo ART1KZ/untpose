@@ -388,12 +388,13 @@ fn palms(m: &Model, world: &[glam::Mat4], forearm: usize) -> Vec<usize> {
     let size = |c: usize| m.below(c).iter().filter(|i| m.is_bone[**i]).count();
     let far = |c: usize| at(c).distance(at(forearm));
     let on = |c: &usize| m.is_bone[*c] && m.nodes[*c].parent == Some(forearm);
-    let all: Vec<(usize, usize)> = (0..m.nodes.len()).filter(on).map(|c| (c, size(c))).collect();
-    let most = all.iter().map(|x| x.1).max().unwrap_or(0);
-    let end = all.iter().filter(|x| x.1 == most).map(|x| far(x.0)).fold(0.0, f32::max);
-    // A palm carries a finger and begins at the wrist; a strap or a sleeve begins further up.
+    // A palm carries a finger and begins at the wrist; a strap or a sleeve begins further up, and may carry more than a palm.
     let mut out: Vec<(usize, usize)> =
-        all.into_iter().filter(|x| x.1 > 1 && x.1 * 2 >= most && far(x.0) > end * 0.75).collect();
+        (0..m.nodes.len()).filter(on).map(|c| (c, size(c))).filter(|x| x.1 > 1).collect();
+    let end = out.iter().map(|x| far(x.0)).fold(0.0, f32::max);
+    out.retain(|x| far(x.0) > end * 0.75);
+    let most = out.iter().map(|x| x.1).max().unwrap_or(0);
+    out.retain(|x| x.1 * 2 >= most);
     if out.len() < 2 {
         return Vec::new();
     }
@@ -1281,62 +1282,63 @@ mod tests {
         assert!(m.world(&pose)[foot].w_axis.distance(world[foot].w_axis) > 0.1);
     }
 
+    /// Hangs a bone on another one, standing at that place in the room.
+    fn put(m: &mut Model, i: usize, up: usize, at: glam::Mat4) {
+        m.nodes[i].rest = crate::model::Trs::of(m.world(&m.rest())[up].inverse() * at);
+        m.nodes[i].parent = Some(up);
+        let deep: Vec<usize> = (0..m.nodes.len()).map(|i| m.up(i).count()).collect();
+        m.order.sort_by_key(|i| deep[*i]);
+    }
+
+    /// One bone more.
+    fn bone(m: &mut Model, name: String, up: usize, at: glam::Mat4) -> usize {
+        let i = m.nodes.len();
+        m.nodes.push(crate::model::Node { name, parent: None, rest: m.nodes[up].rest });
+        m.is_bone.push(true);
+        m.order.push(i);
+        for x in &mut m.meshes {
+            std::sync::Arc::make_mut(&mut x.bind).push(at.inverse());
+        }
+        put(m, i, up, at);
+        i
+    }
+
     /// The hands of the demo person without the bone in their middle: every finger has a palm bone of its own on the forearm.
-    /// With `sleeve` a strap hangs beside them that begins at the elbow.
-    fn hands_of_palms(sleeve: bool) -> Model {
+    /// Beside them hangs a strap of so many bones that begins at the elbow.
+    fn hands_of_palms(strap: usize) -> Model {
         let (mut m, _) = crate::demo::body("person");
         let world = m.world(&m.rest());
         let whole = Rig::detect(&m).unwrap();
-        let add = |m: &mut Model, like: usize, name: String, up: usize, at: glam::Mat4| {
-            let mut n = m.nodes[like].clone();
-            n.name = name;
-            n.parent = Some(up);
-            let over = if up < world.len() { world[up] } else { m.world(&m.rest())[up] };
-            n.rest = crate::model::Trs::of(over.inverse() * at);
-            m.nodes.push(n);
-            m.is_bone.push(true);
-            m.order.push(m.nodes.len() - 1);
-            for x in &mut m.meshes {
-                let mut bind = (*x.bind).clone();
-                bind.resize(m.nodes.len(), glam::Mat4::IDENTITY);
-                bind[m.nodes.len() - 1] = at.inverse();
-                x.bind = std::sync::Arc::new(bind);
-            }
-            m.nodes.len() - 1
-        };
         for s in ["l", "r"] {
             let role = |x: &str| whole.get(&format!("{x}.{s}")).unwrap();
             let (fore, hand) = (role("forearm"), role("hand"));
             for (k, f) in ["thumb1", "index1", "ring1", "little1"].iter().enumerate() {
-                let palm = add(&mut m, hand, format!("Plate{k}.{s}"), fore, world[hand]);
-                let first = role(f);
-                m.nodes[first].parent = Some(palm);
-                m.nodes[first].rest = crate::model::Trs::of(world[hand].inverse() * world[first]);
+                let palm = bone(&mut m, format!("Plate{k}.{s}"), fore, world[hand]);
+                put(&mut m, role(f), palm, world[role(f)]);
             }
             m.nodes[hand].name = format!("Plate4.{s}");
-            if sleeve {
-                let near = glam::Mat4::from_translation(
-                    world[fore].w_axis.truncate().lerp(world[hand].w_axis.truncate(), 0.1),
-                );
-                let mut up = fore;
-                for k in 0..4 {
-                    up = add(&mut m, hand, format!("Strap{k}.{s}"), up, near);
-                }
+            let near = world[fore].w_axis.truncate().lerp(world[hand].w_axis.truncate(), 0.1);
+            let mut up = fore;
+            for k in 0..strap {
+                up = bone(&mut m, format!("Strap{k}.{s}"), up, glam::Mat4::from_translation(near));
             }
         }
-        // Parents come first.
-        let deep: Vec<usize> = (0..m.nodes.len()).map(|i| m.up(i).count()).collect();
-        m.order.sort_by_key(|i| deep[*i]);
         m
+    }
+
+    /// The body as a command sees it.
+    fn read(m: &mut Model) -> Rig {
+        m.join(&unjoined(m));
+        Rig::detect(m).unwrap()
     }
 
     #[test]
     fn a_hand_of_several_palms_is_one_hand() {
-        for sleeve in [false, true] {
-            let mut m = hands_of_palms(sleeve);
+        // A strap may have fewer bones than a palm, more, or more than twice as many.
+        for strap in [0, 4, 5, 9] {
+            let mut m = hands_of_palms(strap);
             let before = m.rest();
-            m.join(&unjoined(&m));
-            let r = Rig::detect(&m).unwrap();
+            let r = read(&mut m);
             for s in ["l", "r"] {
                 let hand = r.get(&format!("hand.{s}")).unwrap();
                 for f in ["thumb", "index", "middle", "ring", "little"] {
@@ -1349,7 +1351,7 @@ mod tests {
             let name = |i: &usize| m.nodes[*i].name.as_str();
             assert_eq!(r.palms.len(), 8, "{:?}", r.palms.iter().map(|x| name(&x.1)).collect::<Vec<_>>());
             assert!(!r.loose.iter().any(|i| name(i).starts_with("Plate")), "a palm swings like cloth");
-            assert_eq!(r.loose.iter().filter(|i| name(i).starts_with("Strap")).count(), if sleeve { 8 } else { 0 });
+            assert_eq!(r.loose.iter().filter(|i| name(i).starts_with("Strap")).count(), 2 * strap);
             // And the file gets its bones back where it had them.
             for (a, b) in m.as_in_file(&m.rest()).local.iter().zip(&before.local) {
                 assert!(a.t.abs_diff_eq(b.t, 1e-4) && a.r.dot(b.r).abs() > 0.9999);
