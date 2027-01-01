@@ -2,7 +2,7 @@
 use super::body::Figure;
 use super::feel::{FINE, Now, close};
 use super::setup::Setup;
-use crate::{feet, field::Near, touch};
+use crate::{feet, field::Near, places::Lay, touch};
 use glam::Vec3;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -189,8 +189,31 @@ fn around_the_trunk(b: &Figure, now: &[Now], own: &[Vec<usize>], gap: usize, out
     }
 }
 
+/// A hand that a key lays on a leg is not held on the other side of it, where the source had it: one that hung behind the thigh was held there and drawn to
+/// the front at once, and the arm turned over. It is let go and not pushed to its side: that was 14 cm right through the thigh, and wrung the arms of other
+/// bodies. What draws it to its place finds the way around by itself. Of two arms both move, and the place with them: there it helped nobody.
+fn laid_on_legs(s: &Setup, now: &[Now], sides: &mut Sides) {
+    let (way_in, gap) = ((0.3 * s.fps) as usize, (s.fps * FINE as f32 * 0.08) as usize);
+    let on_leg = |l: &Lay| l.thing.is_none() && l.hangs.is_none() && s.r.legs.iter().any(|x| x.bones.contains(&l.bone));
+    for (from, to, l) in s.plan.lays.iter().filter(|x| on_leg(&x.2)) {
+        let (Some(hand), Some(leg)) = (s.part(l.hand), s.part(l.bone)) else { continue };
+        let (from, to) = (from.saturating_sub(way_in) * FINE, ((to + way_in) * FINE).min(now.len() - 1));
+        for (pair, out) in [((hand, leg), l.out), ((leg, hand), -l.out)] {
+            let Some(way) = sides.get_mut(&pair) else { continue };
+            let with: Vec<Option<f32>> =
+                (from..=to).map(|i| way[i].map(|v| v.dot(now[i].w.rot(l.bone) * out))).collect();
+            for (a, z) in feet::runs(&with.iter().map(Option::is_some).collect::<Vec<_>>(), gap) {
+                if with[a..=z].iter().flatten().sum::<f32>() < 0.0 {
+                    way[from + a..=from + z].fill(None);
+                }
+            }
+        }
+    }
+}
+
 /// By which side a hand has come is not always a matter of what is near: the keys and the recorded person say it. What comes later here wins.
 pub fn told_sides(s: &Setup, now: &[Now], sides: &mut Sides) {
+    laid_on_legs(s, now, sides);
     let (plan, b, r, rest, ribs, head, n, fine) = (s.plan, &s.b, s.r, &s.rest, s.ribs, s.head, s.n, now.len());
     // A hand on a thing is on the side it was told, and the forearm comes from there too: there is nothing to choose.
     let way_in = (0.3 * s.fps) as usize;

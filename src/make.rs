@@ -755,6 +755,40 @@ mod tests {
         }
     }
 
+    /// The recorded hand hangs behind the thigh, the key lays it on the front. It was held behind and drawn to the front at once, and the arm of `person`
+    /// turned over: the elbow came out 30 degrees past straight and the hand 144 degrees around the forearm (#14). Pushed to the front right through the
+    /// thigh, the arms of `man` turned over instead: across both bones from 2.4 s on, straight out of the place from 2.6 s on.
+    #[test]
+    fn a_hand_laid_on_the_thigh_does_not_turn_the_arm_over() {
+        for (who, from, to) in [("person", 0.9, 2.3), ("man", 2.4, 3.9), ("man", 2.6, 3.9)] {
+            let (m, r, made) = played_by(
+                who,
+                &format!(
+                    r#"{{"recording":{{"file":"people:limping","from":{from},"to":{to}}},"keys":[{{"t":0,"touch.r":"thigh"}},{{"t":{:.1},"touch.r":"thigh"}}]}}"#,
+                    to - from
+                ),
+            );
+            let [arm, fore, hand] = ["arm.r", "forearm.r", "hand.r"].map(|x| r.roles[x]);
+            let rest = World::of(&m, &m.rest());
+            let along = (rest.at(hand) - rest.at(fore)).normalize();
+            for (f, p) in made.clip.frames.iter().enumerate() {
+                let w = World::of(&m, p);
+                let (upper, lower) = ((w.at(fore) - w.at(arm)).normalize(), (w.at(hand) - w.at(fore)).normalize());
+                let out = (w.rot(arm) * r.hinge[&arm]).reject_from_normalized(upper).normalize();
+                let past = upper.angle_between(lower).to_degrees()
+                    * lower.reject_from_normalized(upper).normalize_or_zero().dot(out);
+                assert!(past < 20.0, "{who} from {from} s: the elbow is {past:.0} degrees past straight in frame {f}");
+                let turned = |b: usize| w.rot(b) * rest.rot(b).inverse();
+                let q = turned(fore).inverse() * turned(hand);
+                let twist = 2.0 * (q.xyz().dot(along) / q.w).atan().to_degrees();
+                assert!(
+                    twist.abs() < 100.0,
+                    "{who} from {from} s: the hand is turned by {twist:.0} degrees around the forearm in frame {f}"
+                );
+            }
+        }
+    }
+
     /// Who is set down on a bench over a recording that stands bends the knees on the way and stays there from key to key.
     #[test]
     fn who_is_told_to_sit_does_not_stand_up_between_the_keys() {
