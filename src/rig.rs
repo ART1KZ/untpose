@@ -1509,6 +1509,25 @@ mod tests {
         }
     }
 
+    /// The skin of a real hand lies on all of its palms, and a handle lies on all of it.
+    #[test]
+    fn a_handle_lies_on_the_skin_of_every_palm() {
+        let (one, _) = crate::demo::body("person");
+        let mut m = hands_of_palms(0);
+        let [hand, front, back] = ["Plate4.l", "Plate1.l", "Plate3.l"].map(|x| m.find(x).unwrap() as u32);
+        let z = m.world(&m.rest())[hand as usize].w_axis.z;
+        for x in &mut m.meshes {
+            for (s, p) in x.skin.iter_mut().zip(&x.pos) {
+                let to = [(p.z > z + 0.01, front), (p.z < z - 0.01, back)].into_iter().find(|x| x.0);
+                s.iter_mut().filter(|b| b.0 == hand).for_each(|b| b.0 = to.map_or(hand, |x| x.1));
+            }
+        }
+        let r = read(&mut m);
+        let handle = |m: &Model, r: &Rig| crate::hand::Hand::of(m, r, 'l').unwrap().handle(0.015);
+        let (a, b) = (handle(&one, &Rig::detect(&one).unwrap()), handle(&m, &r));
+        assert!(a.distance(b) < 1e-3, "{a} {b}");
+    }
+
     #[test]
     fn fingers_belong_to_a_hand_with_a_name_of_its_own() {
         let (mut m, _) = crate::demo::body("person");
