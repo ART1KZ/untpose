@@ -176,6 +176,7 @@ pub fn fix(Job { a, t, off, trace, m, r, .. }: Job) -> Res<()> {
             }
         );
         clip.frames.clone_from(&plain.frames);
+        clip.origin.clone_from(&plain.origin);
         found = check::run(&m, &r, &clip, &body);
     }
     // Clean is not the same as better: where it is another motion now is said too.
@@ -285,6 +286,9 @@ mod tests {
             let told = check::run(&now, &r, &now.clips[0], &touch::Body::of(&now, &r));
             assert!(!told.iter().any(|p| p.what == "falls"), "{options:?}: {:?}", now.clips[0].origin.carried);
         }
+        // The push is behind the cut and stays there, or the last frame would say that a wall carries the body.
+        let (_, [_, now]) = fixed(&clip, "push-behind", &["--to", "2", "--snap", "0.8"]);
+        assert!(now.clips[0].origin.carried.iter().all(|x| x[0] > 2.1), "{:?}", now.clips[0].origin.carried);
         for x in [body, keys, clip] {
             let _ = std::fs::remove_file(x);
         }

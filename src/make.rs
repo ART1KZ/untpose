@@ -276,7 +276,7 @@ impl Set<'_> {
             let rest = crate::limb::World::of(m, &m.rest());
             let k = motion::size(r, mo, &|b| rest.at(b)) / r.hip_height;
             let (near, pelvis) = ((0.3 * fill::FPS) as usize, mo.root.iter().map(|x| x[1] * k).collect::<Vec<f32>>());
-            plan.over_lets_jump(r, &pelvis, (0.5 * fill::FPS) as usize);
+            plan.over_lets_jump(r, &pelvis, (0.5 * fill::FPS) as usize, marks);
             plan.over_gives_way(near, marks);
         }
         clip.origin.carried = plan.walls.iter().map(|x| [x.from, x.to].map(|f| f as f32 / fill::FPS)).collect();

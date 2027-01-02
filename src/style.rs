@@ -348,7 +348,11 @@ pub fn act(
         (0..at.len()).map(|i| (feel(i, |f| f.snap), feel(i, |f| f.hold) * c.fps)).unzip();
     let when = moments(&speed, &flying, &at, &snap, &hold, 0.2 * c.fps);
     let fps = c.fps;
+    // What lies before or behind a piece that was cut out stays there: no frame of it has moved.
     c.retime(|t| {
+        if !(0.0..=(n - 1) as f32 / fps).contains(&t) {
+            return t;
+        }
         let off = |f: &usize| (when[*f] - t * fps).abs();
         (0..n).min_by(|a, b| off(a).total_cmp(&off(b))).unwrap_or(0) as f32 / fps
     });

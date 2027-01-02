@@ -141,7 +141,7 @@ impl Plan {
     /// A jump may be told by the pelvis alone: where a key has it higher than tiptoes reach and higher than the recorded person had it, the feet leave the
     /// ground before that key and come back behind it, and nobody was recorded doing so. Who only straightens up keeps the feet where they were, and so does
     /// everybody more than `long` away. `pelvis` is that of the recorded person, as a share of the height of the pelvis.
-    pub fn over_lets_jump(&mut self, r: &Rig, pelvis: &[f32], long: usize) {
+    pub fn over_lets_jump(&mut self, r: &Rig, pelvis: &[f32], long: usize, marks: &[usize]) {
         let mut told: Vec<(usize, bool)> = self
             .points
             .iter()
@@ -152,8 +152,9 @@ impl Plan {
             })
             .collect();
         told.sort_unstable();
-        // Who is up in two keys in a row, lifted or floating, is up all the way between them.
-        let stays = told.windows(2).filter(|k| k[0].1 && k[1].1).map(|k| (k[0].0, k[1].0));
+        // Who is up in two keys in a row, lifted or floating, is up all the way between them. Past a key that says nothing of the pelvis the recording goes on.
+        let next = |a: usize, b: usize| !marks.iter().any(|k| a < *k && *k < b);
+        let stays = told.windows(2).filter(|k| k[0].1 && k[1].1 && next(k[0].0, k[1].0)).map(|k| (k[0].0, k[1].0));
         let free: Vec<(usize, usize)> =
             told.iter().filter(|k| k.1).map(|k| (k.0.saturating_sub(long), k.0 + long)).chain(stays).collect();
         for (from, to) in free {

@@ -279,7 +279,7 @@ fn a_foot_on_a_wall_carries_the_body() {
 #[test]
 fn only_a_jump_lets_the_feet_go() {
     let (_, r) = crate::demo::body("person");
-    let free = |keys: &[(usize, f32)]| {
+    let free = |keys: &[(usize, f32)], marks: &[usize]| {
         let hips = |(frame, high): &(usize, f32)| Point {
             frame: *frame,
             bone: r.roles["hips"],
@@ -291,13 +291,15 @@ fn only_a_jump_lets_the_feet_go() {
         };
         let mut plan =
             Plan { points: keys.iter().map(hips).collect(), over: vec![[0.01; 2]; 120], ..Default::default() };
-        plan.over_lets_jump(&r, &[0.97; 120], 15);
+        plan.over_lets_jump(&r, &[0.97; 120], 15, marks);
         (0..120).filter(|f| plan.too_high(*f, 0).is_infinite()).collect::<Vec<usize>>()
     };
-    assert!(free(&[(60, 1.05)]).is_empty());
-    assert_eq!(free(&[(60, 1.3)]), (45..=75).collect::<Vec<usize>>());
+    assert!(free(&[(60, 1.05)], &[60]).is_empty());
+    assert_eq!(free(&[(60, 1.3)], &[60]), (45..=75).collect::<Vec<usize>>());
     // Somebody who is lifted and hangs there for more than a second sank in the middle.
-    assert_eq!(free(&[(40, 1.5), (80, 1.5)]), (25..=95).collect::<Vec<usize>>());
+    assert_eq!(free(&[(40, 1.5), (80, 1.5)], &[40, 80]), (25..=95).collect::<Vec<usize>>());
+    // With a key for the eyes between them these are two jumps, and a walk as recorded in the middle.
+    assert_eq!(free(&[(20, 1.5), (100, 1.5)], &[20, 60, 100]), (5..=35).chain(85..=115).collect::<Vec<usize>>());
 }
 
 /// Running along a wall, a push off it: the sole lies on what is beside the body, and stays there while both keys say so.
