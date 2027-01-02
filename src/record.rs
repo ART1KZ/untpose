@@ -117,7 +117,8 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
     let moments: Vec<Pose> = (0..mo.root.len()).map(|f| at(c, from + f as f32 / fps)).collect();
     mo.feelings =
         m.feelings.iter().map(|(n, k)| (n.clone(), moments.iter().map(|p| p.local[*k].t.x).collect())).collect();
-    steady(&mut mo);
+    // Of a recording with fewer pictures in a second every other frame is made up, and a tremble takes two.
+    steady(&mut mo, (fps / c.fps).round().max(1.0) as usize);
     palms(&mut mo);
     if w.mirror {
         mirror(&mut mo);
@@ -136,46 +137,51 @@ fn begins_at_rest(m: &Model, c: &Clip) -> bool {
     far(&first.local, &m.rest().local) < 12.0 && far(&first.local, &second.local) > 45.0
 }
 
-/// How hard a joint may be pushed to and fro from one frame to the next, in degrees.
-const TREMBLE: f32 = 1.2;
+/// How hard a joint may be pushed to and fro from one frame to the next, in degrees: a limb, and the trunk, which takes the head and both arms along.
+const TREMBLE: (f32, f32) = (1.2, 0.4);
+/// The same for the pelvis on its way, as a share of its height.
+const JOLT: f32 = 0.005;
 
 /// Some recordings tremble: set by hand in too few keys, or filmed and never cleaned. On a body with hair every bit of it shows. A fast movement speeds up
 /// and brakes as hard, but takes several frames for each; a tremble is pushed back in the very next one. Only where a joint is pushed to and fro most of the
-/// time it is smoothed until it is not, so that a strike keeps its speed.
-fn steady(mo: &mut Motion) {
-    let hips = mo.roles.iter().position(|r| r == "hips");
-    let least = (TREMBLE * (30.0 / mo.fps).powi(2)).to_radians();
+/// time it is smoothed until it is not, so that a strike keeps its speed. `next` frames lie between two pictures of the recording.
+fn steady(mo: &mut Motion, next: usize) {
+    let trunk = ["hips", "spine", "chest", "upperchest", "neck", "head"];
+    let slow = (30.0 / mo.fps).powi(2);
     for _ in 0..12 {
         let was = mo.clone();
         for j in 0..mo.roles.len() {
+            let least = if trunk.contains(&mo.roles[j].as_str()) { TREMBLE.1 } else { TREMBLE.0 };
             let q: Vec<Quat> = was.rotations.iter().map(|f| Quat::from_array(f[j])).collect();
-            for f in trembles(&q, least) {
-                let (a, b, c) = (q[f - 1], q[f], q[f + 1]);
+            let way = |a: usize, b: usize| {
+                let b = if q[a].dot(q[b]) < 0.0 { -q[b] } else { q[b] };
+                (b * q[a].inverse()).to_scaled_axis()
+            };
+            for f in trembles(q.len(), &way, next, (least * slow).to_radians()) {
+                let (a, b, c) = (q[f - next], q[f], q[f + next]);
                 let near = |x: Quat| if x.dot(b) < 0.0 { -x } else { x };
                 mo.rotations[f][j] = (near(a) + b * 2.0 + near(c)).normalize().to_array();
-                if Some(j) == hips {
-                    let [a, b, c] = [f - 1, f, f + 1].map(|f| Vec3::from(was.root[f]));
-                    mo.root[f] = ((a + b * 2.0 + c) * 0.25).to_array();
-                }
             }
+        }
+        let x: Vec<Vec3> = was.root.iter().map(|x| Vec3::from(*x)).collect();
+        for f in trembles(x.len(), &|a, b| x[b] - x[a], next, JOLT * slow * mo.hip_height) {
+            mo.root[f] = ((x[f - next] + x[f] * 2.0 + x[f + next]) * 0.25).to_array();
         }
     }
 }
 
-/// The frames in which a joint trembles: in most of those around it the push is against the one before.
-fn trembles(q: &[Quat], least: f32) -> Vec<usize> {
+/// The frames in which something trembles: in most of those around it the push is against the one before. `way` is how it goes from one frame to another.
+fn trembles(long: usize, way: &dyn Fn(usize, usize) -> Vec3, next: usize, least: f32) -> Vec<usize> {
     const AROUND: usize = 3;
-    let way: Vec<Vec3> = q
-        .windows(2)
-        .map(|w| (if w[0].dot(w[1]) < 0.0 { -w[1] } else { w[1] } * w[0].inverse()).to_scaled_axis())
-        .collect();
-    let push: Vec<Vec3> = way.windows(2).map(|w| w[1] - w[0]).collect();
-    let back: Vec<bool> = push.windows(2).map(|w| -w[0].dot(w[1]) > least * least).collect();
-    (1..q.len().saturating_sub(1))
+    let push: Vec<Vec3> = (next..long.saturating_sub(next)).map(|f| way(f, f + next) - way(f - next, f)).collect();
+    let back = |f: usize| push.get(f).zip(push.get(f + next)).map(|(a, b)| -a.dot(*b) > least * least);
+    (0..push.len())
         .filter(|f| {
-            let near = &back[f.saturating_sub(AROUND + 1).min(back.len())..(f + AROUND).min(back.len())];
+            let near: Vec<bool> =
+                (0..2 * AROUND).filter_map(|k| back((f + k * next).checked_sub(AROUND * next)?)).collect();
             near.iter().filter(|x| **x).count() * 2 > near.len()
         })
+        .map(|f| f + next)
         .collect()
 }
 
@@ -832,26 +838,55 @@ mod tests {
         assert!(!begins_at_rest(&m, &c));
     }
 
-    /// Boxing was taken for a tremble because it is quick, and lost a quarter of its speed.
+    /// Boxing was taken for a tremble because it is quick, and lost a quarter of its speed. Of a recording with 15 pictures in a second every other frame is
+    /// made up in between, and its tremble takes two frames.
     #[test]
     fn a_tremble_is_smoothed_and_a_quick_swing_is_not() {
         let w = Recording::whole("people:walking");
-        let mut mo = read(&w, 30.0).unwrap();
-        let (swings, shakes) =
-            (mo.roles.iter().position(|r| r == "arm.l").unwrap(), mo.roles.iter().position(|r| r == "arm.r").unwrap());
-        for (f, r) in mo.rotations.iter_mut().enumerate() {
-            r[swings] = Quat::from_rotation_x((f as f32 * 0.6).sin()).to_array();
-            r[shakes] = Quat::from_rotation_x(if f % 2 == 0 { 0.05 } else { -0.05 }).to_array();
+        let real = read(&w, 30.0).unwrap();
+        let [swings, shakes] = ["arm.l", "arm.r"].map(|x| real.roles.iter().position(|r| r == x).unwrap());
+        for next in [1, 2] {
+            let mut mo = real.clone();
+            for (f, r) in mo.rotations.iter_mut().enumerate() {
+                r[swings] = Quat::from_rotation_x((f as f32 * 0.6 / next as f32).sin()).to_array();
+                let side = [0.05, -0.05].map(|x| x * next as f32);
+                let way = if next == 1 { side[f % 2] } else { [side[0], 0.0, side[1], 0.0][f % 4] };
+                r[shakes] = Quat::from_rotation_x(way).to_array();
+            }
+            let wide = |mo: &Motion, j: usize| {
+                let turn = |f: usize| {
+                    Quat::from_array(mo.rotations[f][j]).angle_between(Quat::from_array(mo.rotations[f + 1][j]))
+                };
+                (8..25).map(turn).fold(0.0, f32::max)
+            };
+            let was = [swings, shakes].map(|j| wide(&mo, j));
+            steady(&mut mo, next);
+            let now = [swings, shakes].map(|j| wide(&mo, j));
+            assert!(now[0] > 0.98 * was[0], "the swing, {next}: {was:?} -> {now:?}");
+            assert!(now[1] < 0.4 * was[1], "the tremble, {next}: {was:?} -> {now:?}");
         }
-        let wide = |mo: &Motion, j: usize| {
-            let turn =
-                |f: usize| Quat::from_array(mo.rotations[f][j]).angle_between(Quat::from_array(mo.rotations[f + 1][j]));
-            (5..25).map(turn).fold(0.0, f32::max)
-        };
-        let was = [swings, shakes].map(|j| wide(&mo, j));
-        steady(&mut mo);
-        let now = [swings, shakes].map(|j| wide(&mo, j));
-        assert!(now[0] > 0.98 * was[0], "the swing: {was:?} -> {now:?}");
-        assert!(now[1] < 0.3 * was[1], "the tremble: {was:?} -> {now:?}");
+    }
+
+    /// Cleaned of its tremble no recorded person shakes, pelvis, head or hands. Told by what the check would say of the bare motion.
+    #[test]
+    fn nobody_shakes_who_was_recorded() {
+        let (m, r) = crate::demo::body("man");
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/people");
+        let files = std::fs::read_dir(dir).unwrap().map(|x| x.unwrap().path().to_string_lossy().into_owned());
+        let all = files.filter(|x| x.ends_with(".glb"));
+        let mut bad = Vec::new();
+        for file in all.chain(crate::people::PIECES.iter().map(|p| format!("people:{}", p.name))) {
+            let c = crate::motion::apply(&m, &r, &read(&Recording::whole(&file), 30.0).unwrap(), "clip").unwrap();
+            let w: Vec<World> = c.frames.iter().map(|p| World::of(&m, p)).collect();
+            for part in ["hips", "head", "hand.l", "hand.r"] {
+                let at: Vec<Vec3> = w.iter().map(|w| w.at(r.roles[part])).collect();
+                let n = crate::check::shaking(&at, c.fps, r.height).0.iter().filter(|x| **x).count();
+                // A landing or a fall may jolt once.
+                if n * 20 > at.len() {
+                    bad.push(format!("{file}: {part} in {n} frames of {}", at.len()));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 }

@@ -2,10 +2,10 @@
 
 ## 0.3.0
 
-- A pleated skirt is a skirt, also where the file ties its pleats to the thighs, as many games do. They were taken for legs: they pushed the rest of the cloth away, both legs went out through its sides, and `check` called every fold a hole.
-- No leg comes through a skirt or a coat any more. When a knee went up and shut quickly, in a kick or a fall, the hem slipped around it and hung under the thigh until the end of the clip.
+- A pleated skirt is a skirt, also where the file ties its pleats to the thighs, as many games do. They were taken for legs: they pushed the rest of the cloth away, both legs went out through its sides, and `check` called every fold a hole. A skirt that hardly hangs on its bones at all no longer stops the program.
 - An arm that makes room for a skirt does not go into the chest for it.
-- `check --like keys.json` tells how much of the recorded person is left in a clip: the lean of the trunk, every limb, the speed of the swings, when the feet stand. A strike that lost half of its lean is not broken, it is dull, and nothing said so.
+- A recorded strike keeps its speed. Anything quick was taken for a trembling recording and smoothed: boxing lost a quarter of the speed of its fists. A tremble is pushed to and fro from one frame to the next, a strike is not; now only the joints and the moments that tremble are smoothed.
+- `check --like keys.json` tells how much of the recorded person is left in a clip: the lean of the trunk, every limb, the speed of the swings, when the feet stand. A strike that lost half of its lean is not broken, it is dull, and nothing said so. What the person drags a foot along the ground is no slide then.
 - `--paint` for `sheet`, `film` and `check --show` gives every part a colour of its own, legs red and orange, cloth blue: what comes through what is seen at once.
 - `demo dancer`, a figure in a pleated skirt that is one piece of cloth.
 - The exam asks both how much is broken, by weight, and how far a motion is from its person. It has fourteen quick motions more, strikes, kicks, a sword, turns in the air, and a third of it is closed: told as sums only, so that nobody fits the program to them.

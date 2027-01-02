@@ -262,7 +262,7 @@ impl Told {
 
     /// The same with a skirt: much of it often moves with the hips and the thighs, but it is no skin of theirs. A pleat may be a piece of its own and go
     /// along with the thigh more than with any strip, so a strip that holds it at all tells what it is: taken for a leg, nine tenths of a pleated skirt
-    /// pushed the rest of it away. Trousers hang on no strip.
+    /// pushed the rest of it away. Trousers hang on no strip. Where body and skirt are one surface only what hangs on a strip for the most part counts.
     pub fn skirts(&self, r: &Rig, mesh: &Mesh, of: Vec<Option<usize>>) -> Vec<Option<usize>> {
         let held = |i: usize, c: usize| {
             mesh.skin[i].iter().filter(|x| self.owner[x.0 as usize] == Some(c)).map(|x| x.1).sum::<f32>() > 0.05
@@ -274,12 +274,15 @@ impl Told {
             return of;
         }
         let piece = islands(mesh);
+        let feet: Vec<usize> = ["shin.l", "shin.r", "foot.l", "foot.r"].iter().filter_map(|x| r.get(x)).collect();
+        let body: std::collections::HashSet<u32> =
+            (0..piece.len()).filter(|i| feet.contains(&main_bone(&mesh.skin[*i]))).map(|i| piece[i]).collect();
         let mut count: std::collections::HashMap<u32, (usize, Vec<usize>)> = Default::default();
         for (i, l) in piece.iter().enumerate() {
             let e = count.entry(*l).or_insert_with(|| (0, vec![0; cloth.len()]));
             e.0 += 1;
             for (c, n) in cloth.iter().zip(&mut e.1) {
-                *n += usize::from(held(i, *c));
+                *n += usize::from(if body.contains(l) { of[i] == Some(*c) } else { held(i, *c) });
             }
         }
         let low: Vec<Option<usize>> = ["hips", "thigh.l", "thigh.r"].iter().map(|x| r.get(x)).collect();

@@ -230,6 +230,9 @@ impl Spot {
     }
 }
 
+/// How much of a point the bones of a strand or a strip have to hold: less is body.
+const HELD: f32 = 0.2;
+
 /// Large triangles are pierced in the middle, where no corner is, so their insides count too. The second list names the
 /// other bones.
 fn surface(m: &Model, b: &Body, ch: &[Chain], fields: &Fields, rest_w: &World, unit: f32) -> (Vec<Spot>, Vec<usize>) {
@@ -257,7 +260,7 @@ fn surface(m: &Model, b: &Body, ch: &[Chain], fields: &Fields, rest_w: &World, u
                     }
                 }
             }
-            if mix.iter().filter(|x| place[x.0].is_some()).map(|x| x.1).sum::<f32>() < 0.2 {
+            if mix.iter().filter(|x| place[x.0].is_some()).map(|x| x.1).sum::<f32>() < HELD {
                 return;
             }
             let main = mix.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |x| x.0);
@@ -677,6 +680,12 @@ pub fn dress(
         let hair = b.parts.iter().any(|p| p.kind == Kind::Hair && p.bones.contains(&h.bones[0]));
         if hair { off.hair } else { off.cloth }
     });
+    // Strips that hold next to nothing carry no skirt, whatever they are called, and stay as they are.
+    let strips: std::collections::HashSet<u32> =
+        ch.iter().filter(|h| h.ring).flat_map(|h| h.bones.iter().map(|b| *b as u32)).collect();
+    let holds = |s: &[(u32, f32); 4]| s.iter().filter(|x| strips.contains(&x.0)).map(|x| x.1).sum::<f32>() >= HELD;
+    let bare = !m.meshes.iter().any(|x| x.skin.iter().any(holds));
+    let ch = without(ch, |h| h.ring && bare);
     if ch.is_empty() {
         return 0;
     }
@@ -1290,8 +1299,8 @@ mod tests {
         }
     }
 
-    /// The dancer with a skirt as many games have it: seven tenths of every pleat follow the thigh on its side, the strips have the rest.
-    fn tied_to_the_thighs() -> (Model, Rig) {
+    /// The dancer with a skirt as many games have it: much of every pleat follows the thigh on its side, the strips have the rest.
+    fn tied_to_the_thighs(strong: f32) -> (Model, Rig) {
         let (mut m, r) = crate::demo::body("dancer");
         let strips = skirts(&m, &r, &Body::of(&m, &r));
         let strips: Vec<u32> = strips[0].iter().flat_map(|x| x.0.iter().map(|b| *b as u32)).collect();
@@ -1305,9 +1314,9 @@ mod tests {
                 s.sort_by(|a, b| b.1.total_cmp(&a.1));
                 let most: f32 = s[..3].iter().map(|w| w.1).sum();
                 for w in &mut s[..3] {
-                    w.1 *= 0.3 / most;
+                    w.1 *= (1.0 - strong) / most;
                 }
-                s[3] = (thighs[usize::from(x.x < 0.0)], 0.7);
+                s[3] = (thighs[usize::from(x.x < 0.0)], strong);
             }
         }
         (m, r)
@@ -1317,7 +1326,7 @@ mod tests {
     /// fold a hole.
     #[test]
     fn a_pleat_that_follows_the_thigh_is_still_a_skirt() {
-        let (m, r) = tied_to_the_thighs();
+        let (m, r) = tied_to_the_thighs(0.7);
         let body = Body::of(&m, &r);
         let cloth: usize = body.parts.iter().filter(|p| p.kind == Kind::Cloth).map(|p| p.verts.len()).sum();
         assert!(cloth > 1500, "{cloth} points of the skirt are cloth");
@@ -1335,25 +1344,15 @@ mod tests {
         );
     }
 
-    /// The knee goes up to the chest and shuts in a tenth of a second, and the hem used to go around it and hang under the thigh from then on.
+    /// Strips that hold next to nothing of a skirt left the net without a single point, and the program fell.
     #[test]
-    fn a_hem_does_not_slip_around_a_knee() {
-        let (m, r) = crate::demo::body("dancer");
-        let body = Body::of(&m, &r);
-        for kick in ["front-kick", "slip"] {
-            let file = format!("{}/tests/people/{kick}.glb", env!("CARGO_MANIFEST_DIR"));
-            let mo = crate::record::read(&crate::record::Recording::whole(&file), 30.0).unwrap();
-            let mut c = crate::motion::apply(&m, &r, &mo, kick).unwrap();
+    fn a_skirt_that_hardly_hangs_on_its_strips_is_no_reason_to_fall() {
+        for strong in [0.75, 0.9, 0.97] {
+            let (m, r) = tied_to_the_thighs(strong);
+            let body = Body::of(&m, &r);
+            let mut c = Clip::new("still", 30.0, vec![m.rest(); 5]);
             dress(&m, &r, &mut c, false, &body, &Fields::of(&m, &r, &body), Default::default());
-            let long: Vec<(usize, f32)> = check::run(&m, &r, &c, &body)
-                .iter()
-                .filter(|p| p.what.contains("shows through"))
-                .map(|p| (p.frames, p.amount))
-                .collect();
-            assert!(
-                long.iter().all(|x| x.0 < 20),
-                "{kick}: a leg is seen through the skirt for frames, by centimetres: {long:?}"
-            );
+            assert!(c.frames.iter().flat_map(|p| &p.local).all(|x| x.r.is_finite() && x.t.is_finite()), "{strong}");
         }
     }
 

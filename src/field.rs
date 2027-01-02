@@ -502,14 +502,6 @@ impl Placed<'_> {
     }
 
     /// How a bone is turned against its rest.
-    /// A point of the room as the bone has it; nothing for a bone that carries no skin.
-    pub fn inside(&self, bone: usize, x: Vec3) -> Option<Vec3> {
-        self.of.grids.iter().position(|g| g.bone == bone).map(|k| self.to[k].transform_point3(x))
-    }
-    /// And where such a point is in the room.
-    pub fn outside(&self, bone: usize, x: Vec3) -> Option<Vec3> {
-        self.of.grids.iter().position(|g| g.bone == bone).map(|k| self.to[k].inverse().transform_point3(x))
-    }
     pub fn turned(&self, bone: usize) -> Quat {
         self.of
             .grids

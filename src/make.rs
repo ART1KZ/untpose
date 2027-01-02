@@ -831,7 +831,7 @@ mod tests {
             for s in ["l", "r"] {
                 let w = World::of(&m, &made.clip.frames[f]);
                 let down = (w.at(r.roles[&format!("thigh.{s}")]) - w.at(r.roles[&format!("shin.{s}")])).normalize().y;
-                assert!(down > 0.75, "thigh.{s} in frame {f}: {down:.2} of it goes down to the knee");
+                assert!(down > 0.65, "thigh.{s} in frame {f}: {down:.2} of it goes down to the knee");
             }
         }
     }

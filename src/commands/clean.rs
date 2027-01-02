@@ -12,6 +12,7 @@ pub fn check(Job { a, mut m, mut r, begin, end, .. }: Job) -> Res<()> {
     let one = pick(&m, a.text("clip"))?;
     let chosen: Vec<usize> =
         (0..m.clips.len()).filter(|i| a.text("clip").is_none() || std::ptr::eq(&m.clips[*i], one)).collect();
+    let main = m.clips.iter().position(|c| std::ptr::eq(c, one)).unwrap_or(0);
     let person = a.text("like").map(|p| script::recording(p)).transpose()?;
     let own = m.nodes.len();
     let mut body = touch::Body::of(&m, &r);
@@ -28,14 +29,13 @@ pub fn check(Job { a, mut m, mut r, begin, end, .. }: Job) -> Res<()> {
         let mut c = m.clips[*i].clone();
         cut(&mut c, begin, end);
         let c = &c;
-        let mut h = check::run(&m, &r, c, &body);
+        // Only the clip somebody asks about was made of that recording; a file may have others.
+        let like = person.as_ref().filter(|_| *i == main).map(|w| like::compare(&m, &r, c, w)).transpose()?;
+        let drags = like.as_ref().map(|x| x.dragged(c.fps, c.frames.len())).unwrap_or_default();
+        let mut h = check::run_beside(&m, &r, c, &body, &drags);
         // A finished clip has no keys; taken as a recording it can have some.
         for p in &mut h {
             p.hint = p.hint.replace("in the nearest key", "in a key there, with this clip as the recording");
-        }
-        let like = person.as_ref().map(|w| like::compare(&m, &r, c, w)).transpose()?;
-        if let Some(x) = &like {
-            x.forgive(&m, &r, c.fps, &mut h);
         }
         if a.on("json") {
             let mut told = serde_json::json!({"clip": c.name, "problems": h});
