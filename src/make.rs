@@ -852,6 +852,23 @@ mod tests {
     /// The recorded hand hangs behind the thigh, the key lays it on the front. It was held behind and drawn to the front at once, and the arm of `person`
     /// turned over: the elbow came out 30 degrees past straight and the hand 144 degrees around the forearm (#14). Pushed to the front right through the
     /// thigh, the arms of `man` turned over instead: across both bones from 2.4 s on, straight out of the place from 2.6 s on.
+    /// The knee lifts the skirt against an arm that lies on the belly. The arm made room for it and went into the belly.
+    #[test]
+    fn an_arm_makes_no_room_for_a_skirt_in_the_body() {
+        let high = r#""touch.r":"belly","foot.r":{"at":[-0.1,0.35],"up":0.75}"#;
+        let keys = format!(
+            r#"{{"keys":[{{"t":0,"touch.r":"belly","foot.r":{{"at":[-0.1,0]}}}},{{"t":0.5,{high}}},{{"t":1,{high}}}]}}"#
+        );
+        let (_, _, made) = played_by("dancer", &keys);
+        let deep: Vec<String> = made
+            .found
+            .iter()
+            .filter(|p| p.part.contains("arm") && p.into.as_ref().is_some_and(|x| x.contains("the body")))
+            .map(|p| format!("{} {} {:.1} {}, {} frames", p.part, p.what, p.amount, p.unit, p.frames))
+            .collect();
+        assert!(deep.is_empty(), "{deep:?}");
+    }
+
     #[test]
     fn a_hand_laid_on_the_thigh_does_not_turn_the_arm_over() {
         for (who, from, to) in [("person", 0.9, 2.3), ("man", 2.4, 3.9), ("man", 2.6, 3.9)] {

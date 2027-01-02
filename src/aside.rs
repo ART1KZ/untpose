@@ -1,10 +1,11 @@
 //! Arms make room for a skirt. It opens for the legs, and an arm that hangs where the cloth has to be goes aside a little.
 use crate::{
     cloth,
+    field::{Fields, bit},
     limb::{self, World},
     model::{Clip, Model},
     rig::Rig,
-    touch::{Body, closest},
+    touch::{Body, Kind, Part, closest},
 };
 use glam::{Quat, Vec3};
 use rayon::prelude::*;
@@ -149,11 +150,21 @@ fn skirts(m: &Model, r: &Rig, b: &Body) -> Vec<Skirt> {
         .collect()
 }
 
-/// The skirts of a body, and for each arm its side, its upper bone and some spots of the skin from the elbow to the finger tips, each on the bone that carries it.
+/// The skirts of a body, and its arms.
 pub struct Room {
     skirts: Vec<Skirt>,
-    arms: Vec<(char, usize, Vec<(usize, Vec3)>)>,
+    arms: Vec<Arm>,
     unit: f32,
+}
+
+struct Arm {
+    side: char,
+    /// Its upper bone.
+    bone: usize,
+    /// Some spots of the skin from the elbow to the finger tips, each on the bone that carries it.
+    skin: Vec<(usize, Vec3)>,
+    /// What it must not go into: every part of the body but itself and what hangs there.
+    free: u128,
 }
 
 impl Room {
@@ -189,15 +200,33 @@ impl Room {
                         }
                     }
                 }
-                Some((side, arm, skin))
+                let own = |p: &Part| p.kind != Kind::Solid || p.bones.iter().any(|b| *b == arm || under(*b));
+                let free = b.parts.iter().enumerate().take(128).filter(|p| own(p.1)).fold(0, |a, p| a | bit(p.0));
+                Some(Arm { side, bone: arm, skin, free })
             })
             .collect();
         Room { skirts, arms, unit }
     }
 }
 
+/// Numbers that come and go softly over time, around the end of a loop as well.
+fn eased<T: Copy + std::ops::Add<Output = T> + std::ops::Mul<f32, Output = T>>(
+    v: &[T],
+    size: &dyn Fn(T) -> f32,
+    zero: T,
+    long: usize,
+    looped: bool,
+) -> Vec<T> {
+    let n = v.len();
+    if !looped {
+        return crate::arms::ease(v, size, zero, long);
+    }
+    let round: Vec<T> = v.iter().cycle().skip(n - long.min(n)).take(n + 2 * long.min(n)).copied().collect();
+    crate::arms::ease(&round, size, zero, long)[long.min(n)..][..n].to_vec()
+}
+
 /// Turns the arms aside at the shoulder as far as the skirt needs, softly over time. Tells whether anything had to move.
-pub fn make_room(m: &Model, room: &Room, c: &mut Clip, looped: bool) -> bool {
+pub fn make_room(m: &Model, room: &Room, fields: &Fields, c: &mut Clip, looped: bool) -> bool {
     let Room { skirts, arms, unit } = room;
     let (unit, n) = (*unit, c.frames.len());
     if c.origin.both_hands || n == 0 || skirts.is_empty() {
@@ -207,8 +236,8 @@ pub fn make_room(m: &Model, room: &Room, c: &mut Clip, looped: bool) -> bool {
     let pieces: Vec<Vec<Vec<Piece>>> =
         worlds.par_iter().map(|w| skirts.iter().map(|s| s.pieces(w)).collect()).collect();
     let mut moved = false;
-    for (side, arm, skin) in arms {
-        let arm = *arm;
+    for Arm { side, bone, skin, free } in arms {
+        let arm = *bone;
         // A hand that carries a thing stays on it, there the cloth gives way.
         let busy: Vec<bool> = (0..n)
             .map(|f| {
@@ -272,13 +301,40 @@ pub fn make_room(m: &Model, room: &Room, c: &mut Clip, looped: bool) -> bool {
         }
         // An arm that has come around the skirt does not fall back at once: it goes aside before it has to, and comes back as slowly.
         let long = (0.25 * c.fps) as usize;
-        turn = if looped {
-            let round: Vec<Vec3> =
-                turn.iter().cycle().skip(n - long.min(n)).take(n + 2 * long.min(n)).copied().collect();
-            crate::arms::ease(&round, &|v| v.length(), Vec3::ZERO, long)[long.min(n)..][..n].to_vec()
-        } else {
-            crate::arms::ease(&turn, &|v| v.length(), Vec3::ZERO, long)
-        };
+        turn = eased(&turn, &|v| v.length(), Vec3::ZERO, long, looped);
+        // Where the chest is in the way it stays: cloth on an arm is seen less than an arm in the body.
+        let back: Vec<f32> = turn
+            .par_iter()
+            .enumerate()
+            .map(|(f, t)| {
+                let (root, body) = (worlds[f].at(arm), fields.place(&worlds[f]));
+                let deep = |share: f32| {
+                    let q = Quat::from_scaled_axis(*t * share);
+                    skin.iter()
+                        .map(|(bone, at)| root + q * (worlds[f].m[*bone].transform_point3(*at) - root))
+                        .filter_map(|x| body.worst(x, *free, |_| 0.0))
+                        .map(|d| d.depth)
+                        .fold(0.0, f32::max)
+                };
+                if t.length() < 1e-3 {
+                    return 0.0;
+                }
+                let most = deep(0.0) + 0.002 * unit;
+                let (mut free, mut shut) = (0.0, 1.0);
+                if deep(1.0) <= most {
+                    return 0.0;
+                }
+                for _ in 0..5 {
+                    let half = (free + shut) * 0.5;
+                    *(if deep(half) <= most { &mut free } else { &mut shut }) = half;
+                }
+                1.0 - free
+            })
+            .collect();
+        for (t, b) in turn.iter_mut().zip(eased(&back, &|b| b, 0.0, 2 * long, looped)) {
+            // Softened it is lower where it was highest. Twice as long as the way aside: both at once threw the arm.
+            *t *= 1.0 - (b * 1.2).min(1.0);
+        }
         for f in 0..n {
             if let Some(d) = (0..n).filter(|k| busy[*k]).map(|k| k.abs_diff(f)).min() {
                 turn[f] *= (d as f32 / long.max(1) as f32).min(1.0);

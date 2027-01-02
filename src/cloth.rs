@@ -701,7 +701,7 @@ pub fn dress(
     }
     let room = aside::Room::of(m, r, b);
     for _ in 0..2 {
-        if !aside::make_room(m, &room, c, looped) {
+        if !aside::make_room(m, &room, fields, c, looped) {
             break;
         }
         wear.follow(c, looped, &mut last, &[]);
@@ -1286,6 +1286,73 @@ mod tests {
                 (-0.02..0.1).contains(&low),
                 "frame {f}: the lowest of the skirt is {:.1} cm over the floor",
                 low * 100.0
+            );
+        }
+    }
+
+    /// The dancer with a skirt as many games have it: seven tenths of every pleat follow the thigh on its side, the strips have the rest.
+    fn tied_to_the_thighs() -> (Model, Rig) {
+        let (mut m, r) = crate::demo::body("dancer");
+        let strips = skirts(&m, &r, &Body::of(&m, &r));
+        let strips: Vec<u32> = strips[0].iter().flat_map(|x| x.0.iter().map(|b| *b as u32)).collect();
+        let thighs = ["thigh.l", "thigh.r"].map(|x| r.roles[x] as u32);
+        for mesh in &mut m.meshes {
+            for (x, s) in mesh.pos.iter().zip(&mut mesh.skin) {
+                let held: f32 = s.iter().filter(|w| strips.contains(&w.0)).map(|w| w.1).sum();
+                if held < 0.5 {
+                    continue;
+                }
+                s.sort_by(|a, b| b.1.total_cmp(&a.1));
+                let most: f32 = s[..3].iter().map(|w| w.1).sum();
+                for w in &mut s[..3] {
+                    w.1 *= 0.3 / most;
+                }
+                s[3] = (thighs[usize::from(x.x < 0.0)], 0.7);
+            }
+        }
+        (m, r)
+    }
+
+    /// The program took such pleats for legs: they pushed what was left of the skirt away, both legs went out through its sides, and the check called every
+    /// fold a hole.
+    #[test]
+    fn a_pleat_that_follows_the_thigh_is_still_a_skirt() {
+        let (m, r) = tied_to_the_thighs();
+        let body = Body::of(&m, &r);
+        let cloth: usize = body.parts.iter().filter(|p| p.kind == Kind::Cloth).map(|p| p.verts.len()).sum();
+        assert!(cloth > 1500, "{cloth} points of the skirt are cloth");
+        let w = crate::record::Recording::whole(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/people/round-kick.glb"));
+        let mut c = crate::motion::apply(&m, &r, &crate::record::read(&w, 30.0).unwrap(), "kick").unwrap();
+        dress(&m, &r, &mut c, false, &body, &Fields::of(&m, &r, &body), Default::default());
+        let seen: Vec<(usize, f32)> = check::run(&m, &r, &c, &body)
+            .iter()
+            .filter(|p| p.what.contains("shows through"))
+            .map(|p| (p.frames, p.amount))
+            .collect();
+        assert!(
+            seen.iter().all(|x| x.0 < 30 || x.1 < 10.0),
+            "a leg is seen through the skirt for frames, by centimetres: {seen:?}"
+        );
+    }
+
+    /// The knee goes up to the chest and shuts in a tenth of a second, and the hem used to go around it and hang under the thigh from then on.
+    #[test]
+    fn a_hem_does_not_slip_around_a_knee() {
+        let (m, r) = crate::demo::body("dancer");
+        let body = Body::of(&m, &r);
+        for kick in ["front-kick", "slip"] {
+            let file = format!("{}/tests/people/{kick}.glb", env!("CARGO_MANIFEST_DIR"));
+            let mo = crate::record::read(&crate::record::Recording::whole(&file), 30.0).unwrap();
+            let mut c = crate::motion::apply(&m, &r, &mo, kick).unwrap();
+            dress(&m, &r, &mut c, false, &body, &Fields::of(&m, &r, &body), Default::default());
+            let long: Vec<(usize, f32)> = check::run(&m, &r, &c, &body)
+                .iter()
+                .filter(|p| p.what.contains("shows through"))
+                .map(|p| (p.frames, p.amount))
+                .collect();
+            assert!(
+                long.iter().all(|x| x.0 < 20),
+                "{kick}: a leg is seen through the skirt for frames, by centimetres: {long:?}"
             );
         }
     }

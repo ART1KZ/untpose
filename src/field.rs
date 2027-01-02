@@ -9,7 +9,7 @@ use glam::{Mat4, Quat, UVec3, Vec3};
 use rayon::prelude::*;
 
 /// Raised when the way of measuring changes, so that old files are not used.
-const FORMAT: u32 = 5;
+const FORMAT: u32 = 6;
 
 fn checksum(d: &[u8]) -> u64 {
     d.chunks(8).fold(0xcbf2_9ce4_8422_2325, |h: u64, c| {
@@ -502,6 +502,14 @@ impl Placed<'_> {
     }
 
     /// How a bone is turned against its rest.
+    /// A point of the room as the bone has it; nothing for a bone that carries no skin.
+    pub fn inside(&self, bone: usize, x: Vec3) -> Option<Vec3> {
+        self.of.grids.iter().position(|g| g.bone == bone).map(|k| self.to[k].transform_point3(x))
+    }
+    /// And where such a point is in the room.
+    pub fn outside(&self, bone: usize, x: Vec3) -> Option<Vec3> {
+        self.of.grids.iter().position(|g| g.bone == bone).map(|k| self.to[k].inverse().transform_point3(x))
+    }
     pub fn turned(&self, bone: usize) -> Quat {
         self.of
             .grids

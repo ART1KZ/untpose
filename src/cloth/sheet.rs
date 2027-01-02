@@ -102,8 +102,11 @@ pub(super) struct Sheet<'a> {
     whole: Vec<Vec<(usize, f32)>>,
     legs: u128,
     outside: u128,
-    /// The bones of the legs.
+    /// The bones of the legs, and the lines from joint to joint that go through them, in the space of the bone.
     shanks: Vec<usize>,
+    lines: Vec<(usize, Vec3, Vec3)>,
+    /// The cloth between the knots, two triangles to a cell; over a gap in the drawn cloth there is none.
+    cells: Vec<[usize; 3]>,
 }
 
 /// Where the knots are in every frame; how the bones lay there last and how far the net was moved out of the body for that; and how much
@@ -259,6 +262,20 @@ impl Place {
     }
 }
 
+/// Whether the way from one point to another goes through a triangle (Möller and Trumbore 1997).
+fn crosses(from: Vec3, to: Vec3, [a, b, c]: [Vec3; 3]) -> bool {
+    let (way, u, v) = (to - from, b - a, c - a);
+    let h = way.cross(v);
+    let flat = u.dot(h);
+    if flat.abs() < 1e-12 {
+        return false;
+    }
+    let s = from - a;
+    let q = s.cross(u);
+    let (x, y, far) = (s.dot(h) / flat, way.dot(q) / flat, v.dot(q) / flat);
+    x >= 0.0 && y >= 0.0 && x + y <= 1.0 && (0.0..=1.0).contains(&far)
+}
+
 /// The turn that comes closest to a matrix, from a turn that is close already (Müller 2016).
 fn nearest(a: &Mat3, mut q: Quat) -> Quat {
     for _ in 0..12 {
@@ -295,13 +312,7 @@ struct Still {
 impl<'a> Sheet<'a> {
     pub(super) fn of(w: &'a Wear<'a>, g: &'a [usize]) -> Sheet<'a> {
         let mine: Vec<&Spot> = w.spots.iter().filter(|s| s.chain.iter().any(|x| g.contains(&x.0))).collect();
-        // Where the body holds most of it the net has nothing to say about its shape.
-        let cloth: Vec<&Spot> = mine
-            .iter()
-            .filter(|s| s.chain.iter().filter(|x| g.contains(&x.0)).map(|x| x.2).sum::<f32>() > 0.4)
-            .copied()
-            .collect();
-        let net = Net::of(w, g, &cloth);
+        let net = Net::of(w, g, &mine);
         let placed = w.fields.place(&w.rest_w);
         let free = net
             .x
@@ -314,10 +325,11 @@ impl<'a> Sheet<'a> {
                 beside: placed.beside(*x, AIR * w.unit),
             })
             .collect();
-        // A coat is open in front: over a gap in the drawn cloth nothing holds its sides together.
+        // A coat is open in front: over a gap in the drawn cloth nothing holds its sides together. Cloth that the file ties to a thigh is no gap: taken for
+        // one, it let the legs out through both sides of the skirt.
         let bare = |a: usize, b: usize| {
             let x = (net.x[a] + net.x[b]) * 0.5;
-            !cloth.iter().any(|s| {
+            !mine.iter().any(|s| {
                 s.x.distance_squared(x) < (1.3 * MESH * w.unit).powi(2).max(net.x[a].distance_squared(net.x[b]))
             })
         };
@@ -390,6 +402,22 @@ impl<'a> Sheet<'a> {
             })
             .collect();
         let first = &w.ch[g[0]];
+        let shanks = w.fields.carriers(first.legs);
+        // They begin in the middle of the waist: cloth that slid around the joint of the hip had the whole leg outside.
+        let lines = shanks
+            .iter()
+            .filter_map(|end| {
+                let up = |b: &usize| w.m.nodes[*b].parent;
+                let above = std::iter::successors(up(end), up).find(|b| shanks.contains(b));
+                let (from, a) = above.map_or((first.hold, net.mid), |b| (b, w.rest_w.at(b)));
+                Some((from, placed.inside(from, a)?, placed.inside(from, w.rest_w.at(*end))?))
+            })
+            .collect();
+        let cells = (0..(net.high - 1) * net.wide)
+            .map(|n| [n, net.knot(n + 1, n / net.wide), n + net.wide, net.knot(n + 1, n / net.wide + 1)])
+            .filter(|[a, _, _, d]| !bare(*a, *d))
+            .flat_map(|[a, b, c, d]| [[a, c, b], [b, c, d]])
+            .collect();
         Sheet {
             w,
             g,
@@ -402,7 +430,9 @@ impl<'a> Sheet<'a> {
             whole,
             legs: first.legs,
             outside: first.outside,
-            shanks: w.fields.carriers(first.legs),
+            shanks,
+            lines,
+            cells,
         }
     }
 
@@ -580,6 +610,37 @@ impl<'a> Sheet<'a> {
                 x[n] -= slip;
             }
         }
+        self.bar(x, old, &seen, was, mo);
+    }
+
+    /// No leg comes through the cloth. A knot that lies on a knee knows which way is out, and when the knee bends by half a right angle in a frame that way
+    /// is the wrong one a moment later: the hem went around the knee and hung under the thigh until the end of the clip. Whatever the line through a leg
+    /// goes through now, it did not go through a step ago, so there the cloth goes along with the leg.
+    fn bar(&self, x: &mut [Vec3], old: &mut [Vec3], seen: &[Vec3], was: &Moment, mo: &Moment) {
+        let (mo, was) = (mo.placed(), was.placed());
+        let lines: Vec<(usize, Vec3, Vec3)> = self
+            .lines
+            .iter()
+            .filter_map(|(bone, a, b)| Some((*bone, mo.outside(*bone, *a)?, mo.outside(*bone, *b)?)))
+            .collect();
+        // What is held here may bring the cloth next to it into the leg.
+        for _ in 0..4 {
+            let mut done = true;
+            for cell in &self.cells {
+                let Some((bone, ..)) = lines.iter().find(|(_, a, b)| crosses(*a, *b, cell.map(|n| x[n]))) else {
+                    continue;
+                };
+                for n in cell.iter().copied().filter(|n| *n >= self.net.wide) {
+                    let to = mo.carried(was, *bone, seen[n]);
+                    done &= x[n] == to;
+                    x[n] = to;
+                    old[n] = seen[n];
+                }
+            }
+            if done {
+                break;
+            }
+        }
     }
 
     /// The threads pull their knots together. Nothing is further from the waist than the cloth is long.
@@ -704,7 +765,7 @@ impl<'a> Sheet<'a> {
                 let unit = self.w.unit;
                 let mut go = vec![(Vec3::ZERO, 0.0f32); l.lift.len()];
                 for (i, x) in skin.iter().enumerate() {
-                    if self.pieces[i].loose < 0.35 {
+                    if self.pieces[i].loose < 0.15 {
                         continue;
                     }
                     let up = s.out[i];
