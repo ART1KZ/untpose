@@ -767,9 +767,9 @@ mod tests {
         };
         let far = left("person", 4.6, 7.0);
         assert!(far < 0.03, "the left foot of the person comes out {far:.2} m to the left of the right one");
-        // In wide trousers one start in ten goes wrong, and which one depends on how a computer rounds.
-        let far = [4.0, 4.3, 4.6].map(|from| left("man", from, 6.4));
-        assert!(far.iter().filter(|x| **x < 0.03).count() > 1, "the left foot of the man comes out by {far:.2?} m");
+        // In wide trousers one start in five or six goes wrong, 8 of 48, and which one depends on how a computer rounds: of three starts two did on Linux.
+        let far: Vec<f32> = (0..8).into_par_iter().map(|k| left("man", 3.7 + 0.13 * k as f32, 6.4)).collect();
+        assert!(far.iter().filter(|x| **x < 0.03).count() > 4, "the left foot of the man comes out by {far:.2?} m");
     }
 
     /// The same person on hands and knees: the shins are crossed behind the body, the thighs stand side by side. When they were let go together with the

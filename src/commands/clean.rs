@@ -297,7 +297,8 @@ mod tests {
         assert!(way(&was, &was.clips[0]).iter().all(|v| v.length() < far * 0.1), "the clip travels by itself");
         // Not all of it: `in place` the last steps were eased into the first ones.
         assert!((0.6..1.2).contains(&gone[gone.len() - 1]), "it goes {:.2} of the way", gone[gone.len() - 1]);
-        assert!(gone.windows(2).all(|w| w[1] > w[0] - 0.05), "it is thrown back: {gone:.2?}");
+        // And that easing takes the body back a little, by 1 to 5 hundredths a frame on one computer and by 6 on another.
+        assert!(gone.windows(2).all(|w| w[1] > w[0] - 0.1), "it is thrown back: {gone:.2?}");
     }
 
     /// A rhythm was asked for, and the feet slid afterwards: a cleaning that lost was kept, or the rhythm would have gone with it.
