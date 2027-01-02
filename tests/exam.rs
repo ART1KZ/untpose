@@ -63,7 +63,7 @@ const GAITS: [&str; 3] = ["walk", "trot", "gallop"];
 const SEEDS: std::ops::RangeInclusive<usize> = 1..=8;
 
 /// Another number closes another third. Raise it when the closed motions have been looked at.
-const CLOSED: usize = 1;
+const CLOSED: usize = 10;
 /// The sample takes every so many-th of the open ones.
 const SAMPLE: usize = 5;
 
@@ -278,7 +278,7 @@ fn motions_are_as_good_as_in_the_last_release() {
     let set = |name: &str| std::env::var(name).ok().filter(|x| !x.is_empty());
     let mode = set("EXAM").unwrap_or_default();
     let (whole, only, own) = (mode == "all" || mode == "write", set("EXAM_ONLY"), set("EXAM_SHELF").map(PathBuf::from));
-    let folder = own.clone().unwrap_or_else(|| std::env::temp_dir().join("untpose-exam"));
+    let folder = own.clone().unwrap_or_else(|| Path::new(env!("CARGO_TARGET_TMPDIR")).join("exam"));
     std::fs::create_dir_all(&folder).unwrap();
     let file = match &own {
         Some(f) => f.join("exam.txt"),
