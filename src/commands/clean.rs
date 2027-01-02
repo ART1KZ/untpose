@@ -30,7 +30,8 @@ pub fn check(Job { a, mut m, mut r, begin, end, .. }: Job) -> Res<()> {
         cut(&mut c, begin, end);
         let c = &c;
         // Only the clip somebody asks about was made of that recording; a file may have others.
-        let like = person.as_ref().filter(|_| *i == main).map(|w| like::compare(&m, &r, c, w)).transpose()?;
+        let asked = person.as_ref().filter(|_| *i == main);
+        let like = asked.map(|w| like::compare(&m, &r, c, w)).transpose()?.flatten();
         let drags = like.as_ref().map(|x| x.dragged(c.fps, c.frames.len())).unwrap_or_default();
         let mut h = check::run_beside(&m, &r, c, &body, &drags);
         // A finished clip has no keys; taken as a recording it can have some.
@@ -52,6 +53,10 @@ pub fn check(Job { a, mut m, mut r, begin, end, .. }: Job) -> Res<()> {
             report(&h, c);
             if let Some(x) = &like {
                 x.tell();
+            } else if asked.is_some() {
+                say!(
+                    "  the clip and the recording have less than a tenth of a second in common, too little to compare them"
+                );
             }
         }
         if let Some(out) = a.text("show") {

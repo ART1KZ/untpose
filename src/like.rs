@@ -130,14 +130,14 @@ fn see(m: &Model, r: &Rig, c: &Clip, from: f32, to: f32, mirrored: bool) -> Seen
     Seen { joints: worlds(motion.root.len()).map(|w| Joints::of(r, &w, &still, lean, mirrored)).collect(), motion }
 }
 
-/// Sets a clip beside the recording it was made of, at the same seconds.
-pub fn compare(m: &Model, r: &Rig, c: &Clip, w: &Recording) -> Res<Like> {
+/// Sets a clip beside the recording it was made of, at the same seconds. Of a blink there is nothing to tell.
+pub fn compare(m: &Model, r: &Rig, c: &Clip, w: &Recording) -> Res<Option<Like>> {
     let all = record::open(w)?;
     // Of a clip that was cut the seconds before are gone.
     let from = all.from + c.begin as f32 / c.fps;
     let long = (all.to - from).min((c.frames.len().max(1) - 1) as f32 / c.fps);
     if long < 0.1 {
-        return Err("there is nothing to compare: the clip or the recording is too short".into());
+        return Ok(None);
     }
     let person = see(&all.m, &all.r, all.clip(), from, from + long, w.mirror);
     let own = see(m, r, c, 0.0, long, false);
@@ -169,7 +169,7 @@ pub fn compare(m: &Model, r: &Rig, c: &Clip, w: &Recording) -> Res<Like> {
         );
     }
     let degrees = parts.values().map(|x| x.mean).sum::<f32>() / parts.len().max(1) as f32;
-    Ok(Like {
+    Ok(Some(Like {
         parts,
         degrees,
         speed: speed(&person.joints, &own.joints),
@@ -177,7 +177,7 @@ pub fn compare(m: &Model, r: &Rig, c: &Clip, w: &Recording) -> Res<Like> {
         hangs: hangs(m, r, c, &person),
         // In place the ground goes along under the feet of both, and how far that of the person was dragged nobody can tell.
         drags: if feet::treadmill(m, r, c).is_some() { Vec::new() } else { drags(&person, all.r.hip_height) },
-    })
+    }))
 }
 
 /// How fast the end of a limb goes around its beginning at most, in lengths of the limb in a second, and when.
@@ -281,7 +281,7 @@ mod tests {
         let o = record::open(&w).unwrap();
         let mut c = o.clip().with(o.clip().frames.clone());
         spoil(&o.m, &o.r, &mut c);
-        compare(&o.m, &o.r, &c, &w).unwrap()
+        compare(&o.m, &o.r, &c, &w).unwrap().unwrap()
     }
 
     #[test]
@@ -327,11 +327,11 @@ mod tests {
         let w = Recording::whole("people:hurrying");
         let mo = record::read(&w, FPS).unwrap();
         let mut c = crate::motion::apply(&m, &r, &mo, "clip").unwrap();
-        let low = compare(&m, &r, &c, &w).unwrap().hangs;
+        let low = compare(&m, &r, &c, &w).unwrap().unwrap().hangs;
         for p in &mut c.frames {
             p.local[r.roles["hips"]].t.y += 0.05;
         }
-        let high = compare(&m, &r, &c, &w).unwrap().hangs;
+        let high = compare(&m, &r, &c, &w).unwrap().unwrap().hangs;
         assert!((3.0..6.0).contains(&(high - low)), "{low:.1} -> {high:.1}");
     }
 
@@ -343,7 +343,7 @@ mod tests {
             for name in ["boxing", "chop", "jump-kick", "sword-cut"] {
                 let w = Recording::whole(&format!("{}/tests/people/{name}.glb", env!("CARGO_MANIFEST_DIR")));
                 let c = crate::motion::apply(&m, &r, &record::read(&w, FPS).unwrap(), "clip").unwrap();
-                let left = compare(&m, &r, &c, &w).unwrap().speed.unwrap();
+                let left = compare(&m, &r, &c, &w).unwrap().unwrap().speed.unwrap();
                 assert!((0.9..1.1).contains(&left), "{name} on {who}: {left}");
             }
         }
@@ -364,7 +364,7 @@ mod tests {
                 let low = soles.iter().map(|s| s.lowest(&x)).fold(f32::MAX, f32::min);
                 p.local[r.roles["hips"]].t += Vec3::new(away * r.metre * f as f32 / FPS, -low, 0.0);
             }
-            let drags = compare(&m, &r, &c, &w).unwrap().dragged(c.fps, c.frames.len());
+            let drags = compare(&m, &r, &c, &w).unwrap().unwrap().dragged(c.fps, c.frames.len());
             [&[][..], &drags].map(|d| {
                 let found = crate::check::run_beside(&m, &r, &c, &body, d);
                 found.iter().filter(|p| p.what == "slides").map(|p| p.amount).sum::<f32>()
@@ -385,7 +385,10 @@ mod tests {
         let o = record::open(&w).unwrap();
         let mut c = o.clip().with(o.clip().frames[o.clip().fps as usize..].to_vec());
         c.begin = o.clip().fps as usize;
-        let x = compare(&o.m, &o.r, &c, &w).unwrap();
+        let x = compare(&o.m, &o.r, &c, &w).unwrap().unwrap();
         assert!(x.degrees < 1.0 && x.stands > 0.95, "{:.1} degrees off, stands {:.2}", x.degrees, x.stands);
+        // What is over before anybody moves is no reason to say nothing about the rest.
+        c.frames.truncate(2);
+        assert!(compare(&o.m, &o.r, &c, &w).unwrap().is_none());
     }
 }

@@ -213,7 +213,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "demo",
-        files: &["man|person|dog|spider", "out.glb"],
+        files: &[crate::demo::KINDS, "out.glb"],
         about: "a simple rigged body to try things on",
         opts: &[],
     },

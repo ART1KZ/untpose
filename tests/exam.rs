@@ -121,6 +121,9 @@ fn score(folder: &Path, q: &Question, report: &str) -> Result<Score, String> {
     let like = &told["like"];
     // A degree of all parts together, a centimetre under a foot, a tenth of the speed and a tenth of the time a foot stands weigh the same.
     let unlike = if like.is_null() {
+        if q.keys.is_some() {
+            return Err("there was nothing to set beside the person".into());
+        }
         0.0
     } else {
         number(&like["degrees"])
@@ -340,7 +343,10 @@ fn motions_are_as_good_as_in_the_last_release() {
     println!("pictures of any, and numbers.txt: {}", folder.display());
     assert!(broken.is_empty(), "no motion came of {broken:#?}");
     if mode == "write" {
-        kept.retain(|name, _| now.contains_key(name));
+        // Who sat only a part of it says nothing about the rest.
+        if only.is_none() {
+            kept.retain(|name, _| now.contains_key(name));
+        }
         kept.extend(now);
         std::fs::write(file, kept.iter().map(line).collect::<String>()).unwrap();
         return;

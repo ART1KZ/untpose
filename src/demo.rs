@@ -53,6 +53,9 @@ pub fn write(kind: &str, out: &Path) -> Res<()> {
     crate::files::put(out, &made(kind)?)
 }
 
+/// Every body there is, as the command line and the agents read it.
+pub const KINDS: &str = "man|person|dancer|dog|spider";
+
 /// The same body in memory, opened, for tests: a file on the disk would be shared with other copies of this project that are tested at the same time.
 #[cfg(test)]
 pub fn body(kind: &str) -> (crate::model::Model, crate::rig::Rig) {
@@ -70,7 +73,7 @@ fn made(kind: &str) -> Res<Vec<u8>> {
         "spider" => spider(),
         "person" => person(14),
         "dancer" => person(SKIRT),
-        _ => return Err(format!("unknown demo '{kind}', known: man, person, dancer, dog, spider").into()),
+        _ => return Err(format!("unknown demo '{kind}', known: {}", KINDS.replace('|', ", ")).into()),
     };
     let sewn = kind == "dancer";
     let mut bin: Vec<u8> = Vec::new();

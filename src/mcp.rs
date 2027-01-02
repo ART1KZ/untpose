@@ -391,6 +391,8 @@ fn call(root: &Path, job: &Job, name: &str, a: &Value) -> Result<Vec<Value>, Str
         }
         told.push(slot);
     }
+    // What a film was asked for is asked of the picture beside it as well. Only its height is that of one frame, and the picture has twelve.
+    let mut beside = Vec::new();
     for (k, v) in given.iter().filter(|x| !told.contains(x.0) && !x.1.is_null()) {
         let v = match v {
             Value::Bool(false) => continue,
@@ -401,11 +403,15 @@ fn call(root: &Path, job: &Job, name: &str, a: &Value) -> Result<Vec<Value>, Str
             ),
             v => Some(v.to_string()),
         };
-        args.push(format!("--{k}"));
-        args.extend(match v {
+        let mut word = vec![format!("--{k}")];
+        word.extend(match v {
             Some(p) if FILES.contains(&k.as_str()) => Some(text(&recorded(root, &p)?)),
             v => v,
         });
+        if name == "film" && k != "size" {
+            beside.extend(word.iter().cloned());
+        }
+        args.extend(word);
     }
     if matches!(seen, Show) {
         args.extend(["--show".into(), text(&picture)]);
@@ -426,6 +432,7 @@ fn call(root: &Path, job: &Job, name: &str, a: &Value) -> Result<Vec<Value>, Str
         };
         let mut args = vec![view[0].to_owned(), text(&of), text(&picture)];
         args.extend(view[1..].iter().map(|x| (*x).to_owned()));
+        args.extend(beside);
         run(args)?;
     }
     let drawn = pictures(&here.0);

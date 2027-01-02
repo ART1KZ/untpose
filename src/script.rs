@@ -57,13 +57,20 @@ impl Off {
 
 /// The recording behind a name: a file with a clip, or keys that build on one.
 pub fn recording(path: &str) -> Res<crate::record::Recording> {
-    if std::path::Path::new(path).extension().is_none_or(|e| !e.eq_ignore_ascii_case("json")) {
+    let keys = std::path::Path::new(path);
+    // Somebody inside the program is no file, whatever the name ends with.
+    if path.starts_with(crate::people::INSIDE) || keys.extension().is_none_or(|e| !e.eq_ignore_ascii_case("json")) {
         return Ok(crate::record::Recording::whole(path));
     }
     let mut s = Script::read(path)?;
-    s.find_recording(path)?;
+    s.find_recording(beside(keys))?;
     s.recording
         .ok_or_else(|| format!("{path} builds on no recording, so there is nobody to compare the clip with").into())
+}
+
+/// The folder a file lies in.
+fn beside(file: &std::path::Path) -> std::path::PathBuf {
+    file.parent().unwrap_or(std::path::Path::new("")).to_owned()
 }
 
 impl Script {
@@ -164,7 +171,7 @@ impl Script {
     }
 
     /// The recording lies in the folder of the keys or below it: a file of keys opens nothing else on this computer.
-    fn find_recording(&mut self, keys: &str) -> Res<()> {
+    fn find_recording(&mut self, folder: std::path::PathBuf) -> Res<()> {
         let Some(w) = &mut self.recording else { return Ok(()) };
         let ours = w.file.starts_with(crate::people::INSIDE);
         let inside = ours
@@ -174,18 +181,25 @@ impl Script {
         if !inside || !ours && w.file.contains(':') {
             return Err(format!("the recording '{}' has to lie in the folder of the keys or below it", w.file).into());
         }
-        let folder = std::env::var_os(FOLDER)
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| std::path::Path::new(keys).parent().unwrap_or(std::path::Path::new("")).to_owned());
-        if !ours {
-            w.file = folder.join(&w.file).to_string_lossy().into_owned();
+        if ours {
+            return Ok(());
         }
+        let file = folder.join(&w.file);
+        // Whoever works for an agent stays in the folder that was served, and a link must not lead out of it either.
+        if let Some(served) = std::env::var_os(FOLDER)
+            && file.canonicalize().is_ok_and(|f| !f.starts_with(served))
+        {
+            return Err(format!("the recording '{}' leads outside the served folder", w.file).into());
+        }
+        w.file = file.to_string_lossy().into_owned();
         Ok(())
     }
 
     /// Takes the recording in.
     pub fn record(&mut self, keys: &str) -> Res<Option<fill::Brain>> {
-        self.find_recording(keys)?;
+        // The keys of an agent lie elsewhere for a moment: what they name is in the folder that was served.
+        let served = std::env::var_os(FOLDER).map(std::path::PathBuf::from);
+        self.find_recording(served.unwrap_or_else(|| beside(std::path::Path::new(keys))))?;
         let Some(w) = &self.recording else { return Ok(None) };
         let mo = crate::record::read(w, fill::FPS)?;
         let end = (mo.root.len() - 1) as f32 / fill::FPS;
