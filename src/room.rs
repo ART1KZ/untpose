@@ -222,6 +222,7 @@ impl Block {
             worn: Vec::new(),
             same: Default::default(),
             flat: false,
+            paint: Vec::new(),
         }
     }
 }

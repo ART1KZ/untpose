@@ -52,6 +52,9 @@ pub fn check(Job { a, mut m, mut r, begin, end, .. }: Job) -> Res<()> {
             }
         }
         if let Some(out) = a.text("show") {
+            if a.on("paint") {
+                body.paint(&mut m);
+            }
             let shots = camera::worst(&m, &r, c, &h, a.num("count", 8.0) as usize, a.num("span", 0.24), 330);
             if shots.is_empty() {
                 if !a.on("json") {

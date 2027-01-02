@@ -61,6 +61,8 @@ pub struct Mesh {
     pub same: std::sync::OnceLock<Vec<u32>>,
     /// Drawn in flat colours, as anime is: light makes two tones of it and no more.
     pub flat: bool,
+    /// A colour for every triangle instead of all that, when the picture shows which part is which.
+    pub paint: Vec<[f32; 3]>,
 }
 
 /// The bone that moves a point of the skin most.
@@ -850,6 +852,7 @@ fn piece(
         worn,
         same: Default::default(),
         flat: prim.material().index().is_some_and(|i| flat(json, i)),
+        paint: Vec::new(),
     })
 }
 
@@ -1031,6 +1034,7 @@ mod tests {
             worn: Vec::new(),
             same: Default::default(),
             flat: false,
+            paint: Vec::new(),
         }
     }
     #[test]

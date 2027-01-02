@@ -8,6 +8,7 @@ use crate::{
     model::{self, Model},
     places, render,
     rig::Rig,
+    touch,
 };
 use rayon::prelude::*;
 use std::path::Path;
@@ -82,8 +83,11 @@ pub fn rig(Job { m, r, .. }: Job) -> Res<()> {
 }
 
 /// Frames of a clip on one sheet.
-pub fn sheet(Job { a, t, m, r, .. }: Job) -> Res<()> {
+pub fn sheet(Job { a, t, mut m, r, .. }: Job) -> Res<()> {
     let out = a.file(1);
+    if a.on("paint") {
+        touch::Body::of(&m, &r).paint(&mut m);
+    }
     let c = pick(&m, a.text("clip"))?;
     let n = (a.num("count", 18.0) as usize).clamp(1, c.frames.len());
     let s = aimed(&a, &m, &r, c, 260, 300)?;
@@ -102,8 +106,11 @@ pub fn sheet(Job { a, t, m, r, .. }: Job) -> Res<()> {
 }
 
 /// A clip as a film that any viewer plays.
-pub fn film(Job { a, t, m, r, .. }: Job) -> Res<()> {
+pub fn film(Job { a, t, mut m, r, .. }: Job) -> Res<()> {
     let out = a.file(1);
+    if a.on("paint") {
+        touch::Body::of(&m, &r).paint(&mut m);
+    }
     let c = pick(&m, a.text("clip"))?;
     let step = (c.fps / 30.0).round().max(1.0) as usize;
     let picked: Vec<&model::Pose> = c.frames.iter().step_by(step).collect();

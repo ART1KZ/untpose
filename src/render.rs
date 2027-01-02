@@ -27,6 +27,7 @@ struct Tri {
     mesh: usize,
     /// Of something in the room: it does not hide the body behind it.
     room: bool,
+    paint: Option<[f32; 3]>,
 }
 
 /// Every point of a picture is seen this many times across and down, so that edges are smooth.
@@ -83,7 +84,8 @@ fn sharp(model: &Model, pose: &Pose, cam: Camera, w: usize, h: usize) -> Canvas 
             }
             mesh.tris
                 .iter()
-                .map(move |t| {
+                .enumerate()
+                .map(move |(n, t)| {
                     let [a, b, c] = t.map(|k| k as usize);
                     let flat = (v[b] - v[a]).cross(v[c] - v[a]).normalize_or_zero();
                     let to = if flat.dot(back) < 0.0 { -1.0 } else { 1.0 };
@@ -92,7 +94,14 @@ fn sharp(model: &Model, pose: &Pose, cam: Camera, w: usize, h: usize) -> Canvas 
                         let lit = (if n.dot(flat) > 0.35 { n } else { flat } * to).dot(sun);
                         if mesh.flat { lit } else { 0.62 + 0.38 * lit.max(0.0) }
                     });
-                    Tri { p: [s[a], s[b], s[c]], uv: [mesh.uv[a], mesh.uv[b], mesh.uv[c]], light, mesh: i, room }
+                    Tri {
+                        p: [s[a], s[b], s[c]],
+                        uv: [mesh.uv[a], mesh.uv[b], mesh.uv[c]],
+                        light,
+                        mesh: i,
+                        room,
+                        paint: mesh.paint.get(n).copied(),
+                    }
                 })
                 .collect::<Vec<_>>()
         })
@@ -140,6 +149,11 @@ fn sharp(model: &Model, pose: &Pose, cam: Camera, w: usize, h: usize) -> Canvas 
         }
     });
     Canvas { w, h, rgb }
+}
+
+/// A colour in linear light as it stands in a picture.
+fn shown(c: [f32; 3]) -> [u8; 3] {
+    c.map(|c| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8)
 }
 
 /// Where something comes near to the ground, and how high over it: every spot throws a soft shadow that fades with the height.
@@ -203,16 +217,21 @@ fn fill(model: &Model, t: &Tri, out: &mut [u8], z: &mut [f32], own: &mut [bool],
                     if (a as f32) < mesh.cut * 255.0 {
                         continue;
                     }
-                    // The colour of the material lies over its picture.
+                    // The colour of the material lies over its picture; paint covers both and leaves the holes.
                     let mut k = 0;
-                    [r, g, b].map(|x| {
-                        let by = mesh.color[k].clamp(0.0, 1.0);
-                        k += 1;
-                        if by > 0.999 { x } else { (f32::from(x) * by.powf(1.0 / 2.2)) as u8 }
-                    })
+                    t.paint.map_or_else(
+                        || {
+                            [r, g, b].map(|x| {
+                                let by = mesh.color[k].clamp(0.0, 1.0);
+                                k += 1;
+                                if by > 0.999 { x } else { (f32::from(x) * by.powf(1.0 / 2.2)) as u8 }
+                            })
+                        },
+                        shown,
+                    )
                 }
                 None if mesh.cut > 1.0 => continue,
-                None => mesh.color.map(|c| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8),
+                None => shown(t.paint.unwrap_or(mesh.color)),
             };
             let light = t.light[0] * u + t.light[1] * v + t.light[2] * q;
             // Two tones with a narrow edge between them.

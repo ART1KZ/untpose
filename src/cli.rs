@@ -41,6 +41,7 @@ const VIEW: &[Opt] = &[
     opt("span", Number(0.01, 20.0), "how much is seen, as a share of the height of the body"),
     opt("size", Number(60.0, 1600.0), "height of one picture in points"),
 ];
+const PAINT: Opt = opt("paint", Flag, "every part in its own colour: legs red and orange, cloth blue, arms green");
 const SNAP: Opt =
     opt("snap", Number(0.0, 1.0), "rhythm of the whole clip: fast parts faster, slow parts slower; 0.4-0.7");
 const SEED: Opt = opt("seed", Number(0.0, ANY), "another number, another variant");
@@ -168,12 +169,9 @@ pub const COMMANDS: &[Command] = &[
                 opt("show", Text("out.png"), "the worst places close up, each from two sides"),
                 opt("count", Number(1.0, 60.0), "how many of them; 8 by default"),
                 opt("span", Number(0.01, 20.0), "how much is seen around a place; 0.24 of the height by default"),
+                PAINT,
                 opt("json", Flag, "the list for a program"),
-                opt(
-                    "like",
-                    Text("recording"),
-                    "how near the clip is to the recording it was made of: that file, or the keys that name it",
-                ),
+                opt("like", Text("recording"), "how near it is to its recording: that file, or the keys that name it"),
             ],
         ],
     },
@@ -181,13 +179,13 @@ pub const COMMANDS: &[Command] = &[
         name: "sheet",
         files: &["model.glb", "out.jpg"],
         about: "frames of a clip side by side",
-        opts: &[&[opt("count", Number(1.0, 240.0), "how many frames; 18 by default")], CLIP, VIEW],
+        opts: &[&[opt("count", Number(1.0, 240.0), "how many frames; 18 by default"), PAINT], CLIP, VIEW],
     },
     Command {
         name: "film",
         files: &["model.glb", "out.gif"],
         about: "the clip as a moving picture",
-        opts: &[CLIP, VIEW],
+        opts: &[&[PAINT], CLIP, VIEW],
     },
     Command {
         name: "face",

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+- A pleated skirt is a skirt, also where the file ties its pleats to the thighs, as many games do. They were taken for legs: they pushed the rest of the cloth away, both legs went out through its sides, and `check` called every fold a hole.
+- No leg comes through a skirt or a coat any more. When a knee went up and shut quickly, in a kick or a fall, the hem slipped around it and hung under the thigh until the end of the clip.
+- An arm that makes room for a skirt does not go into the chest for it.
+- `check --like keys.json` tells how much of the recorded person is left in a clip: the lean of the trunk, every limb, the speed of the swings, when the feet stand. A strike that lost half of its lean is not broken, it is dull, and nothing said so.
+- `--paint` for `sheet`, `film` and `check --show` gives every part a colour of its own, legs red and orange, cloth blue: what comes through what is seen at once.
+- `demo dancer`, a figure in a pleated skirt that is one piece of cloth.
+- The exam asks both how much is broken, by weight, and how far a motion is from its person. It has fourteen quick motions more, strikes, kicks, a sword, turns in the air, and a third of it is closed: told as sums only, so that nobody fits the program to them.
+
 ## 0.2.3
 
 - A recorded person stands on the ground on every body. Many people rest with their legs apart or their knees bent before they begin, and were taken for shorter than they are: the pelvis went too high, and the feet of `crying`, `grieving`, `hurrying`, `staggering` and others hung about five centimetres over the floor wherever nothing held them. People are as tall as their legs are long now.
