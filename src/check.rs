@@ -881,6 +881,9 @@ mod tests {
         assert!(told(9, &[]).is_some_and(|hint| hint.contains("from 2.80 s on")), "{:?}", told(9, &[]));
         // A foot on a wall carries the body for a tenth of a second: what is left are two short hops.
         assert_eq!(told(9, &[[2.6, 2.7]]), None);
+        // A quick jump, and the same one up to a wall: how high that would have gone without it nobody knows.
+        assert_eq!(told(11, &[]), None);
+        assert_eq!(told(11, &[[2.66, 9.0]]), None);
     }
 
     /// #15: one wrong frame in a quiet clip. #14: a shin that points forward like the leg of a bird.

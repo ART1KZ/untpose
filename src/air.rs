@@ -68,6 +68,8 @@ pub struct Flight {
     rise: f32,
     /// How many times as fast as on Earth it falls.
     pub haste: f32,
+    /// It goes up and comes down again. Of a jump that ends on a wall while the body still rises nobody can tell how high it would have been.
+    whole: bool,
 }
 
 impl Flight {
@@ -77,7 +79,7 @@ impl Flight {
     }
     /// A step or a run lifts the body a little too; what it says about gravity is noise.
     fn is_jump(&self, r: &Rig) -> bool {
-        self.rise > r.hip_height * 0.12
+        self.whole && self.rise > r.hip_height * 0.12
     }
     /// Nothing heavy comes down like that. Recorded people come out at 0.95 to 1.0 in a hop and at 2 where it lasts only eight
     /// frames and one more or less counts; clips that animators made for games stay below 2.4.
@@ -103,11 +105,13 @@ pub fn flights(m: &Model, r: &Rig, c: &Clip, held: &[bool]) -> Vec<Flight> {
         }
         let com: Vec<Vec3> = (from..=to).map(|k| centre(r, &World::of(m, &c.frames[k]))).collect();
         let (start, end) = (com[0], com[com.len() - 1]);
-        let rise = com.iter().map(|x| x.y).fold(f32::MIN, f32::max) - start.y;
+        let (top, high) =
+            com.iter().map(|x| x.y).enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, start.y));
+        let (rise, whole) = (high - start.y, top + 2 < com.len());
         let (speed, gravity) = arc(rise, end.y - start.y, (to - from) as f32 / c.fps);
         // Metres of a real person: this body may be of any size.
         let haste = gravity / r.hip_height * 0.93 / 9.81;
-        out.push(Flight { from, to, start, end, speed, gravity, rise, haste });
+        out.push(Flight { from, to, start, end, speed, gravity, rise, haste, whole });
     }
     out
 }

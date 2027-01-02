@@ -82,8 +82,7 @@ pub fn fix(Job { a, t, off, trace, m, r, .. }: Job) -> Res<()> {
     // A frame that is simply wrong is made anew before anything is weighed: that is right however the rest of the cleaning ends.
     let mut clip = c.clone();
     clip.origin.by = "fix".into();
-    // What is written is a clip of its own and begins at zero.
-    clip.begin = 0;
+    clip.starts_anew();
     let wrong = arms::mend(&m, &r, &mut clip);
     if !wrong.is_empty() {
         let at: Vec<String> = wrong.iter().take(6).map(|f| format!("{:.2} s", *f as f32 / c.fps)).collect();

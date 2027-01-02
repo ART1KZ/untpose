@@ -117,6 +117,16 @@ impl Clip {
     pub fn second(&self, frame: usize) -> f32 {
         (self.begin + frame) as f32 / self.fps
     }
+    /// What is written is a clip of its own and begins at zero, and everything that is told of it in seconds goes along.
+    pub fn starts_anew(&mut self) {
+        let by = self.second(0);
+        self.begin = 0;
+        for b in &mut self.origin.room {
+            b.path.iter_mut().for_each(|x| x.0 -= by);
+            b.held.iter_mut().for_each(|x| (x.0, x.1) = (x.0 - by, x.1 - by));
+        }
+        self.origin.carried.iter_mut().for_each(|x| *x = x.map(|t| t - by));
+    }
 }
 
 /// Which command made a clip and whether both hands hold the thing in it. Kept in the file, so that advice fits the clip.

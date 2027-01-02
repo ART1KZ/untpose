@@ -326,6 +326,7 @@ pub fn face(Job { a, t, m, r, .. }: Job) -> Res<()> {
     } else {
         pick(&m, a.text("clip"))?.clone()
     };
+    clip.starts_anew();
     let was = clip.clone();
     for n in face::act(&m, &r, &mut clip, &f, &[], &[])? {
         say!("  {n}");
