@@ -1,6 +1,6 @@
 # For agents that change this program
 
-- While you try things out: `cargo build --profile try`, 9 seconds after a changed line where `fast` takes 27; the program runs a third slower. For comparing, and before a commit: `cargo build --profile fast`, `cargo test --profile fast`. Some tests are ignored: they need the weights of the motion net or take long; each says why.
+- While you try things out: `cargo build --profile try` and `cargo test --profile try --bin untpose -- <words>`, 4 seconds after a changed line where `fast` takes 45; the program runs a third slower. For comparing, and once before a commit: `cargo build --profile fast`, `cargo test --profile fast`. Some tests are ignored: they need the weights of the motion net or take long; each says why.
 - Before every commit: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`. CI asks for both. An exception is `#[expect(…, reason = "…")]`, with a reason somebody else can check.
 - The first line of every file says what it is for: `head -1 src/*.rs src/*/*.rs` is the map. A new file begins the same way.
 - Read `docs/design.md` first. It says why things are as they are; every rule there was paid for with a mistake. Above all: no repair after `whole::solve`, add a wish to it. The four things that still come after it are listed there; do not add a fifth.

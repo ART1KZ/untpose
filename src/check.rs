@@ -523,9 +523,7 @@ impl Exam<'_> {
     /// A jump that is over too soon for its height.
     fn quick_falls(&self) -> Vec<Problem> {
         let (m, r, c, w) = (self.m, self.r, self.c, &self.w);
-        let carried: Vec<bool> = (0..c.frames.len())
-            .map(|f| c.origin.carried.iter().any(|x| (x[0]..=x[1]).contains(&c.second(f))))
-            .collect();
+        let carried: Vec<bool> = (0..c.frames.len()).map(|f| c.carried(f)).collect();
         air::flights(m, r, c, &carried)
             .into_iter()
             .filter(|x| x.too_fast(r))

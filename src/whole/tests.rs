@@ -279,9 +279,9 @@ fn a_foot_on_a_wall_carries_the_body() {
 #[test]
 fn only_a_jump_lets_the_feet_go() {
     let (_, r) = crate::demo::body("person");
-    let free = |high: f32| {
-        let hips = Point {
-            frame: 60,
+    let free = |keys: &[(usize, f32)]| {
+        let hips = |(frame, high): &(usize, f32)| Point {
+            frame: *frame,
             bone: r.roles["hips"],
             at: Vec3::ZERO,
             to: Vec3::new(0.0, r.floor + high * r.hip_height, 0.0),
@@ -289,12 +289,15 @@ fn only_a_jump_lets_the_feet_go() {
             slack: 0.0,
             name: "hips".into(),
         };
-        let mut plan = Plan { points: vec![hips], over: vec![[0.01; 2]; 120], ..Default::default() };
+        let mut plan =
+            Plan { points: keys.iter().map(hips).collect(), over: vec![[0.01; 2]; 120], ..Default::default() };
         plan.over_lets_jump(&r, &[0.97; 120], 15);
         (0..120).filter(|f| plan.too_high(*f, 0).is_infinite()).collect::<Vec<usize>>()
     };
-    assert!(free(1.05).is_empty());
-    assert_eq!(free(1.3), (45..=75).collect::<Vec<usize>>());
+    assert!(free(&[(60, 1.05)]).is_empty());
+    assert_eq!(free(&[(60, 1.3)]), (45..=75).collect::<Vec<usize>>());
+    // Somebody who is lifted and hangs there for more than a second sank in the middle.
+    assert_eq!(free(&[(40, 1.5), (80, 1.5)]), (25..=95).collect::<Vec<usize>>());
 }
 
 /// Running along a wall, a push off it: the sole lies on what is beside the body, and stays there while both keys say so.

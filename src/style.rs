@@ -347,6 +347,11 @@ pub fn act(
     let (snap, hold): (Vec<f32>, Vec<f32>) =
         (0..at.len()).map(|i| (feel(i, |f| f.snap), feel(i, |f| f.hold) * c.fps)).unzip();
     let when = moments(&speed, &flying, &at, &snap, &hold, 0.2 * c.fps);
+    let fps = c.fps;
+    c.retime(|t| {
+        let off = |f: &usize| (when[*f] - t * fps).abs();
+        (0..n).min_by(|a, b| off(a).total_cmp(&off(b))).unwrap_or(0) as f32 / fps
+    });
     let way = c.frames.clone();
     let pick = |t: f32| -> (usize, f32) {
         let t = t.clamp(0.0, (n - 1) as f32);

@@ -117,15 +117,24 @@ impl Clip {
     pub fn second(&self, frame: usize) -> f32 {
         (self.begin + frame) as f32 / self.fps
     }
-    /// What is written is a clip of its own and begins at zero, and everything that is told of it in seconds goes along.
+    /// What is written is a clip of its own and begins at zero.
     pub fn starts_anew(&mut self) {
         let by = self.second(0);
         self.begin = 0;
+        self.retime(|t| t - by);
+    }
+    /// Everything that is told of the clip in seconds goes to other moments, `new` says to which.
+    pub fn retime(&mut self, new: impl Fn(f32) -> f32) {
         for b in &mut self.origin.room {
-            b.path.iter_mut().for_each(|x| x.0 -= by);
-            b.held.iter_mut().for_each(|x| (x.0, x.1) = (x.0 - by, x.1 - by));
+            b.path.iter_mut().for_each(|x| x.0 = new(x.0));
+            b.held.iter_mut().for_each(|x| (x.0, x.1) = (new(x.0), new(x.1)));
         }
-        self.origin.carried.iter_mut().for_each(|x| *x = x.map(|t| t - by));
+        self.origin.carried.iter_mut().for_each(|x| *x = x.map(&new));
+    }
+    /// Whether something else than the ground carries the body in this frame. One key on a wall is one moment, and a moment lies somewhere in its frame.
+    pub fn carried(&self, frame: usize) -> bool {
+        let (t, near) = (self.second(frame), 0.5 / self.fps);
+        self.origin.carried.iter().any(|x| t > x[0] - near && t < x[1] + near)
     }
 }
 

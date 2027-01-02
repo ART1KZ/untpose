@@ -55,3 +55,4 @@ inherits = "release"
 [profile.try]
 inherits = "fast"
 lto = "off"
+codegen-units = 256

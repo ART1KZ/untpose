@@ -142,17 +142,22 @@ impl Plan {
     /// ground before that key and come back behind it, and nobody was recorded doing so. Who only straightens up keeps the feet where they were, and so does
     /// everybody more than `long` away. `pelvis` is that of the recorded person, as a share of the height of the pelvis.
     pub fn over_lets_jump(&mut self, r: &Rig, pelvis: &[f32], long: usize) {
-        for p in self.points.iter().filter(|p| p.name == "hips") {
-            let Some(own) = pelvis.get(p.frame) else { continue };
-            let high = (p.to.y - r.floor) / r.hip_height;
-            if high < TIPTOE || high - own < SPARE {
-                continue;
-            }
-            self.over
-                .iter_mut()
-                .take(p.frame + long + 1)
-                .skip(p.frame.saturating_sub(long))
-                .for_each(|x| *x = [f32::INFINITY; 2]);
+        let mut told: Vec<(usize, bool)> = self
+            .points
+            .iter()
+            .filter(|p| p.name == "hips")
+            .filter_map(|p| {
+                let high = (p.to.y - r.floor) / r.hip_height;
+                Some((p.frame, high >= TIPTOE && high - pelvis.get(p.frame)? >= SPARE))
+            })
+            .collect();
+        told.sort_unstable();
+        // Who is up in two keys in a row, lifted or floating, is up all the way between them.
+        let stays = told.windows(2).filter(|k| k[0].1 && k[1].1).map(|k| (k[0].0, k[1].0));
+        let free: Vec<(usize, usize)> =
+            told.iter().filter(|k| k.1).map(|k| (k.0.saturating_sub(long), k.0 + long)).chain(stays).collect();
+        for (from, to) in free {
+            self.over.iter_mut().take(to + 1).skip(from).for_each(|x| *x = [f32::INFINITY; 2]);
         }
     }
     /// A foot the keys speak of goes where they say, and so does one between two keys that both do.

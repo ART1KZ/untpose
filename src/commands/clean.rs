@@ -271,6 +271,25 @@ mod tests {
         (Rig::detect(&both[0]).unwrap(), both)
     }
 
+    /// A push off a wall is one key, one moment: after a cut and after another rhythm `check` has to know where it went, or it takes the jump for a fall.
+    #[test]
+    fn a_push_off_a_wall_goes_where_the_clip_goes() {
+        let file = |x: &str| std::env::temp_dir().join(format!("untpose-push-{}-{x}", std::process::id()));
+        let (body, keys, clip) = (file("body.glb"), file("keys.json"), file("clip.glb"));
+        crate::demo::write("person", &body).unwrap();
+        std::fs::write(&keys, r#"{"keys":[{"t":0,"hips":[0,0.98,0],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}},{"t":1.5,"hips":[0,0.98,0],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}},{"t":1.9,"hips":[0,0.75,0],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}},{"t":2.0,"hips":[0,1.02,0],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}},{"t":2.17,"hips":[0,1.6,0],"foot.l":{"at":[0.4,0.1],"up":0.9,"side":90}},{"t":2.37,"hips":[-0.3,0.9,0],"foot.l":{"at":[-0.2,0]},"foot.r":{"at":[-0.4,0]}},{"t":2.9,"hips":[-0.3,0.98,0],"foot.l":{"at":[-0.2,0]},"foot.r":{"at":[-0.4,0]}}]}"#).unwrap();
+        let line = ["move", body.to_str().unwrap(), keys.to_str().unwrap(), clip.to_str().unwrap()].map(str::to_owned);
+        crate::commands::run(crate::cli::read(&line).unwrap(), std::time::Instant::now()).unwrap();
+        for options in [&["--from", "1"], &["--from", "1.2"], &["--from", "1.5"], &["--snap", "0.8"]] {
+            let (r, [_, now]) = fixed(&clip, &format!("push{}{}", &options[0][2..], options[1]), options);
+            let told = check::run(&now, &r, &now.clips[0], &touch::Body::of(&now, &r));
+            assert!(!told.iter().any(|p| p.what == "falls"), "{options:?}: {:?}", now.clips[0].origin.carried);
+        }
+        for x in [body, keys, clip] {
+            let _ = std::fs::remove_file(x);
+        }
+    }
+
     /// The end of a loop was pulled back to its beginning, and the way with it; the report said that it travels.
     #[test]
     fn a_loop_that_was_asked_to_travel_does() {
