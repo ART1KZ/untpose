@@ -40,6 +40,9 @@ pub struct Like {
     pub stands: f32,
     /// How high the soles are over the ground where the person had a foot down or dragged it, in centimetres.
     pub hangs: f32,
+    /// Thirty times in a second, how far the person drags a foot while it stays down around that moment, left and right, in heights of the pelvis.
+    #[serde(skip)]
+    drags: Vec<[f32; 2]>,
 }
 
 #[derive(serde::Serialize)]
@@ -170,6 +173,7 @@ pub fn compare(m: &Model, r: &Rig, c: &Clip, w: &Recording) -> Res<Like> {
         speed: speed(&person.joints, &own.joints),
         stands: stands(&person, &own),
         hangs: hangs(m, r, c, &person),
+        drags: drags(&person, all.r.hip_height),
     })
 }
 
@@ -222,7 +226,38 @@ fn hangs(m: &Model, r: &Rig, c: &Clip, person: &Seen) -> f32 {
     over.iter().sum::<f32>() / over.len().max(1) as f32 * 100.0 / r.metre
 }
 
+fn drags(person: &Seen, hips: f32) -> Vec<[f32; 2]> {
+    let mut all = vec![[0.0; 2]; person.joints.len()];
+    for (side, name) in ["foot.l", "foot.r"].into_iter().enumerate() {
+        let down = |f: usize| person.motion.over.get(f).is_some_and(|x| x[side] < LOW);
+        let step = |f: usize| {
+            let [a, b] = [f - 1, f].map(|f| person.joints[f].get(name));
+            a.zip(b).map_or(0.0, |(a, b)| (b - a).with_y(0.0).length() / hips)
+        };
+        let mut from = 0;
+        for f in 0..=all.len() {
+            if f < all.len() && down(f) {
+                continue;
+            }
+            let way: f32 = (from + 1..f).map(step).sum();
+            all[from..f].iter_mut().for_each(|x| x[side] = way);
+            from = f + 1;
+        }
+    }
+    all
+}
+
 impl Like {
+    /// What the person did is no flaw: a foot that slides as far as the recorded one was dragged.
+    pub fn forgive(&self, m: &Model, r: &Rig, fps: f32, found: &mut Vec<crate::check::Problem>) {
+        let side =
+            |part: &str| ["foot.l", "foot.r"].iter().position(|k| r.get(k).is_some_and(|b| m.nodes[b].name == part));
+        found.retain(|p| {
+            let at = (p.frame as f32 / fps * FPS).round() as usize;
+            let dragged = || Some(self.drags.get(at)?[side(&p.part)?] * r.hip_height * 100.0 / r.metre);
+            p.what != "slides" || dragged().is_none_or(|x| x < 0.5 * p.amount)
+        });
+    }
     pub fn tell(&self) {
         let parts: Vec<String> = self
             .parts
@@ -301,5 +336,45 @@ mod tests {
         }
         let high = compare(&m, &r, &c, &w).unwrap().hangs;
         assert!((3.0..6.0).contains(&(high - low)), "{low:.1} -> {high:.1}");
+    }
+
+    /// What a strike loses on the way to another body makes it look limp.
+    #[test]
+    fn a_recorded_strike_keeps_its_speed() {
+        for who in ["person", "man"] {
+            let (m, r) = crate::demo::body(who);
+            for name in ["boxing", "chop", "jump-kick", "sword-cut"] {
+                let w = Recording::whole(&format!("{}/tests/people/{name}.glb", env!("CARGO_MANIFEST_DIR")));
+                let c = crate::motion::apply(&m, &r, &record::read(&w, FPS).unwrap(), "clip").unwrap();
+                let left = compare(&m, &r, &c, &w).unwrap().speed.unwrap();
+                assert!((0.9..1.1).contains(&left), "{name} on {who}: {left}");
+            }
+        }
+    }
+
+    /// Who cuts with a sword pulls the feet over the floor. The check blamed the body for doing the same, and a foot that hung in the air passed.
+    #[test]
+    fn a_foot_dragged_like_that_of_the_person_does_not_slide() {
+        let (m, r) = crate::demo::body("man");
+        let (soles, body) = (feet::soles(&m, &r), crate::touch::Body::of(&m, &r));
+        // What is told of the bare motion, set on the ground and carried away by so many metres in a second.
+        let told = |file: &str, away: f32| {
+            let w = Recording::whole(file);
+            let mut c = crate::motion::apply(&m, &r, &record::read(&w, FPS).unwrap(), "clip").unwrap();
+            for (f, p) in c.frames.iter_mut().enumerate() {
+                let x = World::of(&m, p);
+                let low = soles.iter().map(|s| s.lowest(&x)).fold(f32::MAX, f32::min);
+                p.local[r.roles["hips"]].t += Vec3::new(away * r.metre * f as f32 / FPS, -low, 0.0);
+            }
+            let slides = |x: &[crate::check::Problem]| x.iter().filter(|p| p.what == "slides").count();
+            let mut found = crate::check::run(&m, &r, &c, &body);
+            let all = slides(&found);
+            compare(&m, &r, &c, &w).unwrap().forgive(&m, &r, c.fps, &mut found);
+            (all, slides(&found))
+        };
+        let cuts = told(&format!("{}/tests/people/sword-cut.glb", env!("CARGO_MANIFEST_DIR")), 0.0);
+        assert!(cuts.0 > 0 && cuts.1 == 0, "the person dragged them: {cuts:?}");
+        let thinks = told("people:thinking-man", 0.3);
+        assert!(thinks.1 > 0, "nobody was dragged here: {thinks:?}");
     }
 }

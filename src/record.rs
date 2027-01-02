@@ -136,50 +136,47 @@ fn begins_at_rest(m: &Model, c: &Clip) -> bool {
     far(&first.local, &m.rest().local) < 12.0 && far(&first.local, &second.local) > 45.0
 }
 
-/// Some recordings tremble all the time: set by hand in too few keys, or filmed and never cleaned. On a body with hair every bit of it shows. A calm person
-/// changes the speed of an arm by a fifth of a degree from one frame to the next, a lively one by one; what is far beyond that is smoothed until it is not.
+/// How hard a joint may be pushed to and fro from one frame to the next, in degrees.
+const TREMBLE: f32 = 1.2;
+
+/// Some recordings tremble: set by hand in too few keys, or filmed and never cleaned. On a body with hair every bit of it shows. A fast movement speeds up
+/// and brakes as hard, but takes several frames for each; a tremble is pushed back in the very next one. Only where a joint is pushed to and fro most of the
+/// time it is smoothed until it is not, so that a strike keeps its speed.
 fn steady(mo: &mut Motion) {
-    let arms: Vec<usize> = mo
-        .roles
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| r.starts_with("arm.") || r.starts_with("forearm.") || *r == "chest")
-        .map(|x| x.0)
-        .collect();
-    let q = |f: &Vec<[f32; 4]>, j: usize| Quat::from_array(f[j]);
-    let trembles = |mo: &Motion| {
-        let mut all: Vec<f32> = mo
-            .rotations
-            .windows(3)
-            .flat_map(|w| {
-                arms.iter()
-                    .map(|j| {
-                        (q(&w[1], *j) * q(&w[0], *j).inverse())
-                            .angle_between(q(&w[2], *j) * q(&w[1], *j).inverse())
-                            .to_degrees()
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        all.sort_by(f32::total_cmp);
-        all.get(all.len() / 2).copied().unwrap_or(0.0) * (mo.fps / 30.0).powi(2)
-    };
+    let hips = mo.roles.iter().position(|r| r == "hips");
+    let least = (TREMBLE * (30.0 / mo.fps).powi(2)).to_radians();
     for _ in 0..12 {
-        if trembles(mo) < 1.2 {
-            return;
-        }
-        let (was, root) = (mo.rotations.clone(), mo.root.clone());
-        for f in 1..was.len().saturating_sub(1) {
-            for j in 0..mo.roles.len() {
-                let (a, b, c) = (q(&was[f - 1], j), q(&was[f], j), q(&was[f + 1], j));
+        let was = mo.clone();
+        for j in 0..mo.roles.len() {
+            let q: Vec<Quat> = was.rotations.iter().map(|f| Quat::from_array(f[j])).collect();
+            for f in trembles(&q, least) {
+                let (a, b, c) = (q[f - 1], q[f], q[f + 1]);
                 let near = |x: Quat| if x.dot(b) < 0.0 { -x } else { x };
                 mo.rotations[f][j] = (near(a) + b * 2.0 + near(c)).normalize().to_array();
-            }
-            for k in 0..3 {
-                mo.root[f][k] = (root[f - 1][k] + root[f][k] * 2.0 + root[f + 1][k]) * 0.25;
+                if Some(j) == hips {
+                    let [a, b, c] = [f - 1, f, f + 1].map(|f| Vec3::from(was.root[f]));
+                    mo.root[f] = ((a + b * 2.0 + c) * 0.25).to_array();
+                }
             }
         }
     }
+}
+
+/// The frames in which a joint trembles: in most of those around it the push is against the one before.
+fn trembles(q: &[Quat], least: f32) -> Vec<usize> {
+    const AROUND: usize = 3;
+    let way: Vec<Vec3> = q
+        .windows(2)
+        .map(|w| (if w[0].dot(w[1]) < 0.0 { -w[1] } else { w[1] } * w[0].inverse()).to_scaled_axis())
+        .collect();
+    let push: Vec<Vec3> = way.windows(2).map(|w| w[1] - w[0]).collect();
+    let back: Vec<bool> = push.windows(2).map(|w| -w[0].dot(w[1]) > least * least).collect();
+    (1..q.len().saturating_sub(1))
+        .filter(|f| {
+            let near = &back[f.saturating_sub(AROUND + 1).min(back.len())..(f + AROUND).min(back.len())];
+            near.iter().filter(|x| **x).count() * 2 > near.len()
+        })
+        .collect()
 }
 
 /// How far a forearm turns the palm out and in, counted from the palm that looks along the axis of the elbow, in degrees.
@@ -833,5 +830,28 @@ mod tests {
         // Somebody who begins in a T-pose and goes on from there is no such file.
         c.frames[1] = m.rest();
         assert!(!begins_at_rest(&m, &c));
+    }
+
+    /// Boxing was taken for a tremble because it is quick, and lost a quarter of its speed.
+    #[test]
+    fn a_tremble_is_smoothed_and_a_quick_swing_is_not() {
+        let w = Recording::whole("people:walking");
+        let mut mo = read(&w, 30.0).unwrap();
+        let (swings, shakes) =
+            (mo.roles.iter().position(|r| r == "arm.l").unwrap(), mo.roles.iter().position(|r| r == "arm.r").unwrap());
+        for (f, r) in mo.rotations.iter_mut().enumerate() {
+            r[swings] = Quat::from_rotation_x((f as f32 * 0.6).sin()).to_array();
+            r[shakes] = Quat::from_rotation_x(if f % 2 == 0 { 0.05 } else { -0.05 }).to_array();
+        }
+        let wide = |mo: &Motion, j: usize| {
+            let turn =
+                |f: usize| Quat::from_array(mo.rotations[f][j]).angle_between(Quat::from_array(mo.rotations[f + 1][j]));
+            (5..25).map(turn).fold(0.0, f32::max)
+        };
+        let was = [swings, shakes].map(|j| wide(&mo, j));
+        steady(&mut mo);
+        let now = [swings, shakes].map(|j| wide(&mo, j));
+        assert!(now[0] > 0.98 * was[0], "the swing: {was:?} -> {now:?}");
+        assert!(now[1] < 0.3 * was[1], "the tremble: {was:?} -> {now:?}");
     }
 }

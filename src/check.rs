@@ -837,6 +837,20 @@ mod tests {
         }
     }
 
+    /// A hand's breadth in a fifth of a second is seen, two centimetres are not. Where the limit lies nothing else said: four times as wide it passed all tests.
+    #[test]
+    fn a_short_slide_is_told_and_a_shuffle_is_not() {
+        let (m, r) = crate::demo::body("person");
+        let body = Body::of(&m, &r);
+        for (far, seen) in [(0.08, true), (0.02, false)] {
+            let mut c = Clip::new("slip", 30.0, vec![m.rest(); 40]);
+            for (f, p) in c.frames.iter_mut().enumerate() {
+                p.local[r.roles["hips"]].t.x += (f as f32 - 10.0).clamp(0.0, 6.0) / 6.0 * far * r.metre;
+            }
+            assert_eq!(run(&m, &r, &c, &body).iter().any(|p| p.what == "slides"), seen, "{far} m");
+        }
+    }
+
     /// A walk made by `walk` was sent to `walk` (#17).
     #[test]
     fn a_walk_is_not_sent_to_itself() {

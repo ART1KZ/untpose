@@ -34,6 +34,9 @@ pub fn check(Job { a, mut m, mut r, begin, end, .. }: Job) -> Res<()> {
             p.hint = p.hint.replace("in the nearest key", "in a key there, with this clip as the recording");
         }
         let like = person.as_ref().map(|w| like::compare(&m, &r, c, w)).transpose()?;
+        if let Some(x) = &like {
+            x.forgive(&m, &r, c.fps, &mut h);
+        }
         if a.on("json") {
             let mut told = serde_json::json!({"clip": c.name, "problems": h});
             if let Some(x) = &like {
