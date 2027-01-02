@@ -117,8 +117,8 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
     let moments: Vec<Pose> = (0..mo.root.len()).map(|f| at(c, from + f as f32 / fps)).collect();
     mo.feelings =
         m.feelings.iter().map(|(n, k)| (n.clone(), moments.iter().map(|p| p.local[*k].t.x).collect())).collect();
-    // Of a recording with fewer pictures in a second every other frame is made up, and a tremble takes two.
-    steady(&mut mo, (fps / c.fps).round().max(1.0) as usize);
+    let next = if doubled(&mo) { 2 } else { 1 };
+    steady(&mut mo, next);
     palms(&mut mo);
     if w.mirror {
         mirror(&mut mo);
@@ -148,6 +148,8 @@ const JOLT: f32 = 0.005;
 fn steady(mo: &mut Motion, next: usize) {
     let trunk = ["hips", "spine", "chest", "upperchest", "neck", "head"];
     let slow = (30.0 / mo.fps).powi(2);
+    // All the frames around count, the near ones more: with every second one left out the others would go their own way.
+    let share = |f: usize, k: usize| (next + 1 - f.abs_diff(k)) as f32;
     for _ in 0..12 {
         let was = mo.clone();
         for j in 0..mo.roles.len() {
@@ -158,16 +160,32 @@ fn steady(mo: &mut Motion, next: usize) {
                 (b * q[a].inverse()).to_scaled_axis()
             };
             for f in trembles(q.len(), &way, next, (least * slow).to_radians()) {
-                let (a, b, c) = (q[f - next], q[f], q[f + next]);
-                let near = |x: Quat| if x.dot(b) < 0.0 { -x } else { x };
-                mo.rotations[f][j] = (near(a) + b * 2.0 + near(c)).normalize().to_array();
+                let near = |x: Quat| if x.dot(q[f]) < 0.0 { -x } else { x };
+                let sum = (f - next..=f + next)
+                    .fold(Quat::from_xyzw(0.0, 0.0, 0.0, 0.0), |a, k| a + near(q[k]) * share(f, k));
+                mo.rotations[f][j] = sum.normalize().to_array();
             }
         }
         let x: Vec<Vec3> = was.root.iter().map(|x| Vec3::from(*x)).collect();
         for f in trembles(x.len(), &|a, b| x[b] - x[a], next, JOLT * slow * mo.hip_height) {
-            mo.root[f] = ((x[f - next] + x[f] * 2.0 + x[f + next]) * 0.25).to_array();
+            let all: f32 = (f - next..=f + next).map(|k| share(f, k)).sum();
+            mo.root[f] = ((f - next..=f + next).map(|k| x[k] * share(f, k)).sum::<Vec3>() / all).to_array();
         }
     }
+}
+
+/// Whether every other frame is made up, half way between its neighbours: the recording had 15 pictures in a second, and its tremble takes two frames.
+fn doubled(mo: &Motion) -> bool {
+    let bend = |f: usize, j: usize| {
+        let [a, b, c] = [f - 1, f, f + 1].map(|f| Quat::from_array(mo.rotations[f][j]));
+        let c = if a.dot(c) < 0.0 { -c } else { c };
+        b.angle_between((a + c).normalize())
+    };
+    let [odd, even] = [1, 2].map(|first| -> f32 {
+        let frames = (first..mo.rotations.len().saturating_sub(1)).step_by(2);
+        frames.flat_map(|f| (0..mo.roles.len()).map(move |j| (f, j))).map(|(f, j)| bend(f, j)).sum()
+    });
+    odd.min(even) < 0.05 * odd.max(even)
 }
 
 /// The frames in which something trembles: in most of those around it the push is against the one before. `way` is how it goes from one frame to another.
@@ -859,6 +877,17 @@ mod tests {
                 };
                 (8..25).map(turn).fold(0.0, f32::max)
             };
+            // Of the other joints the walk stays: a whole recording has as many pictures.
+            if next == 2 {
+                let whole = mo.rotations.clone();
+                for (f, r) in mo.rotations.iter_mut().enumerate().filter(|x| x.0 % 2 == 1 && x.0 + 1 < whole.len()) {
+                    for (j, q) in r.iter_mut().enumerate() {
+                        let [a, b] = [f - 1, f + 1].map(|f| Quat::from_array(whole[f][j]));
+                        *q = a.slerp(if a.dot(b) < 0.0 { -b } else { b }, 0.5).to_array();
+                    }
+                }
+            }
+            assert_eq!(doubled(&mo), next == 2);
             let was = [swings, shakes].map(|j| wide(&mo, j));
             steady(&mut mo, next);
             let now = [swings, shakes].map(|j| wide(&mo, j));

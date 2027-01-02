@@ -681,11 +681,17 @@ pub fn dress(
         if hair { off.hair } else { off.cloth }
     });
     // Strips that hold next to nothing carry no skirt, whatever they are called, and stay as they are.
-    let strips: std::collections::HashSet<u32> =
-        ch.iter().filter(|h| h.ring).flat_map(|h| h.bones.iter().map(|b| *b as u32)).collect();
-    let holds = |s: &[(u32, f32); 4]| s.iter().filter(|x| strips.contains(&x.0)).map(|x| x.1).sum::<f32>() >= HELD;
-    let bare = !m.meshes.iter().any(|x| x.skin.iter().any(holds));
-    let ch = without(ch, |h| h.ring && bare);
+    let bare: Vec<usize> = skirts(m, r, b)
+        .into_iter()
+        .map(|ring| ring.into_iter().flat_map(|x| x.0).collect::<Vec<usize>>())
+        .filter(|ring| {
+            let held =
+                |s: &[(u32, f32); 4]| s.iter().filter(|x| ring.contains(&(x.0 as usize))).map(|x| x.1).sum::<f32>();
+            !m.meshes.iter().any(|x| x.skin.iter().any(|s| held(s) >= HELD))
+        })
+        .flatten()
+        .collect();
+    let ch = without(ch, |h| h.ring && bare.contains(&h.bones[0]));
     if ch.is_empty() {
         return 0;
     }
@@ -1299,12 +1305,12 @@ mod tests {
         }
     }
 
-    /// The dancer with a skirt as many games have it: much of every pleat follows the thigh on its side, the strips have the rest.
-    fn tied_to_the_thighs(strong: f32) -> (Model, Rig) {
+    /// The dancer with a skirt as many games have it: much of every pleat follows the leg on its side, the hem of a long one the shin, the strips have the rest.
+    fn tied_to_the_legs(strong: f32, long: bool) -> (Model, Rig) {
         let (mut m, r) = crate::demo::body("dancer");
         let strips = skirts(&m, &r, &Body::of(&m, &r));
         let strips: Vec<u32> = strips[0].iter().flat_map(|x| x.0.iter().map(|b| *b as u32)).collect();
-        let thighs = ["thigh.l", "thigh.r"].map(|x| r.roles[x] as u32);
+        let [thighs, shins] = ["thigh", "shin"].map(|x| ["l", "r"].map(|s| r.roles[&format!("{x}.{s}")] as u32));
         for mesh in &mut m.meshes {
             for (x, s) in mesh.pos.iter().zip(&mut mesh.skin) {
                 let held: f32 = s.iter().filter(|w| strips.contains(&w.0)).map(|w| w.1).sum();
@@ -1316,7 +1322,8 @@ mod tests {
                 for w in &mut s[..3] {
                     w.1 *= (1.0 - strong) / most;
                 }
-                s[3] = (thighs[usize::from(x.x < 0.0)], strong);
+                let leg = if long && x.y < 0.75 { shins } else { thighs };
+                s[3] = (leg[usize::from(x.x < 0.0)], strong);
             }
         }
         (m, r)
@@ -1326,10 +1333,13 @@ mod tests {
     /// fold a hole.
     #[test]
     fn a_pleat_that_follows_the_thigh_is_still_a_skirt() {
-        let (m, r) = tied_to_the_thighs(0.7);
+        let cloth =
+            |body: &Body| -> usize { body.parts.iter().filter(|p| p.kind == Kind::Cloth).map(|p| p.verts.len()).sum() };
+        let (m, r) = tied_to_the_legs(0.7, true);
+        let long = cloth(&Body::of(&m, &r));
+        let (m, r) = tied_to_the_legs(0.7, false);
         let body = Body::of(&m, &r);
-        let cloth: usize = body.parts.iter().filter(|p| p.kind == Kind::Cloth).map(|p| p.verts.len()).sum();
-        assert!(cloth > 1500, "{cloth} points of the skirt are cloth");
+        assert!(long > 1500 && cloth(&body) > 1500, "{long} and {} points of the skirt are cloth", cloth(&body));
         let w = crate::record::Recording::whole(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/people/round-kick.glb"));
         let mut c = crate::motion::apply(&m, &r, &crate::record::read(&w, 30.0).unwrap(), "kick").unwrap();
         dress(&m, &r, &mut c, false, &body, &Fields::of(&m, &r, &body), Default::default());
@@ -1348,7 +1358,7 @@ mod tests {
     #[test]
     fn a_skirt_that_hardly_hangs_on_its_strips_is_no_reason_to_fall() {
         for strong in [0.75, 0.9, 0.97] {
-            let (m, r) = tied_to_the_thighs(strong);
+            let (m, r) = tied_to_the_legs(strong, false);
             let body = Body::of(&m, &r);
             let mut c = Clip::new("still", 30.0, vec![m.rest(); 5]);
             dress(&m, &r, &mut c, false, &body, &Fields::of(&m, &r, &body), Default::default());

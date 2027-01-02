@@ -175,7 +175,8 @@ pub fn compare(m: &Model, r: &Rig, c: &Clip, w: &Recording) -> Res<Like> {
         speed: speed(&person.joints, &own.joints),
         stands: stands(&person, &own),
         hangs: hangs(m, r, c, &person),
-        drags: drags(&person, all.r.hip_height),
+        // In place the ground goes along under the feet of both, and how far that of the person was dragged nobody can tell.
+        drags: if feet::treadmill(m, r, c).is_some() { Vec::new() } else { drags(&person, all.r.hip_height) },
     })
 }
 
@@ -236,8 +237,10 @@ fn drags(person: &Seen, hips: f32) -> Vec<[f32; 2]> {
             let [a, b] = [f, f + 1].map(|f| person.joints.get(f).and_then(|x| x.get(name)));
             Some((b? - a?).with_y(0.0).length() / hips)
         };
-        let least = [["foot.l", "toe.l"], ["foot.r", "toe.r"]][side].iter().filter_map(step).fold(f32::MAX, f32::min);
-        if down(f) && down(f + 1) && least < f32::MAX && least * FPS > 0.12 { least } else { 0.0 }
+        // Without toes nobody knows whether a foot was dragged or rolled.
+        let [foot, toe] = [["foot.l", "toe.l"], ["foot.r", "toe.r"]][side].map(|x| step(&x));
+        let least = foot.zip(toe).map_or(0.0, |(a, b)| a.min(b));
+        if down(f) && down(f + 1) && least * FPS > 0.12 { least } else { 0.0 }
     };
     (0..person.joints.len()).map(|f| [way(f, 0), way(f, 1)]).collect()
 }

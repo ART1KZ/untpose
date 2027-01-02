@@ -274,9 +274,13 @@ impl Told {
             return of;
         }
         let piece = islands(mesh);
+        // The hem of a long skirt may go along with the shins; skin of a shin hangs on no strip.
+        let bare = |i: usize| !cloth.iter().any(|c| held(i, *c));
         let feet: Vec<usize> = ["shin.l", "shin.r", "foot.l", "foot.r"].iter().filter_map(|x| r.get(x)).collect();
-        let body: std::collections::HashSet<u32> =
-            (0..piece.len()).filter(|i| feet.contains(&main_bone(&mesh.skin[*i]))).map(|i| piece[i]).collect();
+        let body: std::collections::HashSet<u32> = (0..piece.len())
+            .filter(|i| feet.contains(&main_bone(&mesh.skin[*i])) && bare(*i))
+            .map(|i| piece[i])
+            .collect();
         let mut count: std::collections::HashMap<u32, (usize, Vec<usize>)> = Default::default();
         for (i, l) in piece.iter().enumerate() {
             let e = count.entry(*l).or_insert_with(|| (0, vec![0; cloth.len()]));
@@ -291,7 +295,9 @@ impl Told {
             .map(|(i, x)| {
                 let (all, by) = &count[&piece[i]];
                 let Some((c, most)) = by.iter().enumerate().max_by_key(|x| x.1) else { return *x };
-                if *most * 5 > *all && low.contains(&Some(main_bone(&mesh.skin[i]))) { Some(cloth[c]) } else { *x }
+                let bone = main_bone(&mesh.skin[i]);
+                let hem = || feet.contains(&bone) && !body.contains(&piece[i]);
+                if *most * 5 > *all && (low.contains(&Some(bone)) || hem()) { Some(cloth[c]) } else { *x }
             })
             .collect()
     }
