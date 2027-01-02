@@ -64,8 +64,8 @@ const SEEDS: std::ops::RangeInclusive<usize> = 1..=8;
 
 /// Another number closes another third. Raise it when the closed motions have been looked at.
 const CLOSED: usize = 10;
-/// The sample takes every so many-th of the open ones.
-const SAMPLE: usize = 5;
+/// The sample takes every so many-th of the open ones, of recorded people more often: only they say what is left of a person.
+const SAMPLE: (usize, usize) = (7, 3);
 
 /// What came of one motion. Less is better.
 #[derive(Clone, Copy, Default)]
@@ -244,19 +244,25 @@ fn last(file: &Path) -> BTreeMap<String, Score> {
     text.lines().filter_map(line).collect()
 }
 
-/// A sum before and now, and how far it would move if every motion had gone up or down by chance.
-fn tell(what: &str, pairs: &[(f64, f64)]) -> bool {
+/// A sum before and now. Two things say that it is not chance: it moved further than the changes of single motions add up to when they go up and down as
+/// they like, or nearly all motions went the same way. One of them alone misses much: a few motions that change a lot hide a small loss of all of them.
+/// A change below `little` counts for neither side.
+fn tell(what: &str, pairs: &[(f64, f64)], little: f64) -> bool {
     let (was, now) = pairs.iter().fold((0.0, 0.0), |a, x| (a.0 + x.0, a.1 + x.1));
     let chance = pairs.iter().map(|x| (x.1 - x.0).powi(2)).sum::<f64>().sqrt();
-    let worse = now - was > (was * 0.03).max(2.0 * chance);
+    let count = |by: f64| pairs.iter().filter(|x| (x.1 - x.0) * by > little).count() as f64;
+    let (up, down) = (count(1.0), count(-1.0));
+    let one_way = (up - down) / (up + down).max(1.0).sqrt();
+    let sure = |rise: f64, way: f64| rise > was * 0.03 && (rise > 2.0 * chance || way > 2.5);
+    let worse = sure(now - was, one_way);
     let word = if worse {
         "WORSE"
-    } else if was - now > 2.0 * chance {
+    } else if sure(was - now, -one_way) {
         "better"
     } else {
         "no clear difference"
     };
-    println!("  {what:<28} {was:8.1} -> {now:8.1}, chance alone gives {chance:.1}: {word}");
+    println!("  {what:<28} {was:8.1} -> {now:8.1} by chance {chance:.1}; {up} motions worse, {down} better: {word}");
     worse
 }
 
@@ -267,8 +273,8 @@ fn compare(title: &str, pairs: &[(Score, Score)]) -> bool {
     let falls = of(|x| x.falls);
     let (a, b) = falls.iter().fold((0.0, 0.0), |a, x| (a.0 + x.0, a.1 + x.1));
     println!("  {:<28} {a:8} -> {b:8}", "bodies that fell down");
-    let flaws = tell("what a viewer sees broken", &of(|x| x.flaws));
-    let unlike = tell("how far from the person", &of(|x| x.unlike));
+    let flaws = tell("what a viewer sees broken", &of(|x| x.flaws), 1.0);
+    let unlike = tell("how far from the person", &of(|x| x.unlike), 0.25);
     flaws || unlike || b > a
 }
 
@@ -290,8 +296,13 @@ fn motions_are_as_good_as_in_the_last_release() {
         all.retain(|q| q.name.contains(word.as_str()) && !hidden(&q.motion));
     } else if !whole && own.is_none() {
         all.retain(|q| !hidden(&q.motion));
-        // Side by side lie the bodies, and a step that shares no divisor with their motions takes other ones from each.
-        all = all.into_iter().enumerate().filter(|(i, _)| i % SAMPLE == 2).map(|(_, q)| q).collect();
+        // Body after body they lie, and a step that shares no divisor with the motions of one takes other ones from each.
+        let (mut keyed, mut recorded) = (0usize, 0usize);
+        all.retain(|q| {
+            let (n, every) = if q.keys.is_some() { (&mut recorded, SAMPLE.1) } else { (&mut keyed, SAMPLE.0) };
+            *n += 1;
+            (*n).is_multiple_of(every)
+        });
     }
     let closed: BTreeMap<String, bool> = all.iter().map(|q| (q.name.clone(), hidden(&q.motion))).collect();
     let mut kept = last(&file);
@@ -324,12 +335,13 @@ fn motions_are_as_good_as_in_the_last_release() {
     if !shut.is_empty() {
         worse |= compare("closed", &shut);
     }
-    println!("pictures of any: {}", folder.display());
+    let line = |(n, x): (&String, &Score)| format!("{n} {:.1} {} {:.2}\n", x.flaws, x.falls, x.unlike);
+    std::fs::write(folder.join("numbers.txt"), now.iter().map(line).collect::<String>()).unwrap();
+    println!("pictures of any, and numbers.txt: {}", folder.display());
     assert!(broken.is_empty(), "no motion came of {broken:#?}");
     if mode == "write" {
         kept.retain(|name, _| now.contains_key(name));
         kept.extend(now);
-        let line = |(n, x): (&String, &Score)| format!("{n} {:.1} {} {:.2}\n", x.flaws, x.falls, x.unlike);
         std::fs::write(file, kept.iter().map(line).collect::<String>()).unwrap();
         return;
     }
