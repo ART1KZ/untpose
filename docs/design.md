@@ -74,6 +74,8 @@ Try a change here on many copies with the keys shifted by a few centimetres, and
 
 Test it from time to time with planted mistakes: a broken wrist, a floating body, one bad frame. It missed four of six the first time.
 
+**What is left of the person** is another question than what is broken, and for long nobody asked it: a strike that had lost half of its lean passed without a flaw. `like.rs` sets a clip beside its recording (`check --like`), and the exam adds both up. It measures the directions between joints, not the turns of bones, so that a turn lost where a recording is read is missed as well. Two things are told otherwise. The lean of a trunk counts from how each body stands at rest, for hips and shoulders of two skeletons are drawn in other places. And a head is where it faces: from the shoulders to its joint are a dozen centimetres, and somebody lying with a shrug was 70 degrees off by that line, 4 by the face.
+
 ## Models of other people
 
 They share one list of vertices between seventy pieces, tie a skirt to the thighs, hide trousers under transparent pixels and keep other data in the alpha channel. Try a change on several of them before you believe it.

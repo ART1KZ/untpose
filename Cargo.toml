@@ -8,7 +8,7 @@ repository = "https://github.com/ART1KZ/untpose"
 readme = "README.md"
 keywords = ["animation", "character", "glb", "vrm", "agent"]
 categories = ["command-line-utilities", "graphics", "game-development"]
-exclude = ["docs/media", "brain", ".github", "skills", ".claude-plugin", ".codex-plugin", ".antigravity-plugin", ".cursor-plugin", "plugin.json", "tests/plugins.rs"]
+exclude = ["docs/media", "brain", ".github", "skills", ".claude-plugin", ".codex-plugin", ".antigravity-plugin", ".cursor-plugin", "plugin.json", "tests/plugins.rs", "tests/people"]
 
 [dependencies]
 glam = { version = "0.34", features = ["serde"] }

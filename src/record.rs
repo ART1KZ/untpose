@@ -29,6 +29,13 @@ pub struct Recording {
     pub head: bool,
 }
 
+impl Recording {
+    /// All of the longest clip of a file.
+    pub fn whole(file: &str) -> Recording {
+        Recording { file: file.to_owned(), clip: None, from: 0.0, to: None, mirror: false, head: true }
+    }
+}
+
 fn yes() -> bool {
     true
 }
@@ -36,7 +43,21 @@ fn yes() -> bool {
 /// How much of the way from the chest to the head the neck takes: so much it does in recordings that measured it.
 const NECK: f32 = 0.4;
 
-pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
+/// The file of a recording, the clip of it that is meant and the seconds that are taken.
+pub struct Opened {
+    pub m: Model,
+    pub r: Rig,
+    clip: usize,
+    pub from: f32,
+    pub to: f32,
+}
+impl Opened {
+    pub fn clip(&self) -> &Clip {
+        &self.m.clips[self.clip]
+    }
+}
+
+pub fn open(w: &Recording) -> Res<Opened> {
     let path = Path::new(&w.file);
     let bvh = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bvh"));
     let wrong = |e: &dyn std::fmt::Display| format!("{}: {e}", w.file);
@@ -57,12 +78,11 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
     };
     m.join(&crate::rig::unjoined(&m));
     let r = Rig::detect(&m).map_err(|e| wrong(&e))?;
-    let c = match &w.clip {
-        None => {
-            m.clips.iter().max_by(|a, b| (a.frames.len() as f32 / a.fps).total_cmp(&(b.frames.len() as f32 / b.fps)))
-        }
+    let long = |i: &usize| m.clips[*i].frames.len() as f32 / m.clips[*i].fps;
+    let clip = match &w.clip {
+        None => (0..m.clips.len()).max_by(|a, b| long(a).total_cmp(&long(b))),
         Some(n) => {
-            m.clips.iter().find(|c| &c.name == n).or_else(|| n.parse::<usize>().ok().and_then(|i| m.clips.get(i)))
+            m.clips.iter().position(|c| &c.name == n).or_else(|| n.parse::<usize>().ok().filter(|i| *i < m.clips.len()))
         }
     }
     .ok_or_else(|| {
@@ -71,6 +91,7 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
             m.clips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")
         ))
     })?;
+    let c = &m.clips[clip];
     let long = (c.frames.len().max(1) - 1) as f32 / c.fps;
     // Some programs read the rest pose from the first frame of a file, so there it is, arms out, and one frame later the dance goes on.
     let from = if w.from * c.fps < 1.0 && begins_at_rest(&m, c) {
@@ -85,8 +106,14 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
             wrong(&format!("this clip is {long:.2} s long, there is nothing from {:.2} to {to:.2} s", from)).into()
         );
     }
+    Ok(Opened { m, r, clip, from, to })
+}
+
+pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
+    let all = open(w)?;
+    let (m, c, from, to) = (&all.m, all.clip(), all.from, all.to);
     crate::memory::frames(to - from, fps, m.nodes.len())?;
-    let mut mo = of(&m, &r, c, from, to, fps);
+    let mut mo = of(m, &all.r, c, from, to, fps);
     let moments: Vec<Pose> = (0..mo.root.len()).map(|f| at(c, from + f as f32 / fps)).collect();
     mo.feelings =
         m.feelings.iter().map(|(n, k)| (n.clone(), moments.iter().map(|p| p.local[*k].t.x).collect())).collect();
@@ -378,7 +405,7 @@ fn standing(r: &Rig, w: &[World], ground: &[f32], fps: f32) -> Vec<[bool; 2]> {
 }
 
 /// A clip at any second.
-fn at(c: &Clip, t: f32) -> Pose {
+pub fn at(c: &Clip, t: f32) -> Pose {
     let x = (t * c.fps).clamp(0.0, (c.frames.len() - 1) as f32);
     let (i, u) = (x.floor() as usize, x.fract());
     let (a, b) = (&c.frames[i], &c.frames[(i + 1).min(c.frames.len() - 1)]);
@@ -407,7 +434,7 @@ fn own_head(mo: &mut Motion) {
     }
 }
 
-fn mirror(mo: &mut Motion) {
+pub fn mirror(mo: &mut Motion) {
     let other = |r: &str| match r.rsplit_once('.') {
         Some((a, "l")) => format!("{a}.r"),
         Some((a, "r")) => format!("{a}.l"),

@@ -169,6 +169,11 @@ pub const COMMANDS: &[Command] = &[
                 opt("count", Number(1.0, 60.0), "how many of them; 8 by default"),
                 opt("span", Number(0.01, 20.0), "how much is seen around a place; 0.24 of the height by default"),
                 opt("json", Flag, "the list for a program"),
+                opt(
+                    "like",
+                    Text("recording"),
+                    "how near the clip is to the recording it was made of: that file, or the keys that name it",
+                ),
             ],
         ],
     },

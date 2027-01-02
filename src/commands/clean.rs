@@ -1,8 +1,8 @@
 //! A clip somebody already has: what is wrong with it, and the same clip clean.
 use super::{Call, Job, cut, pick, report};
 use crate::{
-    Res, arms, camera, check, cloth, export, feet, field, limb, make, model, motion, near, render, rig, room, soft,
-    solve, style, touch, whole,
+    Res, arms, camera, check, cloth, export, feet, field, like, limb, make, model, motion, near, render, rig, room,
+    script, soft, solve, style, touch, whole,
 };
 use rayon::prelude::*;
 use std::path::Path;
@@ -12,6 +12,7 @@ pub fn check(Job { a, mut m, mut r, begin, end, .. }: Job) -> Res<()> {
     let one = pick(&m, a.text("clip"))?;
     let chosen: Vec<usize> =
         (0..m.clips.len()).filter(|i| a.text("clip").is_none() || std::ptr::eq(&m.clips[*i], one)).collect();
+    let person = a.text("like").map(|p| script::recording(p)).transpose()?;
     let own = m.nodes.len();
     let mut body = touch::Body::of(&m, &r);
     for (at, i) in chosen.iter().enumerate() {
@@ -32,15 +33,23 @@ pub fn check(Job { a, mut m, mut r, begin, end, .. }: Job) -> Res<()> {
         for p in &mut h {
             p.hint = p.hint.replace("in the nearest key", "in a key there, with this clip as the recording");
         }
+        let like = person.as_ref().map(|w| like::compare(&m, &r, c, w)).transpose()?;
         if a.on("json") {
             let mut told = serde_json::json!({"clip": c.name, "problems": h});
+            if let Some(x) = &like {
+                told["like"] = serde_json::to_value(x)?;
+            }
             for (told, p) in told["problems"].as_array_mut().into_iter().flatten().zip(&h) {
                 told["frame"] = (c.begin + p.frame).into();
+                told["weight"] = p.weight().into();
             }
             say!("{told}");
         } else {
             say!("{} ({} frames): {} problems", c.name, c.frames.len(), h.len());
             report(&h, c);
+            if let Some(x) = &like {
+                x.tell();
+            }
         }
         if let Some(out) = a.text("show") {
             let shots = camera::worst(&m, &r, c, &h, a.num("count", 8.0) as usize, a.num("span", 0.24), 330);

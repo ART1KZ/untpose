@@ -68,9 +68,11 @@ fn made(kind: &str) -> Res<Vec<u8>> {
     let bones: Vec<Bone> = match kind {
         "dog" => DOG.into_iter().collect(),
         "spider" => spider(),
-        "person" => person(),
-        _ => return Err(format!("unknown demo '{kind}', known: man, person, dog, spider").into()),
+        "person" => person(14),
+        "dancer" => person(SKIRT),
+        _ => return Err(format!("unknown demo '{kind}', known: man, person, dancer, dog, spider").into()),
     };
+    let sewn = kind == "dancer";
     let mut bin: Vec<u8> = Vec::new();
     let (mut views, mut acc) = (Vec::new(), Vec::new());
     let mut put = |bytes: Vec<u8>, count: usize, comp: u32, kind: &str, lo: Option<(Vec3, Vec3)>| {
@@ -91,8 +93,11 @@ fn made(kind: &str) -> Res<Vec<u8>> {
     let mut prims = Vec::new();
     for c in 0..3 {
         let (mut pos, mut skin, mut tri): (Vec<Vec3>, Vec<([u8; 4], [f32; 4])>, Vec<u32>) = Default::default();
-        for (i, q) in bones.iter().enumerate().filter(|x| x.1.color == c) {
+        for (i, q) in bones.iter().enumerate().filter(|x| x.1.color == c && !(sewn && x.1.name.starts_with("Skirt"))) {
             capsule(q, i, bones[i].parent, &mut pos, &mut skin, &mut tri);
+        }
+        if sewn && c == 1 {
+            skirt(&bones, &mut pos, &mut skin, &mut tri);
         }
         if pos.is_empty() {
             continue;
@@ -125,7 +130,7 @@ fn made(kind: &str) -> Res<Vec<u8>> {
         .collect();
     let doc = json!({"asset": {"version": "2.0", "generator": "untpose"}, "scene": 0, "scenes": [{"nodes": [0, bones.len()]}], "nodes": nodes,
         "meshes": [{"primitives": prims}], "skins": [{"joints": (0..bones.len()).collect::<Vec<_>>(), "inverseBindMatrices": ib}],
-        "materials": (if kind == "person" { [[0.8, 0.56, 0.42], [0.62, 0.12, 0.12], [0.05, 0.06, 0.09]] } else { COLORS }).map(|c| json!({"pbrMetallicRoughness": {"baseColorFactor": [c[0], c[1], c[2], 1.0], "metallicFactor": 0.0}})),
+        "materials": (if kind == "person" || sewn { [[0.8, 0.56, 0.42], [0.62, 0.12, 0.12], [0.05, 0.06, 0.09]] } else { COLORS }).map(|c| json!({"pbrMetallicRoughness": {"baseColorFactor": [c[0], c[1], c[2], 1.0], "metallicFactor": 0.0}})),
         "bufferViews": views, "accessors": acc, "buffers": [{"byteLength": bin.len()}]});
     let glb = gltf::binary::Glb {
         header: gltf::binary::Header { magic: *b"glTF", version: 2, length: 0 },
@@ -135,8 +140,11 @@ fn made(kind: &str) -> Res<Vec<u8>> {
     Ok(glb.to_vec()?)
 }
 
+/// How many strips of bones carry the skirt that is one piece of cloth: as many as the ones of game characters have.
+const SKIRT: usize = 10;
+
 /// A plain grown-up in a T-pose, with fingers, a ponytail and a skirt of strips: everything that can go wrong is there.
-fn person() -> Vec<Bone> {
+fn person(strips: usize) -> Vec<Bone> {
     let mut v = vec![
         b("Hips", 0, [0.0, 0.96, 0.0], [0.0, 1.05, 0.0], [0.13, 0.12], 2),
         b("Spine", 0, [0.0, 1.07, 0.0], [0.0, 1.17, -0.01], [0.115, 0.12], 1),
@@ -195,13 +203,57 @@ fn person() -> Vec<Bone> {
             2,
         );
     }
-    for k in 0..14 {
-        let (x, z) = (k as f32 / 14.0 * std::f32::consts::TAU).sin_cos();
+    for k in 0..strips {
+        let (x, z) = (k as f32 / strips as f32 * std::f32::consts::TAU).sin_cos();
         let at = |r: f32, y: f32| Vec3::new(x * r, y, z * r);
         let a = add(format!("Skirt{k}_0"), 0, at(0.15, 0.98), at(0.185, 0.84), [0.03, 0.034], 1);
         add(format!("Skirt{k}_1"), a, at(0.195, 0.81), at(0.23, 0.68), [0.034, 0.03], 1);
     }
     v
+}
+
+/// A short pleated skirt in one piece, as people draw it: between two strips the cloth belongs to both of them.
+fn skirt(bones: &[Bone], pos: &mut Vec<Vec3>, skin: &mut Vec<([u8; 4], [f32; 4])>, tri: &mut Vec<u32>) {
+    /// Pleats, and corners in each.
+    const AROUND: (usize, usize) = (30, 4);
+    const DOWN: usize = 14;
+    let first = bones.iter().position(|b| b.name == "Skirt0_0").unwrap_or(0);
+    let (n, base) = (AROUND.0 * AROUND.1, pos.len() as u32);
+    for row in 0..=DOWN {
+        let u = row as f32 / DOWN as f32;
+        // The waist is a belt and belongs to the pelvis; the lower bones take over where they begin.
+        let (y, own) = (1.0 - 0.36 * u, (u * 5.0).min(1.0));
+        let low = ((0.86 - y) / 0.08).clamp(0.0, 1.0);
+        for k in 0..n {
+            let a = k as f32 / n as f32;
+            let pleat = [0.0, 0.5, 1.0, 0.2][k % AROUND.1] * 0.018 * u;
+            let (x, z) = (a * std::f32::consts::TAU).sin_cos();
+            let wide = 0.145 + 0.1 * u + pleat;
+            pos.push(Vec3::new(x * wide, y, z * wide * 0.94));
+            let at = a * SKIRT as f32;
+            let (left, share) = (at.floor() as usize % SKIRT, at.fract());
+            let (l, r) = (first + 2 * left, first + 2 * ((left + 1) % SKIRT));
+            // Four bones at most carry a corner: the belt gives way to the lower ones.
+            let (bone, w) = if own < 1.0 {
+                ([0, l, r, r], [1.0 - own, own * (1.0 - share), own * share, 0.0])
+            } else {
+                (
+                    [l, r, l + 1, r + 1],
+                    [(1.0 - share) * (1.0 - low), share * (1.0 - low), (1.0 - share) * low, share * low],
+                )
+            };
+            skin.push((bone.map(|b| b as u8), w));
+        }
+    }
+    for row in 0..DOWN {
+        for k in 0..n {
+            let (a, b) = (base + (row * n + k) as u32, base + (row * n + (k + 1) % n) as u32);
+            let (c, d) = (a + n as u32, b + n as u32);
+            tri.extend([a, c, b, b, c, d]);
+            // And its inside, for cloth is seen from below.
+            tri.extend([a, b, c, b, d, c]);
+        }
+    }
 }
 
 fn spider() -> Vec<Bone> {

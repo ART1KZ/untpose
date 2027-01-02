@@ -55,6 +55,17 @@ impl Off {
     }
 }
 
+/// The recording behind a name: a file with a clip, or keys that build on one.
+pub fn recording(path: &str) -> Res<crate::record::Recording> {
+    if std::path::Path::new(path).extension().is_none_or(|e| !e.eq_ignore_ascii_case("json")) {
+        return Ok(crate::record::Recording::whole(path));
+    }
+    let mut s = Script::read(path)?;
+    s.find_recording(path)?;
+    s.recording
+        .ok_or_else(|| format!("{path} builds on no recording, so there is nobody to compare the clip with").into())
+}
+
 impl Script {
     pub fn read(path: &str) -> Res<Script> {
         Script::parse(
@@ -152,9 +163,9 @@ impl Script {
         })
     }
 
-    /// Takes the recording in. It lies in the folder of the keys or below it: a file of keys opens nothing else on this computer.
-    pub fn record(&mut self, keys: &str) -> Res<Option<fill::Brain>> {
-        let Some(w) = &mut self.recording else { return Ok(None) };
+    /// The recording lies in the folder of the keys or below it: a file of keys opens nothing else on this computer.
+    fn find_recording(&mut self, keys: &str) -> Res<()> {
+        let Some(w) = &mut self.recording else { return Ok(()) };
         let ours = w.file.starts_with(crate::people::INSIDE);
         let inside = ours
             || std::path::Path::new(&w.file)
@@ -169,6 +180,13 @@ impl Script {
         if !ours {
             w.file = folder.join(&w.file).to_string_lossy().into_owned();
         }
+        Ok(())
+    }
+
+    /// Takes the recording in.
+    pub fn record(&mut self, keys: &str) -> Res<Option<fill::Brain>> {
+        self.find_recording(keys)?;
+        let Some(w) = &self.recording else { return Ok(None) };
         let mo = crate::record::read(w, fill::FPS)?;
         let end = (mo.root.len() - 1) as f32 / fill::FPS;
         // The keys lie on the time of the piece that was taken; its first and its last moment are keys that say nothing.
