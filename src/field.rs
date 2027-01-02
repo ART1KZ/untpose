@@ -9,7 +9,7 @@ use glam::{Mat4, Quat, UVec3, Vec3};
 use rayon::prelude::*;
 
 /// Raised when the way of measuring changes, so that old files are not used.
-const FORMAT: u32 = 5;
+const FORMAT: u32 = 6;
 
 fn checksum(d: &[u8]) -> u64 {
     d.chunks(8).fold(0xcbf2_9ce4_8422_2325, |h: u64, c| {

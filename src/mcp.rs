@@ -41,6 +41,8 @@ const TOOLS: [(&str, Seen); 13] = [
 ];
 /// Options for the hands of a person at a shell, and what this server fills in itself.
 const HIDDEN: [&str; 4] = ["show", "trace", "brain", "json"];
+/// Options that name a file: it lies in the served folder like all others.
+const FILES: [&str; 1] = ["like"];
 
 /// The name a file has in a call: "model.glb" is `model`. Pictures are answered and not saved.
 fn slot(f: &str) -> Option<String> {
@@ -163,6 +165,11 @@ fn inside(root: &Path, p: &str) -> Result<PathBuf, String> {
     let near = full.ancestors().find(|a| a.symlink_metadata().is_ok()).ok_or("no such folder")?;
     let real = near.canonicalize().map_err(|e| e.to_string())?;
     if real.starts_with(root) { Ok(full) } else { Err(format!("'{p}' leads outside the served folder")) }
+}
+
+/// The same for a recording, which may also be one of the people inside the program.
+fn recorded(root: &Path, p: &str) -> Result<PathBuf, String> {
+    if p.starts_with(crate::people::INSIDE) { Ok(p.into()) } else { inside(root, p) }
 }
 
 /// The one command that runs at the moment, so that somebody who does not want it any more can end it.
@@ -384,6 +391,8 @@ fn call(root: &Path, job: &Job, name: &str, a: &Value) -> Result<Vec<Value>, Str
         }
         told.push(slot);
     }
+    // What a film was asked for is asked of the picture beside it as well. Only its height is that of one frame, and the picture has twelve.
+    let mut beside = Vec::new();
     for (k, v) in given.iter().filter(|x| !told.contains(x.0) && !x.1.is_null()) {
         let v = match v {
             Value::Bool(false) => continue,
@@ -394,8 +403,15 @@ fn call(root: &Path, job: &Job, name: &str, a: &Value) -> Result<Vec<Value>, Str
             ),
             v => Some(v.to_string()),
         };
-        args.push(format!("--{k}"));
-        args.extend(v);
+        let mut word = vec![format!("--{k}")];
+        word.extend(match v {
+            Some(p) if FILES.contains(&k.as_str()) => Some(text(&recorded(root, &p)?)),
+            v => v,
+        });
+        if name == "film" && k != "size" {
+            beside.extend(word.iter().cloned());
+        }
+        args.extend(word);
     }
     if matches!(seen, Show) {
         args.extend(["--show".into(), text(&picture)]);
@@ -416,6 +432,7 @@ fn call(root: &Path, job: &Job, name: &str, a: &Value) -> Result<Vec<Value>, Str
         };
         let mut args = vec![view[0].to_owned(), text(&of), text(&picture)];
         args.extend(view[1..].iter().map(|x| (*x).to_owned()));
+        args.extend(beside);
         run(args)?;
     }
     let drawn = pictures(&here.0);
@@ -703,7 +720,7 @@ mod tests {
         let root = std::env::temp_dir().canonicalize().unwrap();
         assert!(inside(&root, "a/b.glb").is_ok());
         for p in ["../x.glb", "a/../../x", "/etc/x"] {
-            assert!(inside(&root, p).is_err(), "{p}");
+            assert!(inside(&root, p).is_err() && recorded(&root, p).is_err(), "{p}");
         }
         #[cfg(windows)]
         assert!(inside(&root, "C:/x.glb").is_err());

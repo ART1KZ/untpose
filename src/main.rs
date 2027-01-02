@@ -30,6 +30,7 @@ mod guide;
 mod hand;
 mod joint;
 mod life;
+mod like;
 mod limb;
 mod make;
 mod mcp;

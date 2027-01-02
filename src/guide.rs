@@ -1,7 +1,7 @@
 //! Everything an agent has to know before its first motion, and motions to start from.
 
 pub const GUIDE: &str = r#"HOW TO MAKE A MOTION
-  untpose demo man hero.vrm                 no character at hand? here is one with a face; person, dog and spider are plain figures
+  untpose demo man hero.vrm                 no character at hand? here is one with a face; person, dancer (in a skirt), dog and spider are plain figures
   untpose look hero.glb look.png            see the model
   untpose example punch > my.json           start from a motion that works: punch, kick, cut, jump, wave, laugh, startle, tired, bow, lift, sit, step, hug, wait
   untpose example laughing > my.json        a feeling: take a person who was recorded, no pose anybody thinks up is half as alive. There are:
@@ -122,6 +122,7 @@ NEXT          --seed 2 another idea   --takes 6 more to choose from   --take 2 t
 
 LOOK CLOSER
   untpose check out.glb --show bad.png                 every flaw a viewer would see, close up from two sides
+  untpose check out.glb --like keys.json               how much of the recorded person is left: lean, limbs, speed, feet; or name the recording itself
   untpose sheet out.glb face.jpg --at head --yaw 0     the face from the front; --yaw 90 is the left side, without --yaw it is half way between
   untpose move ... --why hand.l@0.8                    a hand or a foot is not where you asked: what turns it and what pushes it away, round by round
   untpose sheet out.glb s.jpg --at hand.r --span 0.15 --from 0.5 --to 0.9

@@ -11,6 +11,7 @@ use glam::Vec3;
 use rayon::prelude::*;
 use std::collections::HashSet;
 
+mod paint;
 mod parts;
 mod solid;
 use parts::*;

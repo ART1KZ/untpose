@@ -295,12 +295,17 @@ struct Still {
 impl<'a> Sheet<'a> {
     pub(super) fn of(w: &'a Wear<'a>, g: &'a [usize]) -> Sheet<'a> {
         let mine: Vec<&Spot> = w.spots.iter().filter(|s| s.chain.iter().any(|x| g.contains(&x.0))).collect();
-        // Where the body holds most of it the net has nothing to say about its shape.
-        let cloth: Vec<&Spot> = mine
-            .iter()
-            .filter(|s| s.chain.iter().filter(|x| g.contains(&x.0)).map(|x| x.2).sum::<f32>() > 0.4)
-            .copied()
-            .collect();
+        let shanks = w.fields.carriers(w.ch[g[0]].legs);
+        // Where the pelvis holds most of it, in the belt, the net has nothing to say about its shape. A pleat that the file ties to a thigh is cloth all the
+        // same: taken for a gap, it let the legs out through both sides of the skirt.
+        let hangs = |s: &Spot| {
+            let strips = s.chain.iter().filter(|x| g.contains(&x.0)).map(|x| x.2);
+            strips.chain(s.other.iter().filter(|x| shanks.contains(&w.others[x.0])).map(|x| x.1)).sum::<f32>()
+        };
+        let mut cloth: Vec<&Spot> = mine.iter().filter(|s| hangs(s) > 0.4).copied().collect();
+        if cloth.is_empty() {
+            cloth.clone_from(&mine);
+        }
         let net = Net::of(w, g, &cloth);
         let placed = w.fields.place(&w.rest_w);
         let free = net
@@ -390,20 +395,7 @@ impl<'a> Sheet<'a> {
             })
             .collect();
         let first = &w.ch[g[0]];
-        Sheet {
-            w,
-            g,
-            net,
-            free,
-            threads,
-            down,
-            pieces,
-            bones,
-            whole,
-            legs: first.legs,
-            outside: first.outside,
-            shanks: w.fields.carriers(first.legs),
-        }
+        Sheet { w, g, net, free, threads, down, pieces, bones, whole, legs: first.legs, outside: first.outside, shanks }
     }
 
     /// What still shows through is asked to go further, right there and a little before and after.
@@ -704,7 +696,7 @@ impl<'a> Sheet<'a> {
                 let unit = self.w.unit;
                 let mut go = vec![(Vec3::ZERO, 0.0f32); l.lift.len()];
                 for (i, x) in skin.iter().enumerate() {
-                    if self.pieces[i].loose < 0.35 {
+                    if self.pieces[i].loose < 0.15 {
                         continue;
                     }
                     let up = s.out[i];

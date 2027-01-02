@@ -260,32 +260,46 @@ impl Told {
         }
     }
 
-    /// The same with a skirt: its upper part often moves with the hips and the thighs, but it is no skin of theirs.
+    /// The same with a skirt: much of it often moves with the hips and the thighs, but it is no skin of theirs. A pleat may be a piece of its own and go
+    /// along with the thigh more than with any strip, so a strip that holds it at all tells what it is: taken for a leg, nine tenths of a pleated skirt
+    /// pushed the rest of it away. Trousers hang on no strip. Where body and skirt are one surface only what hangs on a strip for the most part counts.
     pub fn skirts(&self, r: &Rig, mesh: &Mesh, of: Vec<Option<usize>>) -> Vec<Option<usize>> {
-        let cloth: Vec<usize> =
-            (0..self.parts.len()).filter(|p| self.parts[*p].kind == Kind::Cloth && of.contains(&Some(*p))).collect();
+        let held = |i: usize, c: usize| {
+            mesh.skin[i].iter().filter(|x| self.owner[x.0 as usize] == Some(c)).map(|x| x.1).sum::<f32>() > 0.05
+        };
+        let cloth: Vec<usize> = (0..self.parts.len())
+            .filter(|p| self.parts[*p].kind == Kind::Cloth && (0..mesh.skin.len()).any(|i| held(i, *p)))
+            .collect();
         if cloth.is_empty() {
-            of
-        } else {
-            let piece = islands(mesh);
-            let mut count: std::collections::HashMap<u32, (usize, Vec<usize>)> = Default::default();
-            for (i, l) in piece.iter().enumerate() {
-                let e = count.entry(*l).or_insert_with(|| (0, vec![0; cloth.len()]));
-                e.0 += 1;
-                if let Some(c) = cloth.iter().position(|c| of[i] == Some(*c)) {
-                    e.1[c] += 1;
-                }
-            }
-            let low: Vec<Option<usize>> = ["hips", "thigh.l", "thigh.r"].iter().map(|x| r.get(x)).collect();
-            of.iter()
-                .enumerate()
-                .map(|(i, x)| {
-                    let (all, by) = &count[&piece[i]];
-                    let Some((c, most)) = by.iter().enumerate().max_by_key(|x| x.1) else { return *x };
-                    if *most * 5 > *all && low.contains(&Some(main_bone(&mesh.skin[i]))) { Some(cloth[c]) } else { *x }
-                })
-                .collect()
+            return of;
         }
+        let piece = islands(mesh);
+        // The hem of a long skirt may go along with the shins; skin of a shin hangs on no strip.
+        let bare = |i: usize| !cloth.iter().any(|c| held(i, *c));
+        let feet: Vec<usize> = ["shin.l", "shin.r", "foot.l", "foot.r"].iter().filter_map(|x| r.get(x)).collect();
+        let body: std::collections::HashSet<u32> = (0..piece.len())
+            .filter(|i| feet.contains(&main_bone(&mesh.skin[*i])) && bare(*i))
+            .map(|i| piece[i])
+            .collect();
+        let mut count: std::collections::HashMap<u32, (usize, Vec<usize>)> = Default::default();
+        for (i, l) in piece.iter().enumerate() {
+            let e = count.entry(*l).or_insert_with(|| (0, vec![0; cloth.len()]));
+            e.0 += 1;
+            for (c, n) in cloth.iter().zip(&mut e.1) {
+                *n += usize::from(if body.contains(l) { of[i] == Some(*c) } else { held(i, *c) });
+            }
+        }
+        let low: Vec<Option<usize>> = ["hips", "thigh.l", "thigh.r"].iter().map(|x| r.get(x)).collect();
+        of.iter()
+            .enumerate()
+            .map(|(i, x)| {
+                let (all, by) = &count[&piece[i]];
+                let Some((c, most)) = by.iter().enumerate().max_by_key(|x| x.1) else { return *x };
+                let bone = main_bone(&mesh.skin[i]);
+                let hem = || feet.contains(&bone) && !body.contains(&piece[i]);
+                if *most * 5 > *all && (low.contains(&Some(bone)) || hem()) { Some(cloth[c]) } else { *x }
+            })
+            .collect()
     }
 }
 

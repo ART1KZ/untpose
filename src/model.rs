@@ -61,6 +61,8 @@ pub struct Mesh {
     pub same: std::sync::OnceLock<Vec<u32>>,
     /// Drawn in flat colours, as anime is: light makes two tones of it and no more.
     pub flat: bool,
+    /// A colour for every triangle instead of all that, when the picture shows which part is which.
+    pub paint: Vec<[f32; 3]>,
 }
 
 /// The bone that moves a point of the skin most.
@@ -850,6 +852,7 @@ fn piece(
         worn,
         same: Default::default(),
         flat: prim.material().index().is_some_and(|i| flat(json, i)),
+        paint: Vec::new(),
     })
 }
 
@@ -895,6 +898,17 @@ where
         + at(3 * k + 2) * (gap * (u3 - 2.0 * u2 + u))
         + at(3 * k1 + 1) * (3.0 * u2 - 2.0 * u3)
         + at(3 * k1) * (gap * (u3 - u2))
+}
+
+/// How many frames in a second a clip is kept in whose keys are so far apart. Keys that are further apart than a picture of a film fall on every second or
+/// third frame: between 24 frames in a second the keys of a recording with 15 were smeared, and nobody saw any more that it trembles.
+fn rate(gap: f32) -> f32 {
+    let keys = 1.0 / gap;
+    let keys = keys * (24.0 / keys - 0.01).ceil().max(1.0);
+    [24.0, 25.0, 30.0, 40.0, 50.0, 60.0, 120.0]
+        .into_iter()
+        .min_by(|a: &f32, b: &f32| (a - keys).abs().total_cmp(&(b - keys).abs()))
+        .unwrap_or(30.0)
 }
 
 fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
@@ -945,10 +959,7 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
         .flat_map(|t| t.times.windows(2).map(|w| w[1] - w[0]))
         .filter(|d| *d > 1e-4)
         .fold(1.0f32, f32::min);
-    let fps = [24.0, 25.0, 30.0, 50.0, 60.0, 120.0]
-        .into_iter()
-        .min_by(|a: &f32, b: &f32| (a - 1.0 / gap).abs().total_cmp(&(b - 1.0 / gap).abs()))
-        .unwrap_or(30.0);
+    let fps = rate(gap);
     let n = crate::memory::frames(end, fps, m.nodes.len())
         .map_err(|e| format!("clip '{}': {e}", a.name().unwrap_or("clip")))?;
     let frames: Vec<Pose> = (0..n)
@@ -1031,8 +1042,28 @@ mod tests {
             worn: Vec::new(),
             same: Default::default(),
             flat: false,
+            paint: Vec::new(),
         }
     }
+    #[test]
+    fn keys_fall_on_frames() {
+        for (keys, fps) in [
+            (2.0, 24.0),
+            (10.0, 30.0),
+            (12.0, 24.0),
+            (15.0, 30.0),
+            (20.0, 40.0),
+            (23.98, 24.0),
+            (25.0, 25.0),
+            (30.0, 30.0),
+            (40.0, 40.0),
+            (50.0, 50.0),
+            (60.0, 60.0),
+        ] {
+            assert_eq!(super::rate(1.0 / keys), fps, "{keys} keys in a second");
+        }
+    }
+
     #[test]
     fn only_empty_pixels_are_holes() {
         for (alpha, stays) in [(0u8, false), (84, true), (255, true)] {

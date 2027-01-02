@@ -29,6 +29,13 @@ pub struct Recording {
     pub head: bool,
 }
 
+impl Recording {
+    /// All of the longest clip of a file.
+    pub fn whole(file: &str) -> Recording {
+        Recording { file: file.to_owned(), clip: None, from: 0.0, to: None, mirror: false, head: true }
+    }
+}
+
 fn yes() -> bool {
     true
 }
@@ -36,7 +43,21 @@ fn yes() -> bool {
 /// How much of the way from the chest to the head the neck takes: so much it does in recordings that measured it.
 const NECK: f32 = 0.4;
 
-pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
+/// The file of a recording, the clip of it that is meant and the seconds that are taken.
+pub struct Opened {
+    pub m: Model,
+    pub r: Rig,
+    clip: usize,
+    pub from: f32,
+    pub to: f32,
+}
+impl Opened {
+    pub fn clip(&self) -> &Clip {
+        &self.m.clips[self.clip]
+    }
+}
+
+pub fn open(w: &Recording) -> Res<Opened> {
     let path = Path::new(&w.file);
     let bvh = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bvh"));
     let wrong = |e: &dyn std::fmt::Display| format!("{}: {e}", w.file);
@@ -57,12 +78,11 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
     };
     m.join(&crate::rig::unjoined(&m));
     let r = Rig::detect(&m).map_err(|e| wrong(&e))?;
-    let c = match &w.clip {
-        None => {
-            m.clips.iter().max_by(|a, b| (a.frames.len() as f32 / a.fps).total_cmp(&(b.frames.len() as f32 / b.fps)))
-        }
+    let long = |i: &usize| m.clips[*i].frames.len() as f32 / m.clips[*i].fps;
+    let clip = match &w.clip {
+        None => (0..m.clips.len()).max_by(|a, b| long(a).total_cmp(&long(b))),
         Some(n) => {
-            m.clips.iter().find(|c| &c.name == n).or_else(|| n.parse::<usize>().ok().and_then(|i| m.clips.get(i)))
+            m.clips.iter().position(|c| &c.name == n).or_else(|| n.parse::<usize>().ok().filter(|i| *i < m.clips.len()))
         }
     }
     .ok_or_else(|| {
@@ -71,6 +91,7 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
             m.clips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")
         ))
     })?;
+    let c = &m.clips[clip];
     let long = (c.frames.len().max(1) - 1) as f32 / c.fps;
     // Some programs read the rest pose from the first frame of a file, so there it is, arms out, and one frame later the dance goes on.
     let from = if w.from * c.fps < 1.0 && begins_at_rest(&m, c) {
@@ -85,12 +106,19 @@ pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
             wrong(&format!("this clip is {long:.2} s long, there is nothing from {:.2} to {to:.2} s", from)).into()
         );
     }
+    Ok(Opened { m, r, clip, from, to })
+}
+
+pub fn read(w: &Recording, fps: f32) -> Res<Motion> {
+    let all = open(w)?;
+    let (m, c, from, to) = (&all.m, all.clip(), all.from, all.to);
     crate::memory::frames(to - from, fps, m.nodes.len())?;
-    let mut mo = of(&m, &r, c, from, to, fps);
+    let mut mo = of(m, &all.r, c, from, to, fps);
     let moments: Vec<Pose> = (0..mo.root.len()).map(|f| at(c, from + f as f32 / fps)).collect();
     mo.feelings =
         m.feelings.iter().map(|(n, k)| (n.clone(), moments.iter().map(|p| p.local[*k].t.x).collect())).collect();
-    steady(&mut mo);
+    let next = if doubled(&mo) { 2 } else { 1 };
+    steady(&mut mo, next);
     palms(&mut mo);
     if w.mirror {
         mirror(&mut mo);
@@ -109,50 +137,70 @@ fn begins_at_rest(m: &Model, c: &Clip) -> bool {
     far(&first.local, &m.rest().local) < 12.0 && far(&first.local, &second.local) > 45.0
 }
 
-/// Some recordings tremble all the time: set by hand in too few keys, or filmed and never cleaned. On a body with hair every bit of it shows. A calm person
-/// changes the speed of an arm by a fifth of a degree from one frame to the next, a lively one by one; what is far beyond that is smoothed until it is not.
-fn steady(mo: &mut Motion) {
-    let arms: Vec<usize> = mo
-        .roles
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| r.starts_with("arm.") || r.starts_with("forearm.") || *r == "chest")
-        .map(|x| x.0)
-        .collect();
-    let q = |f: &Vec<[f32; 4]>, j: usize| Quat::from_array(f[j]);
-    let trembles = |mo: &Motion| {
-        let mut all: Vec<f32> = mo
-            .rotations
-            .windows(3)
-            .flat_map(|w| {
-                arms.iter()
-                    .map(|j| {
-                        (q(&w[1], *j) * q(&w[0], *j).inverse())
-                            .angle_between(q(&w[2], *j) * q(&w[1], *j).inverse())
-                            .to_degrees()
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        all.sort_by(f32::total_cmp);
-        all.get(all.len() / 2).copied().unwrap_or(0.0) * (mo.fps / 30.0).powi(2)
-    };
+/// How hard a joint may be pushed to and fro from one frame to the next, in degrees: a limb, and the trunk, which takes the head and both arms along.
+const TREMBLE: (f32, f32) = (1.2, 0.4);
+/// The same for the pelvis on its way, as a share of its height.
+const JOLT: f32 = 0.005;
+
+/// Some recordings tremble: set by hand in too few keys, or filmed and never cleaned. On a body with hair every bit of it shows. A fast movement speeds up
+/// and brakes as hard, but takes several frames for each; a tremble is pushed back in the very next one. Only where a joint is pushed to and fro most of the
+/// time it is smoothed until it is not, so that a strike keeps its speed. `next` frames lie between two pictures of the recording.
+fn steady(mo: &mut Motion, next: usize) {
+    let trunk = ["hips", "spine", "chest", "upperchest", "neck", "head"];
+    let slow = (30.0 / mo.fps).powi(2);
+    // All the frames around count, the near ones more: with every second one left out the others would go their own way.
+    let share = |f: usize, k: usize| (next + 1 - f.abs_diff(k)) as f32;
     for _ in 0..12 {
-        if trembles(mo) < 1.2 {
-            return;
+        let was = mo.clone();
+        for j in 0..mo.roles.len() {
+            let least = if trunk.contains(&mo.roles[j].as_str()) { TREMBLE.1 } else { TREMBLE.0 };
+            let q: Vec<Quat> = was.rotations.iter().map(|f| Quat::from_array(f[j])).collect();
+            let way = |a: usize, b: usize| {
+                let b = if q[a].dot(q[b]) < 0.0 { -q[b] } else { q[b] };
+                (b * q[a].inverse()).to_scaled_axis()
+            };
+            for f in trembles(q.len(), &way, next, (least * slow).to_radians()) {
+                let near = |x: Quat| if x.dot(q[f]) < 0.0 { -x } else { x };
+                let sum = (f - next..=f + next)
+                    .fold(Quat::from_xyzw(0.0, 0.0, 0.0, 0.0), |a, k| a + near(q[k]) * share(f, k));
+                mo.rotations[f][j] = sum.normalize().to_array();
+            }
         }
-        let (was, root) = (mo.rotations.clone(), mo.root.clone());
-        for f in 1..was.len().saturating_sub(1) {
-            for j in 0..mo.roles.len() {
-                let (a, b, c) = (q(&was[f - 1], j), q(&was[f], j), q(&was[f + 1], j));
-                let near = |x: Quat| if x.dot(b) < 0.0 { -x } else { x };
-                mo.rotations[f][j] = (near(a) + b * 2.0 + near(c)).normalize().to_array();
-            }
-            for k in 0..3 {
-                mo.root[f][k] = (root[f - 1][k] + root[f][k] * 2.0 + root[f + 1][k]) * 0.25;
-            }
+        let x: Vec<Vec3> = was.root.iter().map(|x| Vec3::from(*x)).collect();
+        for f in trembles(x.len(), &|a, b| x[b] - x[a], next, JOLT * slow * mo.hip_height) {
+            let all: f32 = (f - next..=f + next).map(|k| share(f, k)).sum();
+            mo.root[f] = ((f - next..=f + next).map(|k| x[k] * share(f, k)).sum::<Vec3>() / all).to_array();
         }
     }
+}
+
+/// Whether every other frame is made up, half way between its neighbours: the recording had 15 pictures in a second, and its tremble takes two frames.
+fn doubled(mo: &Motion) -> bool {
+    let bend = |f: usize, j: usize| {
+        let [a, b, c] = [f - 1, f, f + 1].map(|f| Quat::from_array(mo.rotations[f][j]));
+        let c = if a.dot(c) < 0.0 { -c } else { c };
+        b.angle_between((a + c).normalize())
+    };
+    let [odd, even] = [1, 2].map(|first| -> f32 {
+        let frames = (first..mo.rotations.len().saturating_sub(1)).step_by(2);
+        frames.flat_map(|f| (0..mo.roles.len()).map(move |j| (f, j))).map(|(f, j)| bend(f, j)).sum()
+    });
+    odd.min(even) < 0.05 * odd.max(even)
+}
+
+/// The frames in which something trembles: in most of those around it the push is against the one before. `way` is how it goes from one frame to another.
+fn trembles(long: usize, way: &dyn Fn(usize, usize) -> Vec3, next: usize, least: f32) -> Vec<usize> {
+    const AROUND: usize = 3;
+    let push: Vec<Vec3> = (next..long.saturating_sub(next)).map(|f| way(f, f + next) - way(f - next, f)).collect();
+    let back = |f: usize| push.get(f).zip(push.get(f + next)).map(|(a, b)| -a.dot(*b) > least * least);
+    (0..push.len())
+        .filter(|f| {
+            let near: Vec<bool> =
+                (0..2 * AROUND).filter_map(|k| back((f + k * next).checked_sub(AROUND * next)?)).collect();
+            near.iter().filter(|x| **x).count() * 2 > near.len()
+        })
+        .map(|f| f + next)
+        .collect()
 }
 
 /// How far a forearm turns the palm out and in, counted from the palm that looks along the axis of the elbow, in degrees.
@@ -378,7 +426,7 @@ fn standing(r: &Rig, w: &[World], ground: &[f32], fps: f32) -> Vec<[bool; 2]> {
 }
 
 /// A clip at any second.
-fn at(c: &Clip, t: f32) -> Pose {
+pub fn at(c: &Clip, t: f32) -> Pose {
     let x = (t * c.fps).clamp(0.0, (c.frames.len() - 1) as f32);
     let (i, u) = (x.floor() as usize, x.fract());
     let (a, b) = (&c.frames[i], &c.frames[(i + 1).min(c.frames.len() - 1)]);
@@ -407,7 +455,7 @@ fn own_head(mo: &mut Motion) {
     }
 }
 
-fn mirror(mo: &mut Motion) {
+pub fn mirror(mo: &mut Motion) {
     let other = |r: &str| match r.rsplit_once('.') {
         Some((a, "l")) => format!("{a}.r"),
         Some((a, "r")) => format!("{a}.l"),
@@ -806,5 +854,68 @@ mod tests {
         // Somebody who begins in a T-pose and goes on from there is no such file.
         c.frames[1] = m.rest();
         assert!(!begins_at_rest(&m, &c));
+    }
+
+    /// Boxing was taken for a tremble because it is quick, and lost a quarter of its speed. Of a recording with 15 pictures in a second every other frame is
+    /// made up in between, and its tremble takes two frames.
+    #[test]
+    fn a_tremble_is_smoothed_and_a_quick_swing_is_not() {
+        let w = Recording::whole("people:walking");
+        let real = read(&w, 30.0).unwrap();
+        let [swings, shakes] = ["arm.l", "arm.r"].map(|x| real.roles.iter().position(|r| r == x).unwrap());
+        for next in [1, 2] {
+            let mut mo = real.clone();
+            for (f, r) in mo.rotations.iter_mut().enumerate() {
+                r[swings] = Quat::from_rotation_x((f as f32 * 0.6 / next as f32).sin()).to_array();
+                let side = [0.05, -0.05].map(|x| x * next as f32);
+                let way = if next == 1 { side[f % 2] } else { [side[0], 0.0, side[1], 0.0][f % 4] };
+                r[shakes] = Quat::from_rotation_x(way).to_array();
+            }
+            let wide = |mo: &Motion, j: usize| {
+                let turn = |f: usize| {
+                    Quat::from_array(mo.rotations[f][j]).angle_between(Quat::from_array(mo.rotations[f + 1][j]))
+                };
+                (8..25).map(turn).fold(0.0, f32::max)
+            };
+            // Of the other joints the walk stays: a whole recording has as many pictures.
+            if next == 2 {
+                let whole = mo.rotations.clone();
+                for (f, r) in mo.rotations.iter_mut().enumerate().filter(|x| x.0 % 2 == 1 && x.0 + 1 < whole.len()) {
+                    for (j, q) in r.iter_mut().enumerate() {
+                        let [a, b] = [f - 1, f + 1].map(|f| Quat::from_array(whole[f][j]));
+                        *q = a.slerp(if a.dot(b) < 0.0 { -b } else { b }, 0.5).to_array();
+                    }
+                }
+            }
+            assert_eq!(doubled(&mo), next == 2);
+            let was = [swings, shakes].map(|j| wide(&mo, j));
+            steady(&mut mo, next);
+            let now = [swings, shakes].map(|j| wide(&mo, j));
+            assert!(now[0] > 0.98 * was[0], "the swing, {next}: {was:?} -> {now:?}");
+            assert!(now[1] < 0.4 * was[1], "the tremble, {next}: {was:?} -> {now:?}");
+        }
+    }
+
+    /// Cleaned of its tremble no recorded person shakes, pelvis, head or hands. Told by what the check would say of the bare motion.
+    #[test]
+    fn nobody_shakes_who_was_recorded() {
+        let (m, r) = crate::demo::body("man");
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/people");
+        let files = std::fs::read_dir(dir).unwrap().map(|x| x.unwrap().path().to_string_lossy().into_owned());
+        let all = files.filter(|x| x.ends_with(".glb"));
+        let mut bad = Vec::new();
+        for file in all.chain(crate::people::PIECES.iter().map(|p| format!("people:{}", p.name))) {
+            let c = crate::motion::apply(&m, &r, &read(&Recording::whole(&file), 30.0).unwrap(), "clip").unwrap();
+            let w: Vec<World> = c.frames.iter().map(|p| World::of(&m, p)).collect();
+            for part in ["hips", "head", "hand.l", "hand.r"] {
+                let at: Vec<Vec3> = w.iter().map(|w| w.at(r.roles[part])).collect();
+                let n = crate::check::shaking(&at, c.fps, r.height).0.iter().filter(|x| **x).count();
+                // A landing or a fall may jolt once.
+                if n * 20 > at.len() {
+                    bad.push(format!("{file}: {part} in {n} frames of {}", at.len()));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 }

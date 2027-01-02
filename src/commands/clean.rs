@@ -1,8 +1,8 @@
 //! A clip somebody already has: what is wrong with it, and the same clip clean.
 use super::{Call, Job, cut, pick, report};
 use crate::{
-    Res, arms, camera, check, cloth, export, feet, field, limb, make, model, motion, near, render, rig, room, soft,
-    solve, style, touch, whole,
+    Res, arms, camera, check, cloth, export, feet, field, like, limb, make, model, motion, near, render, rig, room,
+    script, soft, solve, style, touch, whole,
 };
 use rayon::prelude::*;
 use std::path::Path;
@@ -12,6 +12,8 @@ pub fn check(Job { a, mut m, mut r, begin, end, .. }: Job) -> Res<()> {
     let one = pick(&m, a.text("clip"))?;
     let chosen: Vec<usize> =
         (0..m.clips.len()).filter(|i| a.text("clip").is_none() || std::ptr::eq(&m.clips[*i], one)).collect();
+    let main = m.clips.iter().position(|c| std::ptr::eq(c, one)).unwrap_or(0);
+    let person = a.text("like").map(|p| script::recording(p)).transpose()?;
     let own = m.nodes.len();
     let mut body = touch::Body::of(&m, &r);
     for (at, i) in chosen.iter().enumerate() {
@@ -27,22 +29,40 @@ pub fn check(Job { a, mut m, mut r, begin, end, .. }: Job) -> Res<()> {
         let mut c = m.clips[*i].clone();
         cut(&mut c, begin, end);
         let c = &c;
-        let mut h = check::run(&m, &r, c, &body);
+        // Only the clip somebody asks about was made of that recording; a file may have others.
+        let asked = person.as_ref().filter(|_| *i == main);
+        let like = asked.map(|w| like::compare(&m, &r, c, w)).transpose()?.flatten();
+        let drags = like.as_ref().map(|x| x.dragged(c.fps, c.frames.len())).unwrap_or_default();
+        let mut h = check::run_beside(&m, &r, c, &body, &drags);
         // A finished clip has no keys; taken as a recording it can have some.
         for p in &mut h {
             p.hint = p.hint.replace("in the nearest key", "in a key there, with this clip as the recording");
         }
         if a.on("json") {
             let mut told = serde_json::json!({"clip": c.name, "problems": h});
+            if let Some(x) = &like {
+                told["like"] = serde_json::to_value(x)?;
+            }
             for (told, p) in told["problems"].as_array_mut().into_iter().flatten().zip(&h) {
                 told["frame"] = (c.begin + p.frame).into();
+                told["weight"] = p.weight().into();
             }
             say!("{told}");
         } else {
             say!("{} ({} frames): {} problems", c.name, c.frames.len(), h.len());
             report(&h, c);
+            if let Some(x) = &like {
+                x.tell();
+            } else if asked.is_some() {
+                say!(
+                    "  the clip and the recording have less than a tenth of a second in common, too little to compare them"
+                );
+            }
         }
         if let Some(out) = a.text("show") {
+            if a.on("paint") {
+                body.paint(&mut m);
+            }
             let shots = camera::worst(&m, &r, c, &h, a.num("count", 8.0) as usize, a.num("span", 0.24), 330);
             if shots.is_empty() {
                 if !a.on("json") {

@@ -39,9 +39,17 @@ struct Exam<'a> {
     soles: &'a [feet::Sole],
     /// Everything is told in centimetres of a real room, whatever the units of the file are.
     cm: f32,
+    /// How far the recorded person drags a foot from every frame to the next; empty when nobody knows.
+    drags: &'a [[f32; 2]],
 }
 
 pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
+    run_beside(m, r, c, body, &[])
+}
+
+/// The same for a clip whose recording is at hand: what the person did is no flaw. `drags` is how far that one drags a foot along the ground from every frame
+/// to the next, left and right, in heights of the pelvis.
+pub fn run_beside(m: &Model, r: &Rig, c: &Clip, body: &Body, drags: &[[f32; 2]]) -> Vec<Problem> {
     // A clip that runs in place is judged on the ground that moves under it.
     let way = feet::treadmill(m, r, c);
     let mut along = c.with(c.frames.clone());
@@ -51,7 +59,7 @@ pub fn run(m: &Model, r: &Rig, c: &Clip, body: &Body) -> Vec<Problem> {
     let c = &along;
     let w: Vec<World> = c.frames.par_iter().map(|p| World::of(m, p)).collect();
     let n = w.len();
-    let x = Exam { m, r, c, body, w, soles: feet::soles(m, r), cm: 100.0 / r.metre };
+    let x = Exam { m, r, c, body, w, soles: feet::soles(m, r), cm: 100.0 / r.metre, drags };
     let mut out = [
         x.feet(),
         x.joints(),
@@ -155,6 +163,9 @@ impl Exam<'_> {
                     f += 1;
                 }
                 if (f - a) as f32 >= c.fps * 0.1 {
+                    let side = soles.iter().find(|s| m.nodes[s.limb[2]].name == name).map(|s| s.side);
+                    let dragged =
+                        |k: usize| side.and_then(|s| Some(self.drags.get(k)?[s] * r.hip_height)).unwrap_or(0.0);
                     // A foot that turns on its ball or rolls over its toes has a spot that stays; one that slides has none.
                     let steps: Vec<f32> = (a..f)
                         .map(|k| {
@@ -169,7 +180,7 @@ impl Exam<'_> {
                             if still == f32::MAX {
                                 0.0
                             } else {
-                                if carried[k] { 0.0 } else { still * self.load(&name, k) }
+                                if carried[k] { 0.0 } else { (still * self.load(&name, k) - dragged(k)).max(0.0) }
                             }
                         })
                         .collect();
@@ -182,6 +193,7 @@ impl Exam<'_> {
                         .filter(|x| x.iter().all(|x| high(*x) <= near))
                         .map(|[x, y]| Vec3::new(y.x - x.x, 0.0, y.z - x.z).length())
                         .fold(f32::MAX, f32::min);
+                    let far = if far < f32::MAX { far - (a..f).map(dragged).sum::<f32>() } else { far };
                     let slow = far < f32::MAX && far > r.hip_height * 0.1 && !carried[a..=f].contains(&true);
                     let way = if slow { way.max(far) } else { way };
                     if way > worst.0 {
@@ -834,6 +846,20 @@ mod tests {
                 told.len() == 2 && told.iter().all(|x| (95.0..105.0).contains(x)),
                 "{seconds} s, {lean}: {told:.0?}"
             );
+        }
+    }
+
+    /// A hand's breadth in a fifth of a second is seen, two centimetres are not. Where the limit lies nothing else said: four times as wide it passed all tests.
+    #[test]
+    fn a_short_slide_is_told_and_a_shuffle_is_not() {
+        let (m, r) = crate::demo::body("person");
+        let body = Body::of(&m, &r);
+        for (far, seen) in [(0.08, true), (0.02, false)] {
+            let mut c = Clip::new("slip", 30.0, vec![m.rest(); 40]);
+            for (f, p) in c.frames.iter_mut().enumerate() {
+                p.local[r.roles["hips"]].t.x += (f as f32 - 10.0).clamp(0.0, 6.0) / 6.0 * far * r.metre;
+            }
+            assert_eq!(run(&m, &r, &c, &body).iter().any(|p| p.what == "slides"), seen, "{far} m");
         }
     }
 
