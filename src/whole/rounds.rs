@@ -210,7 +210,8 @@ impl<'a> Rounds<'a> {
                         {
                             return 0.0;
                         }
-                        r.hip_height * 0.05 * ((speed[k][f] - 0.06) / 0.22).clamp(0.0, 1.0)
+                        let swing = 0.05 * ((speed[k][f] - 0.06) / 0.22).clamp(0.0, 1.0);
+                        r.hip_height * swing.min(plan.too_high(f, b.soles[k].side))
                     })
                     .collect()
             })

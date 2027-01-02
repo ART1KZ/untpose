@@ -309,6 +309,7 @@ pub fn of(m: &Model, r: &Rig, c: &Clip, from: f32, to: f32, fps: f32) -> Motion 
     Motion {
         fps,
         hip_height: r.hip_height,
+        reach: crate::motion::reach(r, &|b| rest.at(b)),
         rest: roles.iter().map(|x| (turn * (rest.at(x.1) - rest.at(hips))).to_array()).collect(),
         root: worlds
             .iter()
@@ -333,11 +334,27 @@ pub fn of(m: &Model, r: &Rig, c: &Clip, from: f32, to: f32, fps: f32) -> Motion 
             })
             .collect(),
         contacts: standing(r, &worlds, &ground, fps),
+        over: over(r, &people, &ground),
         near: crate::near::seen(m, r, &worlds, fps),
         down: crate::rest::seen(r, &people, &ground, fps),
         feelings: Vec::new(),
         roles: roles.into_iter().map(|x| x.0).collect(),
     }
+}
+
+/// How high both feet are over where they stand. A foot that never comes down has no such place.
+fn over(r: &Rig, people: &[crate::near::Stand], ground: &[f32]) -> Vec<[f32; 2]> {
+    let [left, right] = [0, 1].map(|side| {
+        let high: Vec<f32> = people
+            .iter()
+            .zip(ground)
+            .map(|(s, g)| crate::rest::foot(r, s, side).map_or(f32::INFINITY, |h| h - g / r.hip_height))
+            .collect();
+        let rest = high.iter().copied().fold(f32::INFINITY, f32::min);
+        let stands = rest < 0.16;
+        high.iter().map(|h| if stands { h - rest } else { f32::INFINITY }).collect::<Vec<f32>>()
+    });
+    left.into_iter().zip(right).map(|(l, r)| [l, r]).collect()
 }
 
 /// Which feet stand. Markers sit on shoes and slip, so a foot that rests a few centimetres over the ground still stands on it.
@@ -411,6 +428,9 @@ fn mirror(mo: &mut Motion) {
     }
     for c in &mut mo.contacts {
         c.swap(0, 1);
+    }
+    for h in &mut mo.over {
+        h.swap(0, 1);
     }
     for x in &mut mo.feelings {
         x.0 = match x.0.as_str() {
@@ -571,6 +591,50 @@ pub fn from_bvh(text: &str) -> Res<Model> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Many people were recorded at rest with legs apart or bent knees, and were taken for shorter than they are: the pelvis of a body that played them went
+    /// too high and the standing feet hung over the ground by a hand.
+    #[test]
+    fn who_stands_in_a_recording_stands_on_every_body() {
+        let (m, r) = crate::demo::body("man");
+        let rest = World::of(&m, &m.rest());
+        for name in ["worried", "crying", "grieving", "hurrying", "trudging", "staggering"] {
+            let p = Model::inside(crate::people::find(name).unwrap().glb).unwrap();
+            let (pr, c) = (Rig::detect(&p).unwrap(), &p.clips[0]);
+            let mo = of(&p, &pr, c, 0.0, (c.frames.len() - 1) as f32 / c.fps, 30.0);
+            let back = crate::motion::apply(&m, &r, &mo, "back").unwrap();
+            let mut high: Vec<f32> = Vec::new();
+            for (pose, on) in back.frames.iter().zip(&mo.contacts) {
+                let w = World::of(&m, pose);
+                for (_, foot) in on.iter().zip(["foot.l", "foot.r"].map(|x| r.roles[x])).filter(|x| *x.0) {
+                    high.push((w.at(foot).y - rest.at(foot).y) / r.hip_height);
+                }
+            }
+            high.sort_by(f32::total_cmp);
+            let usual = high[high.len() / 2];
+            assert!(
+                usual.abs() < 0.025,
+                "{name}: a standing foot is {usual:.3} of the height of the pelvis over the ground"
+            );
+        }
+    }
+
+    /// Everything that is said of the left foot is said of the right one.
+    #[test]
+    fn a_mirrored_recording_has_its_feet_the_other_way_round() {
+        let m = Model::inside(crate::people::find("limping").unwrap().glb).unwrap();
+        let (r, c) = (Rig::detect(&m).unwrap(), &m.clips[0]);
+        let mo = of(&m, &r, c, 0.0, 2.0, 30.0);
+        let mut other = of(&m, &r, c, 0.0, 2.0, 30.0);
+        mirror(&mut other);
+        assert!(mo.over.iter().any(|x| (x[0] - x[1]).abs() > 0.03));
+        for (a, b) in mo.over.iter().zip(&other.over) {
+            assert_eq!([a[1], a[0]], *b);
+        }
+        for (a, b) in mo.contacts.iter().zip(&other.contacts) {
+            assert_eq!([a[1], a[0]], *b);
+        }
+    }
+
     /// The smallest body with a head, the way from the pelvis to it along the axis named.
     #[test]
     fn a_recording_with_z_up_stands() {

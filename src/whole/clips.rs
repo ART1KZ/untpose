@@ -112,6 +112,11 @@ pub fn solve_round(m: &Model, r: &Rig, c: &mut Clip, body: &Body, fields: &Field
                 .map(|i| plan.rests[(i as i64 - extra as i64).rem_euclid(n as i64 - 1) as usize].clone())
                 .collect()
         },
+        over: if plan.over.is_empty() {
+            Vec::new()
+        } else {
+            (0..=last).map(|i| plan.over[(i as i64 - extra as i64).rem_euclid(n as i64 - 1) as usize]).collect()
+        },
         why: plan.why.map(|(b, f)| (b, f + extra)),
         ..Default::default()
     };

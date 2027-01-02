@@ -16,12 +16,18 @@ pub struct Motion {
     /// Joint positions in the T-pose, used to match bone directions.
     pub rest: Vec<[f32; 3]>,
     pub hip_height: f32,
+    /// How high the pelvis of a recorded person is over the ground on straight legs, see `reach`.
+    #[serde(skip)]
+    pub reach: Option<f32>,
     pub root: Vec<[f32; 3]>,
     /// `rotations[frame][joint]`, xyzw.
     pub rotations: Vec<Vec<[f32; 4]>>,
     /// Whether the left and the right foot stand, by frame. May be empty.
     #[serde(default)]
     pub contacts: Vec<[bool; 2]>,
+    /// How high the feet of a recorded person are over where they stand, left and right, by heel or toes, as a share of the height of the pelvis. May be empty.
+    #[serde(skip)]
+    pub over: Vec<[f32; 2]>,
     /// What the hands of a recorded person are near to, by frame. Empty for a motion that was made up.
     #[serde(skip)]
     pub near: Vec<Vec<crate::near::Near>>,
@@ -196,6 +202,17 @@ pub fn apply(m: &Model, rig: &Rig, mo: &Motion, name: &str) -> Result<Clip, Stri
     apply_from(m, rig, mo, name, None)
 }
 
+/// How high the pelvis would be over the ground if both legs were straight; nothing for a body that has no legs of a person.
+pub fn reach(r: &Rig, at: &dyn Fn(usize) -> Vec3) -> Option<f32> {
+    let hips = at(*r.roles.get("hips")?);
+    let leg = |s: &str| {
+        let [thigh, shin, foot] = ["thigh", "shin", "foot"].map(|x| r.get(&format!("{x}.{s}")).map(at));
+        let (thigh, shin, foot) = (thigh?, shin?, foot?);
+        Some(hips.y - thigh.y + thigh.distance(shin) + shin.distance(foot) + foot.y - (hips.y - r.hip_height))
+    };
+    Some((leg("l")? + leg("r")?) * 0.5).filter(|x| *x > 0.3 * r.hip_height)
+}
+
 /// `start` is the place in the motion that lies where the pelvis of the model stands; without it that is its first frame.
 pub fn apply_from(m: &Model, rig: &Rig, mo: &Motion, name: &str, start: Option<[f32; 2]>) -> Result<Clip, String> {
     let n = mo.roles.len();
@@ -257,7 +274,9 @@ pub fn apply_from(m: &Model, rig: &Rig, mo: &Motion, name: &str, start: Option<[
         }
     }
     let hips = rig.roles["hips"];
-    let k = rig.hip_height / mo.hip_height;
+    // A person is as tall as the legs are long. The pelvis of a pose somebody rests in is no measure of it: many a recording rests with legs apart or
+    // with bent knees, a model mostly with straight ones, and then the feet of the model hang over the ground all along.
+    let k = mo.reach.zip(reach(rig, &at)).map_or(rig.hip_height / mo.hip_height, |(theirs, own)| own / theirs);
     let start = start.map_or(Vec3::new(mo.root[0][0], 0.0, mo.root[0][2]), |s| Vec3::new(s[0], 0.0, s[1]));
     let floor = at(hips).y - rig.hip_height;
     let frames = mo

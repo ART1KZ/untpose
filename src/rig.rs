@@ -184,6 +184,7 @@ impl Rig {
         let mut roles = named(m);
         let Extent { low, floor: lo, height, across } = Extent::of(m, &world);
         let torn = torn(m, &mut roles);
+        between(m, &mut roles);
         ends(m, &mut roles);
         fingers(m, &mut roles);
         by_shape(m, &world, lo, height, &mut roles);
@@ -507,6 +508,27 @@ fn ends(m: &Model, roles: &mut BTreeMap<String, usize>) {
                 .max_by_key(|c| size(*c))
             {
                 roles.insert(format!("{end}.{s}"), c);
+            }
+        }
+    }
+}
+
+/// A limb whose middle bone goes by a name nobody knows: the one bone between two known ones is the one that belongs there. Poser calls
+/// an upper arm "lShldr"; it was left out without a word, and every recording with such names came out with its arms spread.
+fn between(m: &Model, roles: &mut BTreeMap<String, usize>) {
+    for (up, middle, low) in [
+        ("clavicle", "arm", "forearm"),
+        ("arm", "forearm", "hand"),
+        ("hips", "thigh", "shin"),
+        ("thigh", "shin", "foot"),
+    ] {
+        for s in ["l", "r"] {
+            let role =
+                |x: &str| roles.get(if x == "hips" { x.to_owned() } else { format!("{x}.{s}") }.as_str()).copied();
+            let (Some(a), None, Some(b)) = (role(up), role(middle), role(low)) else { continue };
+            let Some(c) = m.nodes[b].parent else { continue };
+            if m.nodes[c].parent == Some(a) && m.is_bone[c] && !roles.values().any(|r| *r == c) {
+                roles.insert(format!("{middle}.{s}"), c);
             }
         }
     }
@@ -1560,6 +1582,17 @@ mod tests {
             crate::places::Lay::of(&m, &r, &crate::touch::Body::of(&m, &r), "hand", 'l').unwrap().spot
         };
         assert!(spot(false).distance(spot(true)) < 1e-4, "{} {}", spot(false), spot(true));
+    }
+
+    #[test]
+    fn the_middle_of_a_limb_is_found_by_its_neighbours() {
+        for middle in ["arm", "forearm", "thigh", "shin"] {
+            let (mut m, r) = crate::demo::body("person");
+            for s in ["l", "r"] {
+                m.nodes[r.get(&format!("{middle}.{s}")).unwrap()].name = format!("{s}Shldr");
+            }
+            assert_eq!(Rig::detect(&m).unwrap().roles, r.roles, "{middle}");
+        }
     }
 
     #[test]

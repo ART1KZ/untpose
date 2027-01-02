@@ -48,17 +48,21 @@ fn joint(r: &Rig, part: usize) -> Option<usize> {
     if part == 7 { r.get("upperchest").or(r.get("chest")) } else { r.get(PARTS[part]) }
 }
 
+/// The same for a foot, left or right, by its heel or its toes, whichever is lower: how high an ankle is over its sole every skeleton says itself.
+pub fn foot(r: &Rig, s: &Stand, side: usize) -> Option<f32> {
+    [["foot.l", "foot.r"][side], ["toe.l", "toe.r"][side]]
+        .into_iter()
+        .filter_map(|x| r.get(x))
+        .map(|b| (s.w.at(b).y - s.rest.at(b).y + r.floor) / s.k)
+        .min_by(f32::total_cmp)
+}
+
 /// How high every part of a recorded person is over the zero of its file, less its own thickness.
 fn heights(r: &Rig, s: &Stand) -> [Option<f32>; 11] {
     std::array::from_fn(|k| {
         let bone = joint(r, k)?;
-        // How high an ankle is over its sole every skeleton says itself.
         if k >= FEET {
-            return [Some(bone), r.get(["toe.l", "toe.r"][k - FEET])]
-                .into_iter()
-                .flatten()
-                .map(|b| (s.w.at(b).y - s.rest.at(b).y + r.floor) / s.k)
-                .min_by(f32::total_cmp);
+            return foot(r, s, k - FEET);
         }
         let x = match k {
             0 | 1 => s.hand(k, false)?,

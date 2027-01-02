@@ -91,6 +91,9 @@ pub struct Plan {
     pub sides: Vec<(usize, usize, usize, Vec3)>,
     /// What of a recorded person lies on the ground besides the feet, by frame.
     pub rests: Vec<Vec<rest::Lies>>,
+    /// How high the feet of a recorded person are over where they stand, by frame, left and right, as a share of the height of the pelvis: a foot that
+    /// slides or turns on its ball stands nowhere and is on the ground all the same.
+    pub over: Vec<[f32; 2]>,
     /// The frames are separate poses, not a motion.
     pub apart: bool,
     /// Seconds of the clip before the part somebody will see, and how long that part is; notes speak about it only.
@@ -102,7 +105,49 @@ pub struct Plan {
     pub why: Option<(usize, usize)>,
 }
 
+/// How much higher than the recorded person had it a foot may be, as a share of the height of the pelvis: shoes and floors differ, and who walks with feet
+/// that low needs room to swing them.
+const SPARE: f32 = 0.03;
+
+/// People who stand quite still in a recording have their heels up by so much, as a part of a body of 1.65 m: rest poses and shoes are not exact.
+const QUIET: f32 = 0.015;
+
 impl Plan {
+    /// The heels a recorded person has up while the ball stands, as in a cross or on tiptoe, for feet the keys say nothing of. Only the ball of a standing
+    /// foot is held, so the heel came down. Of somebody on the way to the ground nothing is said: the feet are under and over each other there.
+    pub fn heels_up(&mut self, m: &Model, r: &Rig, c: &Clip) {
+        let (rest, unit, hips) = (World::of(m, &m.rest()), r.unit(), r.roles["hips"]);
+        let worlds: Vec<World> = c.frames.iter().map(|p| World::of(m, p)).collect();
+        let stands = |w: &World| smooth(((w.at(hips).y - r.floor) / r.hip_height - 0.65) / 0.15);
+        for sole in feet::soles(m, r) {
+            if !self.heels[sole.side].is_empty() {
+                continue;
+            }
+            let over = |w: &World| sole.heel_at(w).y - sole.ball_at(w).y;
+            let up = |w: &World| {
+                let x = over(w) - over(&rest);
+                x * smooth((x / unit - QUIET) / QUIET) * stands(w)
+            };
+            self.heels[sole.side] = worlds.iter().map(up).enumerate().collect();
+        }
+    }
+    /// The height over the ground that is too much for a foot in this frame, as a share of the height of the pelvis.
+    pub fn too_high(&self, f: usize, side: usize) -> f32 {
+        self.over.get(f).map_or(f32::INFINITY, |x| x[side] + SPARE)
+    }
+    /// A foot the keys speak of goes where they say, and so does one between two keys that both do.
+    pub fn over_gives_way(&mut self, near: usize, marks: &[usize]) {
+        for (side, name) in ["foot.l", "foot.r"].iter().enumerate() {
+            let told: Vec<usize> = self.points.iter().filter(|p| p.name == *name).map(|p| p.frame).collect();
+            let both =
+                |f: usize| marks.windows(2).any(|w| w[0] <= f && f <= w[1] && w.iter().all(|k| told.contains(k)));
+            for (f, x) in self.over.iter_mut().enumerate() {
+                if told.iter().any(|t| t.abs_diff(f) < near) || both(f) {
+                    x[side] = f32::INFINITY;
+                }
+            }
+        }
+    }
     /// What a key says about a hand or a foot comes before where the recorded person had it on the ground.
     pub fn rests_give_way(&mut self, m: &Model, near: usize) {
         let told: Vec<(usize, usize, usize)> = self
