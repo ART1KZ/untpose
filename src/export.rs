@@ -110,6 +110,9 @@ pub fn save(src: &Path, dst: &Path, m: &Model, clips: &[Clip]) -> Result<(), Box
         if !clip.origin.room.is_empty() {
             extras["room"] = json!(clip.origin.room);
         }
+        if !clip.origin.carried.is_empty() {
+            extras["carried"] = json!(clip.origin.carried);
+        }
         if !ch.is_empty() {
             anims.push((place, json!({"name": clip.name, "channels": ch, "samplers": sa, "extras": extras})));
         }

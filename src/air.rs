@@ -112,8 +112,17 @@ pub fn flights(m: &Model, r: &Rig, c: &Clip, held: &[bool]) -> Vec<Flight> {
     out
 }
 
-/// Where the centre of mass has to be in every frame of a flight, and a note for every flight that is far from what gravity allows.
-pub fn flight(m: &Model, r: &Rig, c: &Clip, held: &[bool]) -> (Vec<(usize, Vec3)>, Vec<(f32, String)>) {
+/// A flight that is far from what gravity allows, in seconds.
+pub struct Odd {
+    pub from: f32,
+    pub to: f32,
+    /// `check` counts it among the flaws, if all of it is in the clip.
+    pub flaw: bool,
+    pub text: String,
+}
+
+/// Where the centre of mass has to be in every frame of a flight, and every flight that is far from what gravity allows.
+pub fn flight(m: &Model, r: &Rig, c: &Clip, held: &[bool]) -> (Vec<(usize, Vec3)>, Vec<Odd>) {
     let (mut goals, mut notes) = (Vec::new(), Vec::new());
     for x in flights(m, r, c, held) {
         let t = (x.to - x.from) as f32 / c.fps;
@@ -122,16 +131,17 @@ pub fn flight(m: &Model, r: &Rig, c: &Clip, held: &[bool]) -> (Vec<(usize, Vec3)
             let flat = x.start.lerp(x.end, s / t);
             goals.push((k, Vec3::new(flat.x, x.start.y + x.speed * s - x.gravity * s * s * 0.5, flat.z)));
         }
-        // What is worse than that is among the flaws.
-        if x.is_jump(r) && !x.too_fast(r) && !(0.7..=1.5).contains(&x.haste) {
-            notes.push((
-                x.from as f32 / c.fps,
-                format!(
+        if x.is_jump(r) && !(0.7..=1.5).contains(&x.haste) {
+            notes.push(Odd {
+                from: x.from as f32 / c.fps,
+                to: x.to as f32 / c.fps,
+                flaw: x.too_fast(r),
+                text: format!(
                     "falls {:.1} times as fast as on Earth; for a real jump of this height make it {:.2} s long",
                     x.haste,
                     x.real(c.fps)
                 ),
-            ));
+            });
         }
     }
     (goals, notes)

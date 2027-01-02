@@ -207,6 +207,7 @@ pub fn pose(Job { a, t, off, mut m, r, .. }: Job) -> Res<()> {
         by: "pose".into(),
         both_hands: thing.as_ref().is_some_and(|p| p.second.is_some()),
         room: m.room.clone(),
+        carried: Vec::new(),
     };
     let mut timed = keys.clone();
     for (i, k) in timed.iter_mut().enumerate() {

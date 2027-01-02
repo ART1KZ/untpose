@@ -126,6 +126,8 @@ pub struct Origin {
     pub both_hands: bool,
     /// Where it was made.
     pub room: Vec<crate::room::Block>,
+    /// From when to when something else than the ground carries the body, a wall under a foot, in seconds. Between such moments it flies, and not over them.
+    pub carried: Vec<[f32; 2]>,
 }
 
 /// Local transforms of every node plus the weights of the face shapes, by mesh.
@@ -984,6 +986,7 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
         c.origin = Origin {
             by: v["untpose"].as_str().unwrap_or("").to_owned(),
             both_hands: v["bothHands"] == true,
+            carried: serde_json::from_value(v["carried"].clone()).unwrap_or_default(),
             room: serde_json::from_value(v["room"].clone()).unwrap_or_default(),
         };
     }

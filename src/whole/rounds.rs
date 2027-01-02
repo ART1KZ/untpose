@@ -152,10 +152,13 @@ impl<'a> Rounds<'a> {
     fn balance(&mut self, s: &Setup, c: &Clip) {
         let (m, r, plan, unit, held, now) = (s.m, s.r, s.plan, s.unit, &s.held, &self.now);
         let (fly, told) = air::flight(m, r, c, held);
+        // A flaw is told with the flaws. Over the seam of a loop nobody but this calculation sees the whole jump.
+        let seen = |x: &air::Odd| x.from > plan.before && plan.shown.is_none_or(|l| x.to < plan.before + l);
         self.flight = told
             .into_iter()
-            .filter(|(t, _)| *t >= plan.before && plan.shown.is_none_or(|l| *t <= plan.before + l))
-            .map(|(t, text)| format!("the flight at {:.2} s {text}", t - plan.before))
+            .filter(|x| x.from >= plan.before && plan.shown.is_none_or(|l| x.from <= plan.before + l))
+            .filter(|x| !x.flaw || !seen(x))
+            .map(|x| format!("the flight at {:.2} s {}", x.from - plan.before, x.text))
             .collect();
         let mut goals: Vec<(usize, Vec3, f32)> = fly.into_iter().map(|(f, p)| (f, p, 12.0)).collect();
         for (f, d) in balance::lean(m, r, c).into_iter().enumerate() {

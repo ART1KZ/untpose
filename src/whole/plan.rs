@@ -135,6 +135,20 @@ impl Plan {
     pub fn too_high(&self, f: usize, side: usize) -> f32 {
         self.over.get(f).map_or(f32::INFINITY, |x| x[side] + SPARE)
     }
+    /// A jump may be told by the pelvis alone: where a key has it higher than the recorded person had it, the feet leave the ground before that key and come
+    /// back behind it, and nobody was recorded doing so. `pelvis` is that of the recorded person, as a share of the height of the pelvis.
+    pub fn over_lets_jump(&mut self, r: &Rig, pelvis: &[f32], near: usize, marks: &[usize]) {
+        for p in self.points.iter().filter(|p| p.name == "hips") {
+            let Some(own) = pelvis.get(p.frame) else { continue };
+            if (p.to.y - r.floor) / r.hip_height - own < SPARE {
+                continue;
+            }
+            let from =
+                marks.iter().copied().filter(|k| *k < p.frame).max().unwrap_or(0).min(p.frame.saturating_sub(near));
+            let to = marks.iter().copied().filter(|k| *k > p.frame).min().unwrap_or(0).max(p.frame + near);
+            self.over.iter_mut().take(to + 1).skip(from).for_each(|x| *x = [f32::INFINITY; 2]);
+        }
+    }
     /// A foot the keys speak of goes where they say, and so does one between two keys that both do.
     pub fn over_gives_way(&mut self, near: usize, marks: &[usize]) {
         for (side, name) in ["foot.l", "foot.r"].iter().enumerate() {

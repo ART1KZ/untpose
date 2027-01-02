@@ -213,6 +213,13 @@ pub fn reach(r: &Rig, at: &dyn Fn(usize) -> Vec3) -> Option<f32> {
     Some((leg("l")? + leg("r")?) * 0.5).filter(|x| *x > 0.3 * r.hip_height)
 }
 
+/// How many times as large as the one of the recording this body is. A person is as tall as the legs are long. The pelvis of a pose somebody rests in is no
+/// measure of it: many a recording rests with legs apart or with bent knees, a model mostly with straight ones, and then the feet of the model hang over the
+/// ground all along.
+pub fn size(rig: &Rig, mo: &Motion, at: &dyn Fn(usize) -> Vec3) -> f32 {
+    mo.reach.zip(reach(rig, at)).map_or(rig.hip_height / mo.hip_height, |(theirs, own)| own / theirs)
+}
+
 /// `start` is the place in the motion that lies where the pelvis of the model stands; without it that is its first frame.
 pub fn apply_from(m: &Model, rig: &Rig, mo: &Motion, name: &str, start: Option<[f32; 2]>) -> Result<Clip, String> {
     let n = mo.roles.len();
@@ -274,9 +281,7 @@ pub fn apply_from(m: &Model, rig: &Rig, mo: &Motion, name: &str, start: Option<[
         }
     }
     let hips = rig.roles["hips"];
-    // A person is as tall as the legs are long. The pelvis of a pose somebody rests in is no measure of it: many a recording rests with legs apart or
-    // with bent knees, a model mostly with straight ones, and then the feet of the model hang over the ground all along.
-    let k = mo.reach.zip(reach(rig, &at)).map_or(rig.hip_height / mo.hip_height, |(theirs, own)| own / theirs);
+    let k = size(rig, mo, &at);
     let start = start.map_or(Vec3::new(mo.root[0][0], 0.0, mo.root[0][2]), |s| Vec3::new(s[0], 0.0, s[1]));
     let floor = at(hips).y - rig.hip_height;
     let frames = mo
