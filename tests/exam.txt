@@ -24,7 +24,7 @@ dancer heel-click -0.0 0 0.00
 dancer hurrying 1.4 0 5.20
 dancer jump-crossed 4.4 0 0.00
 dancer jump-kick 20.5 0 6.33
-dancer jump-twist 64.1 0 6.85
+dancer jump-twist 67.9 0 6.85
 dancer kick-across 22.8 0 0.00
 dancer kneel -0.0 0 0.00
 dancer kneel-pray 4.2 0 0.00
@@ -139,7 +139,7 @@ man heel-click -0.0 0 0.00
 man hurrying 2.9 0 9.06
 man jump-crossed 5.8 0 0.00
 man jump-kick 11.0 0 7.09
-man jump-twist 14.4 0 7.68
+man jump-twist 16.6 0 7.68
 man kick-across -0.0 0 0.00
 man kneel 2.1 0 0.00
 man kneel-pray 1.4 0 0.00
@@ -167,14 +167,14 @@ man round-kick 1.6 0 6.32
 man run 62.6 0 0.00
 man scissor -0.0 0 0.00
 man shuffle -0.0 0 0.00
-man side-kick 17.9 0 4.21
+man side-kick 20.8 0 4.21
 man sidestep -0.0 0 0.00
 man sit-ankles-crossed 2.0 0 0.00
 man sit-cross-legged 1.4 0 0.00
 man sit-on-bench-crossed 21.4 0 0.00
 man sit-on-bench-crossed-other 5.6 0 0.00
 man sitting-on-the-floor 7.8 0 20.18
-man slip 9.2 0 6.13
+man slip 10.3 0 6.13
 man spin-crossed -0.0 0 0.00
 man spin-past 40.0 0 7.59
 man squat -0.0 0 0.00
@@ -230,7 +230,7 @@ person heel-click -0.0 0 0.00
 person hurrying -0.0 0 5.89
 person jump-crossed 4.4 0 0.00
 person jump-kick 14.1 0 6.10
-person jump-twist 38.2 0 7.07
+person jump-twist 42.0 0 7.07
 person kick-across 7.2 0 0.00
 person kneel -0.0 0 0.00
 person kneel-pray -0.0 0 0.00
