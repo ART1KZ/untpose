@@ -109,6 +109,9 @@ pub struct Plan {
 /// that low needs room to swing them.
 const SPARE: f32 = 0.03;
 
+/// How high the pelvis comes on the tips of the toes, as a share of its height.
+const TIPTOE: f32 = 1.12;
+
 /// People who stand quite still in a recording have their heels up by so much, as a part of a body of 1.65 m: rest poses and shoes are not exact.
 const QUIET: f32 = 0.015;
 
@@ -134,6 +137,29 @@ impl Plan {
     /// The height over the ground that is too much for a foot in this frame, as a share of the height of the pelvis.
     pub fn too_high(&self, f: usize, side: usize) -> f32 {
         self.over.get(f).map_or(f32::INFINITY, |x| x[side] + SPARE)
+    }
+    /// A jump may be told by the pelvis alone: where a key has it higher than tiptoes reach and higher than the recorded person had it, the feet leave the
+    /// ground before that key and come back behind it, and nobody was recorded doing so. Who only straightens up keeps the feet where they were, and so does
+    /// everybody more than `long` away. `pelvis` is that of the recorded person, as a share of the height of the pelvis.
+    pub fn over_lets_jump(&mut self, r: &Rig, pelvis: &[f32], long: usize, marks: &[usize]) {
+        let mut told: Vec<(usize, bool)> = self
+            .points
+            .iter()
+            .filter(|p| p.name == "hips")
+            .filter_map(|p| {
+                let high = (p.to.y - r.floor) / r.hip_height;
+                Some((p.frame, high >= TIPTOE && high - pelvis.get(p.frame)? >= SPARE))
+            })
+            .collect();
+        told.sort_unstable();
+        // Who is up in two keys in a row, lifted or floating, is up all the way between them. Past a key that says nothing of the pelvis the recording goes on.
+        let next = |a: usize, b: usize| !marks.iter().any(|k| a < *k && *k < b);
+        let stays = told.windows(2).filter(|k| k[0].1 && k[1].1 && next(k[0].0, k[1].0)).map(|k| (k[0].0, k[1].0));
+        let free: Vec<(usize, usize)> =
+            told.iter().filter(|k| k.1).map(|k| (k.0.saturating_sub(long), k.0 + long)).chain(stays).collect();
+        for (from, to) in free {
+            self.over.iter_mut().take(to + 1).skip(from).for_each(|x| *x = [f32::INFINITY; 2]);
+        }
     }
     /// A foot the keys speak of goes where they say, and so does one between two keys that both do.
     pub fn over_gives_way(&mut self, near: usize, marks: &[usize]) {

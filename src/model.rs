@@ -117,6 +117,25 @@ impl Clip {
     pub fn second(&self, frame: usize) -> f32 {
         (self.begin + frame) as f32 / self.fps
     }
+    /// What is written is a clip of its own and begins at zero.
+    pub fn starts_anew(&mut self) {
+        let by = self.second(0);
+        self.begin = 0;
+        self.retime(|t| t - by);
+    }
+    /// Everything that is told of the clip in seconds goes to other moments, `new` says to which.
+    pub fn retime(&mut self, new: impl Fn(f32) -> f32) {
+        for b in &mut self.origin.room {
+            b.path.iter_mut().for_each(|x| x.0 = new(x.0));
+            b.held.iter_mut().for_each(|x| (x.0, x.1) = (new(x.0), new(x.1)));
+        }
+        self.origin.carried.iter_mut().for_each(|x| *x = x.map(&new));
+    }
+    /// Whether something else than the ground carries the body in this frame. One key on a wall is one moment, and a moment lies somewhere in its frame.
+    pub fn carried(&self, frame: usize) -> bool {
+        let (t, near) = (self.second(frame), 0.5 / self.fps);
+        self.origin.carried.iter().any(|x| t > x[0] - near && t < x[1] + near)
+    }
 }
 
 /// Which command made a clip and whether both hands hold the thing in it. Kept in the file, so that advice fits the clip.
@@ -126,6 +145,8 @@ pub struct Origin {
     pub both_hands: bool,
     /// Where it was made.
     pub room: Vec<crate::room::Block>,
+    /// From when to when something else than the ground carries the body, a wall under a foot, in seconds. Between such moments it flies, and not over them.
+    pub carried: Vec<[f32; 2]>,
 }
 
 /// Local transforms of every node plus the weights of the face shapes, by mesh.
@@ -984,6 +1005,7 @@ fn read_clip(m: &Model, a: &gltf::Animation, buffers: &[Vec<u8>]) -> Res<Clip> {
         c.origin = Origin {
             by: v["untpose"].as_str().unwrap_or("").to_owned(),
             both_hands: v["bothHands"] == true,
+            carried: serde_json::from_value(v["carried"].clone()).unwrap_or_default(),
             room: serde_json::from_value(v["room"].clone()).unwrap_or_default(),
         };
     }

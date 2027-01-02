@@ -68,6 +68,8 @@ pub struct Flight {
     rise: f32,
     /// How many times as fast as on Earth it falls.
     pub haste: f32,
+    /// It goes up and comes down again. Of a jump that ends on a wall while the body still rises nobody can tell how high it would have been.
+    whole: bool,
 }
 
 impl Flight {
@@ -77,7 +79,7 @@ impl Flight {
     }
     /// A step or a run lifts the body a little too; what it says about gravity is noise.
     fn is_jump(&self, r: &Rig) -> bool {
-        self.rise > r.hip_height * 0.12
+        self.whole && self.rise > r.hip_height * 0.12
     }
     /// Nothing heavy comes down like that. Recorded people come out at 0.95 to 1.0 in a hop and at 2 where it lasts only eight
     /// frames and one more or less counts; clips that animators made for games stay below 2.4.
@@ -103,17 +105,28 @@ pub fn flights(m: &Model, r: &Rig, c: &Clip, held: &[bool]) -> Vec<Flight> {
         }
         let com: Vec<Vec3> = (from..=to).map(|k| centre(r, &World::of(m, &c.frames[k]))).collect();
         let (start, end) = (com[0], com[com.len() - 1]);
-        let rise = com.iter().map(|x| x.y).fold(f32::MIN, f32::max) - start.y;
+        let (top, high) =
+            com.iter().map(|x| x.y).enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, start.y));
+        let (rise, whole) = (high - start.y, top + 2 < com.len());
         let (speed, gravity) = arc(rise, end.y - start.y, (to - from) as f32 / c.fps);
         // Metres of a real person: this body may be of any size.
         let haste = gravity / r.hip_height * 0.93 / 9.81;
-        out.push(Flight { from, to, start, end, speed, gravity, rise, haste });
+        out.push(Flight { from, to, start, end, speed, gravity, rise, haste, whole });
     }
     out
 }
 
-/// Where the centre of mass has to be in every frame of a flight, and a note for every flight that is far from what gravity allows.
-pub fn flight(m: &Model, r: &Rig, c: &Clip, held: &[bool]) -> (Vec<(usize, Vec3)>, Vec<(f32, String)>) {
+/// A flight that is far from what gravity allows, in seconds.
+pub struct Odd {
+    pub from: f32,
+    pub to: f32,
+    /// `check` counts it among the flaws, if all of it is in the clip.
+    pub flaw: bool,
+    pub text: String,
+}
+
+/// Where the centre of mass has to be in every frame of a flight, and every flight that is far from what gravity allows.
+pub fn flight(m: &Model, r: &Rig, c: &Clip, held: &[bool]) -> (Vec<(usize, Vec3)>, Vec<Odd>) {
     let (mut goals, mut notes) = (Vec::new(), Vec::new());
     for x in flights(m, r, c, held) {
         let t = (x.to - x.from) as f32 / c.fps;
@@ -122,16 +135,17 @@ pub fn flight(m: &Model, r: &Rig, c: &Clip, held: &[bool]) -> (Vec<(usize, Vec3)
             let flat = x.start.lerp(x.end, s / t);
             goals.push((k, Vec3::new(flat.x, x.start.y + x.speed * s - x.gravity * s * s * 0.5, flat.z)));
         }
-        // What is worse than that is among the flaws.
-        if x.is_jump(r) && !x.too_fast(r) && !(0.7..=1.5).contains(&x.haste) {
-            notes.push((
-                x.from as f32 / c.fps,
-                format!(
+        if x.is_jump(r) && !(0.7..=1.5).contains(&x.haste) {
+            notes.push(Odd {
+                from: x.from as f32 / c.fps,
+                to: x.to as f32 / c.fps,
+                flaw: x.too_fast(r),
+                text: format!(
                     "falls {:.1} times as fast as on Earth; for a real jump of this height make it {:.2} s long",
                     x.haste,
                     x.real(c.fps)
                 ),
-            ));
+            });
         }
     }
     (goals, notes)

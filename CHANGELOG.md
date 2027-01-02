@@ -7,6 +7,7 @@
 - A foot that slides or turns on its ball no longer hangs in the air. It stands nowhere, so nothing held it down; in `limping` the hurt leg was kicked up behind, now it is dragged along.
 - Recordings with the names of Poser bring their upper arms along. `lShldr` is an upper arm there; it was left out without a word and the arms were spread. A bone with a name nobody knows, right between two known ones of a limb, is the one that belongs there.
 - `check` tells when a jump is over too soon for its height: "the body falls 4.8 times as fast as on Earth". Recorded people come to about 1, games that are quick on purpose to 2.4; it speaks from 2.5 on.
+- A foot on a wall carries the body, and the file says when: `check` takes such a jump for no fall, also after `fix --from` and `fix --snap`. Clips made before this version do not say it, and a push off a wall in them may be called a fall.
 - A line in Japanese moves the mouth: kana is spoken, with a mouth shape for each of the five vowels. By [@denis-sj](https://github.com/denis-sj) (#8, #35).
 - `fix --clip 1` puts a clip back where it came from. When two clips of a file had the same name, as Mixamo's all have, the wrong one was overwritten and lost. By [@denis-sj](https://github.com/denis-sj) (#42).
 - `check` looks at every clip among its own things, and after `--from` it names the moment of the whole clip, as `sheet` does. By [@denis-sj](https://github.com/denis-sj) (#43, #44).

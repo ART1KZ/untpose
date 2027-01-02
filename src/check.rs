@@ -523,11 +523,12 @@ impl Exam<'_> {
     /// A jump that is over too soon for its height.
     fn quick_falls(&self) -> Vec<Problem> {
         let (m, r, c, w) = (self.m, self.r, self.c, &self.w);
-        air::flights(m, r, c, &[])
+        let carried: Vec<bool> = (0..c.frames.len()).map(|f| c.carried(f)).collect();
+        air::flights(m, r, c, &carried)
             .into_iter()
             .filter(|x| x.too_fast(r))
             .map(|x| {
-                let (from, to) = (x.from as f32 / c.fps, x.to as f32 / c.fps);
+                let (from, to) = (c.second(x.from), c.second(x.to));
                 let hint = format!(
                     "a real jump of this height takes {:.2} s, this one {:.2}: move the keys from {to:.2} s on later, or jump lower",
                     x.real(c.fps),
@@ -863,15 +864,24 @@ mod tests {
     #[test]
     fn a_jump_that_is_over_too_soon_is_told() {
         let (m, r) = crate::demo::body("person");
-        let told = |air: usize| {
+        let told = |air: usize, carried: &[[f32; 2]]| {
             let mut c = Clip::new("hop", 30.0, vec![m.rest(); 50]);
             for f in 0..=air {
                 let s = f as f32 / air as f32;
                 c.frames[15 + f].local[r.roles["hips"]].t.y += 0.4 * 4.0 * s * (1.0 - s) * r.metre;
             }
-            run(&m, &r, &c, &Body::of(&m, &r)).into_iter().any(|p| p.what == "falls")
+            c.begin = 60;
+            c.origin.carried = carried.to_vec();
+            run(&m, &r, &c, &Body::of(&m, &r)).into_iter().find(|p| p.what == "falls").map(|p| p.hint)
         };
-        assert!(!told(17) && told(9));
+        assert_eq!(told(17, &[]), None);
+        // The moments are those of the whole clip, two seconds of which are not looked at.
+        assert!(told(9, &[]).is_some_and(|hint| hint.contains("from 2.80 s on")), "{:?}", told(9, &[]));
+        // A foot on a wall carries the body for a tenth of a second: what is left are two short hops.
+        assert_eq!(told(9, &[[2.6, 2.7]]), None);
+        // A quick jump, and the same one up to a wall: how high that would have gone without it nobody knows.
+        assert_eq!(told(11, &[]), None);
+        assert_eq!(told(11, &[[2.66, 9.0]]), None);
     }
 
     /// #15: one wrong frame in a quiet clip. #14: a shin that points forward like the leg of a bird.

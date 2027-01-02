@@ -82,8 +82,7 @@ pub fn fix(Job { a, t, off, trace, m, r, .. }: Job) -> Res<()> {
     // A frame that is simply wrong is made anew before anything is weighed: that is right however the rest of the cleaning ends.
     let mut clip = c.clone();
     clip.origin.by = "fix".into();
-    // What is written is a clip of its own and begins at zero.
-    clip.begin = 0;
+    clip.starts_anew();
     let wrong = arms::mend(&m, &r, &mut clip);
     if !wrong.is_empty() {
         let at: Vec<String> = wrong.iter().take(6).map(|f| format!("{:.2} s", *f as f32 / c.fps)).collect();
@@ -177,6 +176,7 @@ pub fn fix(Job { a, t, off, trace, m, r, .. }: Job) -> Res<()> {
             }
         );
         clip.frames.clone_from(&plain.frames);
+        clip.origin.clone_from(&plain.origin);
         found = check::run(&m, &r, &clip, &body);
     }
     // Clean is not the same as better: where it is another motion now is said too.
@@ -270,6 +270,28 @@ mod tests {
         let both = [from, &to].map(|f| Model::open(f, false).unwrap());
         let _ = std::fs::remove_file(to);
         (Rig::detect(&both[0]).unwrap(), both)
+    }
+
+    /// A push off a wall is one key, one moment: after a cut and after another rhythm `check` has to know where it went, or it takes the jump for a fall.
+    #[test]
+    fn a_push_off_a_wall_goes_where_the_clip_goes() {
+        let file = |x: &str| std::env::temp_dir().join(format!("untpose-push-{}-{x}", std::process::id()));
+        let (body, keys, clip) = (file("body.glb"), file("keys.json"), file("clip.glb"));
+        crate::demo::write("person", &body).unwrap();
+        std::fs::write(&keys, r#"{"keys":[{"t":0,"hips":[0,0.98,0],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}},{"t":1.5,"hips":[0,0.98,0],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}},{"t":1.9,"hips":[0,0.75,0],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}},{"t":2.0,"hips":[0,1.02,0],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}},{"t":2.17,"hips":[0,1.6,0],"foot.l":{"at":[0.4,0.1],"up":0.9,"side":90}},{"t":2.37,"hips":[-0.3,0.9,0],"foot.l":{"at":[-0.2,0]},"foot.r":{"at":[-0.4,0]}},{"t":2.9,"hips":[-0.3,0.98,0],"foot.l":{"at":[-0.2,0]},"foot.r":{"at":[-0.4,0]}}]}"#).unwrap();
+        let line = ["move", body.to_str().unwrap(), keys.to_str().unwrap(), clip.to_str().unwrap()].map(str::to_owned);
+        crate::commands::run(crate::cli::read(&line).unwrap(), std::time::Instant::now()).unwrap();
+        for options in [&["--from", "1"], &["--from", "1.2"], &["--from", "1.5"], &["--snap", "0.8"]] {
+            let (r, [_, now]) = fixed(&clip, &format!("push{}{}", &options[0][2..], options[1]), options);
+            let told = check::run(&now, &r, &now.clips[0], &touch::Body::of(&now, &r));
+            assert!(!told.iter().any(|p| p.what == "falls"), "{options:?}: {:?}", now.clips[0].origin.carried);
+        }
+        // The push is behind the cut and stays there, or the last frame would say that a wall carries the body.
+        let (_, [_, now]) = fixed(&clip, "push-behind", &["--to", "2", "--snap", "0.8"]);
+        assert!(now.clips[0].origin.carried.iter().all(|x| x[0] > 2.1), "{:?}", now.clips[0].origin.carried);
+        for x in [body, keys, clip] {
+            let _ = std::fs::remove_file(x);
+        }
     }
 
     /// The end of a loop was pulled back to its beginning, and the way with it; the report said that it travels.

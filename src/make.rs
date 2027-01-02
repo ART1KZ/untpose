@@ -135,6 +135,7 @@ impl Set<'_> {
             by: "move".into(),
             both_hands: s.thing.as_ref().is_some_and(|p| p.second.is_some()),
             room: m.room.clone(),
+            carried: Vec::new(),
         };
         arms::mend(m, r, &mut clip);
         arms::unsnap(r, &mut clip);
@@ -272,8 +273,13 @@ impl Set<'_> {
             plan.rests_give_way(m, (0.3 * fill::FPS) as usize);
             plan.heels_up(m, r, clip);
             plan.over.clone_from(&mo.over);
-            plan.over_gives_way((0.3 * fill::FPS) as usize, marks);
+            let rest = crate::limb::World::of(m, &m.rest());
+            let k = motion::size(r, mo, &|b| rest.at(b)) / r.hip_height;
+            let (near, pelvis) = ((0.3 * fill::FPS) as usize, mo.root.iter().map(|x| x[1] * k).collect::<Vec<f32>>());
+            plan.over_lets_jump(r, &pelvis, (0.5 * fill::FPS) as usize, marks);
+            plan.over_gives_way(near, marks);
         }
+        clip.origin.carried = plan.walls.iter().map(|x| [x.from, x.to].map(|f| f as f32 / fill::FPS)).collect();
         for b in &mut clip.origin.room {
             let Some(node) = m.room.iter().find(|x| x.name == b.name).map(|x| x.node) else { continue };
             b.held = plan
@@ -745,6 +751,50 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// What carries the body besides the ground is known to whoever opens the file, in the seconds of the clip that is in it.
+    #[test]
+    fn a_wall_goes_into_the_file_and_stays_at_its_time() {
+        let (_, _, made) = played_by(
+            "person",
+            r#"{"keys":[{"t":0,"hips":[0,1.0,0],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}},{"t":0.5,"hips":[0,1.05,0],"foot.l":{"at":[0.4,0.1],"up":0.5,"side":90}},{"t":0.8,"hips":[0,1.05,0],"foot.l":{"at":[0.4,0.1],"up":0.5,"side":90}},{"t":1.2,"hips":[0,1.0,0.3],"foot.l":{"at":[0.1,0.3]},"foot.r":{"at":[-0.1,0.3]}}]}"#,
+        );
+        let (m, _) = crate::demo::body("person");
+        let file = |x: &str| std::env::temp_dir().join(format!("untpose-wall-{x}-{}.glb", std::process::id()));
+        let (body, out) = (file("body"), file("out"));
+        crate::demo::write("person", &body).unwrap();
+        crate::export::save(&body, &out, &m, std::slice::from_ref(&made.clip)).unwrap();
+        let mut back = Model::open(&out, false).unwrap().clips.remove(0);
+        let _ = (std::fs::remove_file(body), std::fs::remove_file(out));
+        let carried = back.origin.carried.clone();
+        assert!(carried.iter().any(|x| x[0] <= 0.55 && x[1] >= 0.75), "{carried:?}");
+        assert_eq!(carried, made.clip.origin.carried);
+        // Three tenths are cut away, and the rest becomes a clip of its own.
+        back.begin = (0.3 * back.fps) as usize;
+        back.starts_anew();
+        assert!(back.origin.carried.iter().zip(&carried).all(|(now, was)| (was[0] - now[0] - 0.3).abs() < 0.02));
+    }
+
+    /// Two ways to tell a jump that went wrong at once: by the pelvis alone in a recording, where the feet were held as low as the recorded person had them,
+    /// and over the seam of a loop, where only half of it is in the clip.
+    #[test]
+    fn a_jump_is_known_however_it_is_told() {
+        for top in [1.25, 1.45] {
+            let (.., made) = played_by(
+                "person",
+                &format!(
+                    r#"{{"recording":{{"file":"people:greeting","to":3}},"keys":[{{"t":1.0,"hips":[0,0.85,0]}},{{"t":1.3,"hips":[0,{top},0]}},{{"t":1.6,"hips":[0,0.85,0]}}]}}"#
+                ),
+            );
+            let missed: Vec<&String> = made.notes.iter().filter(|n| n.contains("hips at")).collect();
+            assert!(missed.is_empty(), "{missed:?}");
+        }
+        let (.., made) = played_by(
+            "person",
+            r#"{"loop":true,"keys":[{"t":0,"hips":[0,1.4,0]},{"t":0.15,"hips":[0,0.85,0],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}},{"t":0.65,"hips":[0,0.8,0],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}},{"t":1.05,"hips":[0,0.95,0],"foot.l":{"at":[0.1,0]},"foot.r":{"at":[-0.1,0]}},{"t":1.2,"hips":[0,1.4,0]}]}"#,
+        );
+        assert!(made.notes.iter().any(|n| n.contains("as fast as on Earth")), "{:?}", made.notes);
     }
 
     /// On hands and knees the shins stick up behind the body, and the feet, crossed there, change places. They stay as the recorded person has them. They

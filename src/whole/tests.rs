@@ -1,4 +1,5 @@
 //! The calculation on whole bodies: what a viewer would see of it.
+use super::plan::Point;
 use super::report::sinks;
 use super::*;
 use crate::{check, demo, feet, room::Ground, script, solve::Key};
@@ -271,6 +272,34 @@ fn a_foot_on_a_wall_carries_the_body() {
         let far = at.iter().map(|p| p.distance(at[0])).fold(0.0, f32::max) / r.metre;
         assert!(far < 0.04, "{body}, {up} m up, pelvis at {hips}: the foot wanders {far:.3} m on the wall");
     }
+}
+
+/// A pelvis that a key has up in the air takes the feet along, for as long as a jump lasts. Somebody who only straightens up, even to the tips of the toes,
+/// keeps the feet where the recorded person had them: one such key let both go for the whole clip, and a dragged leg was kicked up again.
+#[test]
+fn only_a_jump_lets_the_feet_go() {
+    let (_, r) = crate::demo::body("person");
+    let free = |keys: &[(usize, f32)], marks: &[usize]| {
+        let hips = |(frame, high): &(usize, f32)| Point {
+            frame: *frame,
+            bone: r.roles["hips"],
+            at: Vec3::ZERO,
+            to: Vec3::new(0.0, r.floor + high * r.hip_height, 0.0),
+            weight: 1.0,
+            slack: 0.0,
+            name: "hips".into(),
+        };
+        let mut plan =
+            Plan { points: keys.iter().map(hips).collect(), over: vec![[0.01; 2]; 120], ..Default::default() };
+        plan.over_lets_jump(&r, &[0.97; 120], 15, marks);
+        (0..120).filter(|f| plan.too_high(*f, 0).is_infinite()).collect::<Vec<usize>>()
+    };
+    assert!(free(&[(60, 1.05)], &[60]).is_empty());
+    assert_eq!(free(&[(60, 1.3)], &[60]), (45..=75).collect::<Vec<usize>>());
+    // Somebody who is lifted and hangs there for more than a second sank in the middle.
+    assert_eq!(free(&[(40, 1.5), (80, 1.5)], &[40, 80]), (25..=95).collect::<Vec<usize>>());
+    // With a key for the eyes between them these are two jumps, and a walk as recorded in the middle.
+    assert_eq!(free(&[(20, 1.5), (100, 1.5)], &[20, 60, 100]), (5..=35).chain(85..=115).collect::<Vec<usize>>());
 }
 
 /// Running along a wall, a push off it: the sole lies on what is beside the body, and stays there while both keys say so.
